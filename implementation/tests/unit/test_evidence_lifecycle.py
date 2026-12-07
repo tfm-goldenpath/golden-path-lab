@@ -9,6 +9,7 @@ import tempfile
 import signal
 import time
 import unittest
+from unittest.mock import patch
 
 SCRIPT = Path(__file__).resolve().parents[3] / 'src/evidence-lifecycle.py'
 spec = importlib.util.spec_from_file_location('evidence_lifecycle', SCRIPT)
@@ -165,11 +166,12 @@ time.sleep(30)
                 state = Path(first['recoveryDirectory'])
                 recovery = subprocess.run([sys.executable, str(SCRIPT), 'recover', str(state), '--',
                                            sys.executable, '-c', CHILD, '0', '0'], capture_output=True, text=True, timeout=5)
+                self.assertTrue(recovery.stdout.strip(), recovery.stderr)
                 summary = json.loads(recovery.stdout.splitlines()[-1])
                 self.assertEqual(recovery.returncode, 1, recovery.stderr + recovery.stdout)
                 self.assertEqual(summary['exitStatus'], 1)
                 self.assertEqual(summary['cleanupStatus'], 0)
-                self.assertEqual(summary['retentionStatus'], 0)
+                self.assertEqual(summary['retentionStatus'], 0, recovery.stderr + recovery.stdout)
                 self.assertFalse(summary['retained'])
                 self.assertFalse(state.exists())
 
@@ -202,6 +204,31 @@ time.sleep(30)
         self.assertEqual(result.returncode, 143)
         self.assertEqual(summary['exitStatus'], 143)
         self.assertEqual(summary['retentionStatus'], 1)
+
+    def test_retirement_scans_allow_process_disappearance_but_not_permission_failure(self):
+        # /proc can raise ESRCH after listing a process whose stat file existed.
+        # Both ordinary ENOENT and this read race prove that process disappeared;
+        # permission failures do not prove retirement and must remain errors.
+        for operation in (lambda: L.group_members(424242), L.retire_adopted):
+            for error in (FileNotFoundError, ProcessLookupError, PermissionError):
+                with self.subTest(operation=operation, error=error), \
+                     patch.object(Path, 'iterdir', return_value=iter([Path('/proc/424242')])), \
+                     patch.object(Path, 'read_text', side_effect=error('synthetic proc read')), \
+                     patch.object(L.os, 'waitpid', side_effect=ChildProcessError):
+                    if error is PermissionError:
+                        with self.assertRaises(PermissionError): operation()
+                    else:
+                        operation()
+
+    def test_retirement_leader_identity_allows_disappearance_but_not_permission_failure(self):
+        for error in (FileNotFoundError, ProcessLookupError, PermissionError):
+            with self.subTest(error=error), \
+                 patch.object(L, 'identity', side_effect=error('synthetic proc read')), \
+                 patch.object(L, 'group_members', return_value=[]):
+                if error is PermissionError:
+                    with self.assertRaises(PermissionError): L.retire_group({'pid':424242})
+                else:
+                    L.retire_group({'pid':424242})
 
     def test_killed_supervisor_cannot_leave_live_producer_unlocked_for_recovery(self):
         with tempfile.TemporaryFile() as output:

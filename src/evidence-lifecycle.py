@@ -204,6 +204,8 @@ def group_signal(process, signum):
 
 
 def group_members(group):
+    # A listed /proc process can vanish during read with ENOENT or ESRCH.
+    # Other errors cannot prove absence and must still block retirement.
     members = []
     for entry in Path('/proc').iterdir():
         if not entry.name.isdigit():
@@ -212,7 +214,7 @@ def group_members(group):
             fields = (entry / 'stat').read_text().rsplit(')', 1)[1].split()
             if int(fields[2]) == group and fields[0] != 'Z':
                 members.append(identity(int(entry.name)))
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
             continue
     return members
 
@@ -224,7 +226,7 @@ def retire_group(producer):
     try:
         if identity(group) != producer:
             raise ValueError('Producer process identity was reused; retirement refused')
-    except FileNotFoundError:
+    except (FileNotFoundError, ProcessLookupError):
         pass
     members = group_members(group)
     for owner in members:
@@ -252,7 +254,7 @@ def retire_adopted():
                 fields = (entry / 'stat').read_text().rsplit(')', 1)[1].split()
                 if int(fields[1]) == os.getpid():
                     children.append(identity(int(entry.name)))
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 continue
         for owner in children:
             if live(owner):
@@ -376,7 +378,7 @@ def run(receipt, command, lock_fd, recovery=False):
     try:
         try:
             producer = identity(process.pid)
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
             # A command which already exited has no live identity to authorize signals.
             producer = {'pid': process.pid, 'startTicks': None,
                         'bootId': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
