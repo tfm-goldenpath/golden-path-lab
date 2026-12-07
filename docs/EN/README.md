@@ -11,6 +11,8 @@
 For orientation without execution, use [getting started](getting-started.md).
 Maintainers can follow the [module contract](../../implementation/docs/EN/architecture.md#implemented-modules-and-dependencies),
 [repository map](maintainers/repository-map.md) and [current decisions](../../implementation/TODO.md#current-decisions-and-actions).
+[Cloud execution and release plan](maintainers/cloud-execution-plan.md) defines M0–M3,
+the proposed version boundary and continuation from a new task.
 [Propose a use case](use-case-intake.md) or consult the proposed
 [attestation-selection ADR](maintainers/attestation-selection-contract.md).
 
