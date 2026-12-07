@@ -257,3 +257,22 @@ if [[ $1 == ps && $* == *control-plane* && -e $MARKER ]]; then printf '%064d\\n'
  assert.equal(final.retained,false);
  assert.equal(existsSync(initial.recoveryDirectory),false);
 });
+
+test('development laboratory uses the established run identity and isolates nested tests',t=>{
+ const checkout=temporary(t);
+ const lifecycle=join(repository,'src/evidence-lifecycle.py');
+ const dir=pass(run('python3',['-c',
+  "import importlib.util,sys;from pathlib import Path;s=importlib.util.spec_from_file_location('l',sys.argv[1]);m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(m.create(Path(sys.argv[2]),'lab','development')['stateDirectory'])",
+  lifecycle,checkout],checkout)).trim();
+ assert.match(dir,/\/run-[a-f0-9]{32}$/);
+ const script=`set -eu
+source "$1/scripts/lib/delivery.sh"
+export GP_RUN_ROOT=parent GP_VULNERABILITY_SNAPSHOT_ROOT=parent
+lab_dev=1
+state_dir="$2"
+node() { [[ -z "\${GP_RUN_ROOT:-}" && -z "\${GP_VULNERABILITY_SNAPSHOT_ROOT:-}" ]]; }
+python3() { node; }
+delivery_lab_tests
+[[ $GP_RUN_ROOT == parent && $GP_VULNERABILITY_SNAPSHOT_ROOT == parent ]]`;
+ pass(run('bash',['-c',script,'fixture',implementation,dir],checkout));
+});

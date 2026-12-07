@@ -23,7 +23,7 @@ case "${3:-}" in
     ;;
   --recover)
     [[ $# == 4 && $mode == local && $phase == cleanup ]] || exit 2
-    [[ $4 == "$root"/.tmp/runs/lab-*/evidence/raw/lab-* ]] || exit 2
+    [[ $4 == "$root"/.tmp/runs/run-*/evidence/raw/run-* || $4 == "$root"/.tmp/runs/lab-*/evidence/raw/lab-* ]] || exit 2
     exec python3 "$root/../src/evidence-lifecycle.py" recover "$4" -- bash "$entry_file" local cleanup --supervised
     ;;
   --supervised)
@@ -46,8 +46,8 @@ if [[ $lab_dev == 1 ]]; then
   source "$engine_root/lib/local-delivery.sh"
   state_dir=${GP_RUN_STATE:?}; private=${GP_RUN_PRIVATE:?}
   id=$(basename -- "$state_dir")
-  [[ $id =~ ^lab-[0-9a-f]{32}$ && "$GP_RUN_ROOT" == "$root/.tmp/runs/$id" && $state_dir == "$GP_RUN_ROOT/evidence/raw/$id" ]] || exit 2
-  [[ $PPID == "${GP_RUN_SUPERVISOR_PID:?}" && $private == "$GP_RUN_ROOT/private/private-${id#lab-}" ]] || exit 2
+  [[ $id =~ ^(run|lab)-[0-9a-f]{32}$ && "$GP_RUN_ROOT" == "$root/.tmp/runs/$id" && $state_dir == "$GP_RUN_ROOT/evidence/raw/$id" ]] || exit 2
+  [[ $PPID == "${GP_RUN_SUPERVISOR_PID:?}" && $private == "$GP_RUN_ROOT/private/private-${id#*-}" ]] || exit 2
   python3 "$engine_root/evidence-lifecycle.py" inspect "$state_dir" >/dev/null
   cluster="tfm-demo-$id"; registry="tfm-zot-$id"; builder="tfm-build-$id"
   run_root=$GP_RUN_ROOT

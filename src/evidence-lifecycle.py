@@ -80,7 +80,7 @@ def inspect(state):
         raise ValueError('Not a new owned evidence lifecycle')
     root = canonical(receipt['rootDirectory'])
     run_id = receipt['runId']
-    if not re.fullmatch(r'(delivery|lab|smoke)-[a-f0-9]{32}', run_id) or root.name != run_id:
+    if not re.fullmatch(r'(delivery|run|lab|smoke)-[a-f0-9]{32}', run_id) or root.name != run_id:
         raise ValueError('Invalid lifecycle identity')
     if state != root / 'evidence/raw' / run_id or str(state) != receipt['stateDirectory']:
         raise ValueError('Lifecycle state path mismatch')
@@ -96,7 +96,8 @@ def inspect(state):
 
 def create(parent, kind, mode):
     parent = canonical(parent)
-    run_id = kind + '-' + uuid.uuid4().hex
+    prefix = 'run' if kind == 'lab' else kind
+    run_id = prefix + '-' + uuid.uuid4().hex
     root = parent / run_id
     root.mkdir(mode=0o700)
     state = root / 'evidence/raw' / run_id
@@ -299,7 +300,8 @@ def sweep(parent, kind, current=None, limit=64):
             if count > limit:
                 outcomes.append({'status': 'bounded', 'reason': 'Inspection limit reached; remaining entries were not inspected'})
                 break
-            if not re.fullmatch(re.escape(kind) + r'-[a-f0-9]{32}', entry.name) or not entry.is_dir(follow_symlinks=False):
+            prefix = '(?:run|lab)' if kind == 'lab' else re.escape(kind)
+            if not re.fullmatch(prefix + r'-[a-f0-9]{32}', entry.name) or not entry.is_dir(follow_symlinks=False):
                 continue
             state = Path(entry.path) / 'evidence/raw' / entry.name
             try:
