@@ -10,6 +10,8 @@ The required `tests` job uses the documentation profile only for an exact, exclu
 gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=development
 ```
 
+Review in dependency order · [M1.1 #84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84) → [M1.2 #85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) → [M1.3 #86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86).
+
 ## Inspected baseline and reconciliation
 
 Fetched `main` and GitHub's merged-PR list on 7 December: both identify

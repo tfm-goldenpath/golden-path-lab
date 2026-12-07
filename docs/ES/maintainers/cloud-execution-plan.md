@@ -10,6 +10,8 @@ El job requerido `tests` selecciona el perfil documental solo si la comparación
 gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=development
 ```
 
+Orden de revisión · [M1.1 #84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84) → [M1.2 #85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) → [M1.3 #86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86).
+
 ## Base inspeccionada y reconciliación
 
 El 7 de diciembre se actualizaron `main` y la lista de PRs fusionadas de GitHub:

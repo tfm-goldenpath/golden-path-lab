@@ -95,119 +95,35 @@ La limpieza comprueba la identidad de la ejecución y rechaza recursos activos, 
 
 ## Finalizar un candidato local identificado
 
-El modo candidato conserva originales; no crea un archivo. Para una validación
-final nueva, registra primero los commits revisados de fuente y motor y ejecuta
-una entrega local del alcance elegido:
+Selecciona el commit revisado del motor y ejecuta un candidato nuevo. Para un consumidor Node o Java independiente, registra su commit como `SOURCE_SHA`, comprueba el pin completo del motor y añade `--consumer "$CONSUMER"` al comando de entrega. Para quotes-node fijo, ambos commits corresponden al checkout del motor.
 
 ```bash
-# En el checkout revisado del motor; para quotes-node fijo ambas identidades son este SHA.
 ENGINE_SHA=$(git rev-parse --verify 'HEAD^{commit}')
 SOURCE_SHA="$ENGINE_SHA"
 bash bin/deliver local --evidence-mode candidate
-# Node/Java independiente: registra SOURCE_SHA desde el checkout confirmado del consumidor,
-# comprueba que su pin de motor en golden-path.json coincide con ENGINE_SHA y ejecuta:
-# bash bin/deliver local --consumer /absolute/consumer --evidence-mode candidate
 ```
 
-Usa como `RUN_DIRECTORY` la ruta absoluta `recoveryDirectory` que imprime esa
-invocación terminada. Revisa su `delivery-config.json` frente al perfil aprobado,
-identidades de fuente/motor y rutas reales del run; después registra su SHA-256
-fuera del run en el resumen de revisión del candidato. Este hash de configuración,
-con rutas asignadas en ejecución, no se puede elegir antes de que se creen dichas
-rutas. No extraigas identidades de un archivo no confiable para presentarlas como
-expectativas independientes.
+Asigna a `RUN_DIRECTORY` la ruta absoluta de recuperación que imprime la ejecución terminada. Elige para `OUTPUT_DIRECTORY` una ruta absoluta nueva fuera de todo el árbol de la ejecución. Compara `delivery-config.json` con el perfil revisado, los commits y las rutas asignadas. Registra por separado el SHA-256 aprobado. Las rutas hacen que ese hash sea propio de esta ejecución.
 
 ```bash
 CONFIG_SHA256=$(sha256sum "$RUN_DIRECTORY/delivery-config.json" | cut -d ' ' -f 1)
-# OUTPUT_DIRECTORY debe ser un directorio absoluto nuevo fuera de todo el árbol propio del run.
-python3 src/finalize-candidate.py create --run "$RUN_DIRECTORY" \
-  --output "$OUTPUT_DIRECTORY" --source-sha "$SOURCE_SHA" \
-  --engine-sha "$ENGINE_SHA" --configuration-sha256 "$CONFIG_SHA256"
+pins=(--source-sha "$SOURCE_SHA" --engine-sha "$ENGINE_SHA" --configuration-sha256 "$CONFIG_SHA256")
+python3 src/finalize-candidate.py create --run "$RUN_DIRECTORY" --output "$OUTPUT_DIRECTORY" "${pins[@]}"
 ```
 
-El finalizador admite una entrega local terminada, fija o de consumidor Node/Java
-independiente. Exige recibo original de ciclo de vida en modo candidato, raíz propia
-sin cambios, productores original/adoptados retirados, resultado de finalización,
-`lifecycle-summary.json` original inmutable y originales vinculados de fuente/
-configuración/etapas. Adquiere el lock del ciclo de vida y rechaza recuperación
-concurrente. Exige el recibo actual `linux-subreaper/v1` y la inactividad confirmada.
-No admite desarrollo, recibos legacy/ausentes, candidatos de más de siete
-días, etapas incompletas, identidades mezcladas ni originales ausentes. Un fallo
-anterior a la captura de fuente puede conservarse como diagnóstico, pero no se puede
-reparar inventando vínculos del candidato ni reconstruyendo informes desde un resumen.
+Para volver a autenticar los bundles locales, añade `--public-key /ruta/absoluta/clave-confiable.pem` a `create`. La clave debe estar fuera de todo el árbol de ejecución y su huella debe haberse aprobado de forma independiente durante la validación. Cosign comprueba cada bundle disponible contra el digest de imagen, el tipo de predicado y el statement registrado. Sin esa ancla, autenticidad queda en `NOT_EXECUTED`. La confianza local tiene un alcance distinto de OIDC alojado y de una decisión de admisión en vivo.
 
-`create` prepara con seguridad nombres públicos explícitos y patrones de ejecución acotados, reutiliza empaquetador
-y verificador, restaura en un directorio nuevo acotado y vuelve a comprobar identidad
-y hashes originales. Produce `.tar.gz`, sidecar `.sha256` y `verification.json` solo
-para esta operación explícita del candidato. Salida cero significa comprobaciones
-locales de custodia completas, **no entrega aceptada**: consulta `candidateOutcome`,
-`lifecycleOutcome` y los estados funcional/de limpieza/conservación archivados.
-El resumen original del supervisor y cada `lifecycle-recovery-<uuid>.json` separado
-se conservan sin cambios; una recuperación correcta nunca borra un error anterior.
-Un resumen original ausente no se puede reconstruir desde recuperación.
-Ante error sale con código no
-cero; una salida parcial carece de recibo de verificación correcto, los originales
-permanecen intactos y no hay publicación.
+La creación adquiere el bloqueo de la ejecución, confirma el cierre de productores, empaqueta los registros originales y prueba una restauración acotada. Admite recibos de candidato de hasta siete días. La ausencia de vínculos de fuente u originales, las identidades mezcladas y la retirada incompleta detienen la finalización. Una salida cero confirma la verificación local del paquete. Consulta `candidateOutcome` y `lifecycleOutcome` para conocer los resultados funcional y de supervisión, incluidos los fallos iniciales y los intentos de recuperación. `releaseReadiness` queda en `NOT_EVALUATED` y publicación en `NOT_EXECUTED`.
 
-Por defecto, `authenticity.status` es `NOT_EXECUTED`. No es un modo de verificación
-keyless. Para volver a autenticar los bundles locales guardados, añade
-`--public-key /absolute/independently-approved-public-key.pem` a **create**. La clave
-debe estar fuera de todo el árbol propio del run (incluidos los directorios privados/
-de datos), coincidir con la pública conservada y tener una huella
-aprobada independientemente durante la validación. Copiar la clave pública del run
-a otro lugar no establece confianza. Si no se estableció ese ancla para la clave
-local generada por el run, conserva el resultado explícito `NOT_EXECUTED`.
-
-Con esa ancla, Cosign verifica cada bundle disponible de imagen/SBOM/procedencia/
-resultados contra el digest exacto de imagen y tipo de predicado; el objeto autenticado
-debe coincidir con el statement registrado. `VERIFIED_LOCAL_BUNDLES` cubre esos objetos
-bajo el modelo existente de clave local. No demuestra GitHub OIDC, transparencia,
-estado actual del registro, corrección de políticas, reproducción de admisión ni
-aceptación de release. `releaseReadiness` permanece `NOT_EVALUATED` y `publication`,
-`NOT_EXECUTED` en todos los modos.
-
-Registra el SHA-256 del archivo resultante de la verificación local correcta en el
-resumen del candidato. La verificación/restauración posterior exige ese hash conservado
-independientemente y las mismas identidades revisadas; no basta con el checksum
-adyacente al archivo:
+Asigna a `ARCHIVE` el tarball generado. Guarda el SHA-256 verificado fuera de su directorio y usa ese valor independiente como `ARCHIVE_SHA256` para comprobaciones posteriores. Elige una ruta absoluta nueva para restaurar.
 
 ```bash
-python3 src/finalize-candidate.py verify --archive "$ARCHIVE" \
-  --archive-sha256 "$ARCHIVE_SHA256" --source-sha "$SOURCE_SHA" \
-  --engine-sha "$ENGINE_SHA" --configuration-sha256 "$CONFIG_SHA256"
-python3 src/finalize-candidate.py restore --archive "$ARCHIVE" \
-  --archive-sha256 "$ARCHIVE_SHA256" --output "$FRESH_RESTORE_DIRECTORY" \
-  --source-sha "$SOURCE_SHA" --engine-sha "$ENGINE_SHA" \
-  --configuration-sha256 "$CONFIG_SHA256"
+python3 src/finalize-candidate.py verify --archive "$ARCHIVE" --archive-sha256 "$ARCHIVE_SHA256" "${pins[@]}"
+python3 src/finalize-candidate.py restore --archive "$ARCHIVE" --archive-sha256 "$ARCHIVE_SHA256" \
+  --output "$FRESH_RESTORE_DIRECTORY" "${pins[@]}"
 ```
 
-Todas las rutas deben ser absolutas y canónicas. `verify` realiza y retira una
-restauración temporal; `restore` correcto deja un directorio nuevo bajo responsabilidad
-del llamante. Si falla la validación, se retira su salida parcial nueva; el archivo
-y los originales permanecen. Ambos comprueban integridad/identidad y muestran los resultados criptográficos
-anteriores como `recordedAuthenticity`; **ninguno repite autenticación criptográfica**,
-y su `authenticity` actual es `NOT_EXECUTED`. El archivo permite auditoría, no es un
-entorno de reejecución: no incluye bytes de fuente/toolchains, imágenes ni DB del
-escáner. Los archivos desconocidos quedan excluidos incluso con sufijo `.json`,
-`.txt` o `.log`; nuevas salidas públicas requieren cambio explícito de la selección
-y tests. Se excluyen claves privadas, credenciales/tokens, kubeconfigs, estado privado,
-cachés y workspace. La selección no sanea secretos arbitrarios escritos por error en
-informes públicos reconocidos: revisa esos originales antes de la custodia. El hash
-del paquete no demuestra quién ejecutó un informe local sin firma.
-
-Los límites son 256 MiB de material público/expandido, 2 000 archivos, profundidad
-acotada y reserva de tres GiB más crecimiento previsto y 10 000 inodos. Superar el
-límite produce error, no omisión de originales obligatorios. Estos límites finitos
-se aplican a create/verify/restore del candidato; el verificador histórico genérico
-conserva sus valores predeterminados sin límite de tamaño/número de miembros. El finalizador nunca
-publica ni borra originales. Tras custodia remota autorizada por separado, verifica
-bytes remotos y comprobaciones aplicables de confianza/recuperación antes de retirar
-copias de trabajo. Cierra procesos y elimina solo directorios propios de restauración/
-salida/run cuya identidad e inactividad estén comprobadas; `cleanup` del candidato
-retira recursos de ejecución, pero conserva originales. Si falla la publicación,
-conserva la única copia necesaria para recuperar, con propietario/tamaño/caducidad,
-e informa de custodia incompleta. No hagas prune ajeno ni presentes este recibo local
-como publicación.
+Ambos comandos comprueban identidades esperadas, hash exterior, inventario interno y bytes restaurados. Informan de la autenticidad registrada. El paquete permite auditar una entrega local. Quedan fuera los bytes de fuente, capas de imagen, bases del escáner, cachés, claves privadas y credenciales. Para repetir exactamente la entrega harían falta entradas disponibles por separado. Los límites son 256 MiB, 2.000 archivos, reserva de 3 GiB y 10.000 inodos libres más el crecimiento de salida. Revisa los logs antes de una transferencia autorizada por separado. Retira solo copias propias e inactivas tras verificar bytes de destino y recuperación. Si falla la publicación, conserva la única copia necesaria con responsable, tamaño y caducidad. La custodia remota sigue pendiente.
 
 ## Alcance actual
 
