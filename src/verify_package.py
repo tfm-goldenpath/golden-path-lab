@@ -16,9 +16,9 @@ def sha(path):
     return digest.hexdigest()
 
 
-def regular(path):
+def regular(path, *, single_link=False):
     path = Path(path).absolute()
-    if path.is_symlink() or path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
+    if path.is_symlink() or path.resolve() != path or not path.is_file() or (single_link and path.stat().st_nlink != 1):
         raise ValueError('Expected an unlinked regular file without symlink parents: ' + str(path))
     return path
 
@@ -82,13 +82,16 @@ def check_members(archive, max_bytes, max_members, max_depth):
 @contextmanager
 def open_verified_package(path, *, expected_hash=None, max_bytes=None, max_members=None, max_depth=None, scratch_dir=None):
     """Yield the same verified members for extraction. Candidate bounds include tar metadata."""
-    path = regular(path)
+    strict = expected_hash is not None
+    path = regular(path, single_link=strict)
     if any(v is not None and (type(v) is not int or v < 1) for v in (max_bytes, max_members, max_depth)):
         raise ValueError('Invalid package limits')
-    sidecar = regular(str(path) + '.sha256')
-    if (max_bytes is not None and path.stat().st_size > max_bytes) or sidecar.stat().st_size > 4096:
+    sidecar = regular(str(path) + '.sha256', single_link=strict)
+    if (max_bytes is not None and path.stat().st_size > max_bytes) or (strict and sidecar.stat().st_size > 4096):
         raise ValueError('Package size limit')
-    checksum = sidecar.read_text().split()
+    with sidecar.open('rb') as stream:
+        # Legacy manifests may label the digest with their original file path.
+        checksum = (stream.read(4096) if strict else stream.read(65)).split()
     with ExitStack() as stack:
         if max_bytes is None:
             archive_hash = sha(path)
@@ -100,8 +103,10 @@ def open_verified_package(path, *, expected_hash=None, max_bytes=None, max_membe
             archive_hash = hashlib.sha256(frozen).hexdigest()
         if expected_hash is not None and archive_hash != expected_hash:
             raise ValueError('Independent package hash mismatch')
-        legacy_hash_only = expected_hash is None and checksum == [archive_hash]
-        if not legacy_hash_only and checksum != [archive_hash, path.name]:
+        expected_fields = [archive_hash.encode()]
+        if strict:
+            expected_fields.append(path.name.encode())
+        if checksum[:len(expected_fields)] != expected_fields or (strict and len(checksum) != 2):
             raise ValueError('Package checksum mismatch')
         if max_bytes is None:
             archive = stack.enter_context(tarfile.open(path))

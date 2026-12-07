@@ -395,6 +395,13 @@ class ArchiveBoundaryTests(unittest.TestCase):
         self.package([('root/file',b'x',tarfile.REGTYPE)]*2)
         with self.assertRaisesRegex(ValueError,'Unsafe'):verify_package(self.path)
 
+    def test_historical_checksum_label_may_reference_original_location(self):
+        sums=(C.digest(b'x')+'  report.txt\n').encode()
+        self.package([('root/report.txt',b'x',tarfile.REGTYPE),('root/SHA256SUMS.txt',sums,tarfile.REGTYPE)])
+        os.link(self.path,self.path.with_name('historical-copy.tar.gz'))
+        Path(str(self.path)+'.sha256').write_text(C.sha(self.path)+'  /original/location/archive.tar.gz\n')
+        self.assertEqual(verify_package(self.path)['internalHashes'],1)
+
     def test_pax_metadata_counts_towards_expansion_before_parsing(self):
         content=b'x'
         sums=(C.digest(content)+'  report.txt\n').encode()
