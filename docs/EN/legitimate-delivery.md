@@ -94,6 +94,119 @@ bash implementation/scripts/smoke-environment.sh --recover "$RUN_DIRECTORY"
 
 Cleanup checks run identity and rejects active, foreign or replaced resources. Diagnostics can contain private material. Candidate mode retains its originals for explicit verification. Pre-M1 receipts keep their original cleanup protocol.
 
+## Finalize an identified local candidate
+
+Candidate mode retains originals; it does not create an archive. For a fresh final
+validation, record the reviewed source and engine commits first, then run one scoped
+local delivery:
+
+```bash
+# In the reviewed engine checkout; for fixed quotes-node both identities are this SHA.
+ENGINE_SHA=$(git rev-parse --verify 'HEAD^{commit}')
+SOURCE_SHA="$ENGINE_SHA"
+bash bin/deliver local --evidence-mode candidate
+# Independent Node/Java: record SOURCE_SHA from the committed consumer checkout,
+# confirm its golden-path.json engine pin equals ENGINE_SHA, and instead run:
+# bash bin/deliver local --consumer /absolute/consumer --evidence-mode candidate
+```
+
+Use the absolute `recoveryDirectory` printed by that completed invocation as
+`RUN_DIRECTORY`. Review its `delivery-config.json` against the approved profile,
+source/engine identities and actual run paths, then record its SHA-256 outside the
+run in the concise candidate review record. This runtime-specific configuration hash
+cannot be chosen before the run allocates its paths. Do not copy identity values
+from an untrusted archive and call them independent expectations.
+
+```bash
+CONFIG_SHA256=$(sha256sum "$RUN_DIRECTORY/delivery-config.json" | cut -d ' ' -f 1)
+# OUTPUT_DIRECTORY must be a new absolute directory outside the entire owned run tree.
+python3 src/finalize-candidate.py create --run "$RUN_DIRECTORY" \
+  --output "$OUTPUT_DIRECTORY" --source-sha "$SOURCE_SHA" \
+  --engine-sha "$ENGINE_SHA" --configuration-sha256 "$CONFIG_SHA256"
+```
+
+The finalizer accepts one completed fixed or independent Node/Java local delivery.
+It requires the original candidate-mode lifecycle receipt, unchanged owned root,
+retired original/adopted producers, finalization result, immutable original
+`lifecycle-summary.json` and bound source/configuration/stage originals.
+It acquires the lifecycle lock, so concurrent recovery is refused. The current
+`linux-subreaper/v1` producer receipt and confirmed inactivity are required. Development,
+legacy/missing receipts, stale candidates older than seven days, incomplete stages,
+mixed identities and missing originals are ineligible. A failure before source
+capture can remain diagnostic material, but cannot be repaired by inventing the
+missing candidate bindings or reconstructing reports from a summary.
+
+`create` securely stages explicit public filenames and bounded runtime patterns, reuses the package writer
+and verifier, restores into a fresh bounded directory and rechecks original identity
+and hashes. It emits a `.tar.gz`, its `.sha256` sidecar and `verification.json` only
+for this explicit candidate operation. A zero exit means custody checks completed,
+**not that the delivery passed**: inspect `candidateOutcome`, `lifecycleOutcome` and
+the archived functional/cleanup/retention statuses. The original supervisor summary
+and every separate `lifecycle-recovery-<uuid>.json` remain unchanged; a successful
+recovery never erases an earlier error. A missing original supervisor summary
+cannot be reconstructed from recovery. On error the command exits nonzero; partial output has no successful
+verification receipt, originals remain intact, and no publication occurs.
+
+By default, `authenticity.status` is `NOT_EXECUTED`. This is not a keyless-verification
+mode. To reauthenticate the saved local bundles, append
+`--public-key /absolute/independently-approved-public-key.pem` to **create**. The key
+must be outside the entire owned run tree (including private/data directories),
+match its retained public key, and have a fingerprint
+independently approved during validation. Merely copying the run's public key
+elsewhere does not establish trust. If no such anchor was established for the
+run-generated local key, keep the explicit `NOT_EXECUTED` result.
+
+With that anchor, Cosign verifies each available saved image/SBOM/provenance/results
+bundle against the exact image digest and predicate type; the authenticated object
+must equal the recorded statement. `VERIFIED_LOCAL_BUNDLES` covers those objects
+under the existing local-key trust model. It does not establish GitHub OIDC,
+transparency, current registry state, policy correctness, admission replay or release
+acceptance. `releaseReadiness` remains `NOT_EVALUATED` and `publication` remains
+`NOT_EXECUTED` in every mode.
+
+Record the resulting archive SHA-256 from the successful local verification in the
+candidate review record. Later verification/restoration requires that independently
+retained hash and the same reviewed identities, not merely the archive's adjacent
+checksum file:
+
+```bash
+python3 src/finalize-candidate.py verify --archive "$ARCHIVE" \
+  --archive-sha256 "$ARCHIVE_SHA256" --source-sha "$SOURCE_SHA" \
+  --engine-sha "$ENGINE_SHA" --configuration-sha256 "$CONFIG_SHA256"
+python3 src/finalize-candidate.py restore --archive "$ARCHIVE" \
+  --archive-sha256 "$ARCHIVE_SHA256" --output "$FRESH_RESTORE_DIRECTORY" \
+  --source-sha "$SOURCE_SHA" --engine-sha "$ENGINE_SHA" \
+  --configuration-sha256 "$CONFIG_SHA256"
+```
+
+All paths must be absolute and canonical. `verify` performs and removes a temporary
+restore; a successful `restore` leaves a fresh caller-owned directory. If validation
+fails, its new owned partial output is removed; the archive and originals remain.
+Both check integrity and
+candidate identity and report prior cryptographic results as `recordedAuthenticity`;
+**neither repeats cryptographic authentication**, and their current `authenticity`
+is `NOT_EXECUTED`. The archive is an audit package, not a replay environment:
+source bytes/toolchains, images and scanner DBs are not included. Unknown files are
+excluded even when their suffix is `.json`, `.txt` or `.log`; new public producer
+outputs require an explicit allowlist change and tests. Private keys, credential/token
+files, kubeconfigs, private run state, caches and the workspace are excluded. This
+selection does not sanitize arbitrary secrets accidentally written into recognized
+public reports: review those originals before custody. A package hash cannot prove
+who executed an unsigned local report.
+
+Limits are 256 MiB of public/expanded material, 2,000 files, bounded tree depth and
+three GiB plus planned output growth and 10,000 inodes reserved. An over-limit run
+fails rather than omitting required originals. These finite limits apply to candidate
+create/verify/restore; the existing generic historical verifier keeps its uncapped
+size/member defaults. The finalizer never publishes or
+deletes candidate originals. After separately authorized remote custody, verify the
+remote bytes and applicable trust/recovery checks before retiring working copies.
+Close processes and remove only the owned restore/output/run directories whose
+identity and inactivity have been established; candidate `cleanup` retires runtime
+resources but retains originals. If publication fails, preserve the single necessary
+recovery copy with owner/size/expiry and report incomplete custody. Do not prune
+unrelated resources or treat this local receipt as publication.
+
 ## Current scope
 
 The command without `--consumer` remains fixed to **local quotes-node**. For a

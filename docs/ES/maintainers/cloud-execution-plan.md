@@ -165,13 +165,7 @@ a cambios nuevos.
 
 ## Política de conservación: material funcional y archivo histórico
 
-**Dirección de la tarea aprobada, aún no implementada en ejecución.** Se aplica al
-desarrollo nuevo; releases, campañas y declaraciones de cierre existentes publicadas
-o referenciadas permanecen intactas. Esta rama no elimina, reempaqueta ni descarga
-archivos antiguos. El código aún empaqueta automáticamente algunas ejecuciones;
-actualizar este documento no cambia ese comportamiento. Hasta que M1 soporte la
-política, no iniciar un laboratorio de desarrollo incompatible; usar comprobaciones
-documentales/fixtures unitarios o una ruta aprobada.
+M1 implementa los modos de la [matriz operativa](../legitimate-delivery.md#interpretar-conservar-y-retirar). Los workflows de campañas y alojados mantienen su propio protocolo de conservación. Aceptación de M1, confianza alojada y custodia remota requieren comprobaciones independientes.
 
 El **material funcional** incluye SBOM, firmas/bundles, procedencia/resultados,
 informes de calidad, configuración, DB de análisis y entradas necesarias para un
@@ -193,7 +187,9 @@ resultado de aceptación ya no se puede comprobar, repetir únicamente la valida
 pertinente. No reconstruir recibos antiguos ni atribuirlos a otra ejecución. Un
 incidente de seguridad que necesite conservación excepcional exige propuesta acotada.
 
-### Comportamiento existente que debe cambiar M1
+<a id="comportamiento-existente-que-debe-cambiar-m1"></a>
+
+### Conservación histórica inspeccionada en M0
 
 | Productor/consumidor actual | Comportamiento automático o conservado | Cambio previsto |
 | --- | --- | --- |
@@ -257,22 +253,7 @@ conserva también 10 000 inodos libres además del crecimiento previsto. Los lí
 de calidad y carril siguen siendo obligatorios. No reducir puertas para forzar un
 PASS. Evitar DB/contextos duplicados y no inferir capacidad de una suscripción GitHub.
 
-Valores predeterminados propuestos para M1, sujetos a revisión: cada invocación de
-desarrollo tiene **límite de 60 minutos**, **máximo de scratch de 8 GiB por tarea** y
-**máximo de 24 horas** para diagnósticos temporales locales inactivos; los diagnósticos
-remotos CI caducan tras **7 días** cuando se admita. Son techos, no reservas ni
-configuración ya implementada. Prevalecen los límites existentes más estrictos;
-el máximo de 8 GiB cubre salidas de scratch de la invocación, copias de informes/exports
-y adquisición temporal; los almacenes compartidos conservados de herramientas/DB/
-imágenes se contabilizan por separado. Calcular todo el crecimiento conjuntamente
-sobre el filesystem real sin contar dos veces los bytes compartidos; este máximo
-no exime de puertas de capacidad de Docker o DB. Comprobar scratch previsto contra
-espacio real/reservas antes de comenzar. Si no
-basta, reducir concurrencia no relacionada o usar otro runner apropiado; proponer
-una excepción acotada en vez de debilitar controles. La validación final tiene un
-máximo calculado por separado; una copia de recuperación tras fallo de publicación
-recibe plazo explícito (propuesto: 7 días) y se escala antes de caducar si sigue
-siendo la única copia.
+La [guía operativa](../legitimate-delivery.md#interpretar-conservar-y-retirar) define los límites implementados de trabajo, datos, tiempo y diagnóstico. Calcula el crecimiento de Docker y el escáner en el filesystem real antes de una ejecución pesada. Un host detenido puede conservar diagnósticos pendientes hasta que la recuperación sea segura. La retención de logs depende de la configuración de GitHub. M1 no genera artefactos en el CI ordinario ni modifica los ajustes del repositorio. La publicación y el plazo propuesto de siete días para su recuperación quedan fuera de M1.
 
 La limpieza forma parte de la ejecución: registrar IDs inmutables de recursos e
 identidad de run, cerrar y recoger procesos dependientes antes de borrar directorios
@@ -344,24 +325,13 @@ declarada para M1.
    capacidades del runner. Usar comandos de instalación soportados sin desactivar
    verificación; inspeccionar solo presencia de credenciales y usar primero la
    autenticación GitHub HTTPS inyectada.
-4. En M1, implementar el ciclo explícito antes de cualquier run de desarrollo que
-   de otro modo archive automáticamente. Reutilizar interfaces/empaquetadores,
-   conservar compatibilidad legacy y validar la primera PR antes de cambios
-   dependientes del stack.
+4. Usa las entradas de desarrollo admitidas para el trabajo rutinario. Solo una validación final de un candidato revisado pasa al finalizador explícito. Revisa los workflows históricos de campaña antes de invocarlos.
 5. Registrar resumen conciso de PR y propiedad/caducidad de temporales; usar estado
    GitHub/enlaces a runs, no logs versionados por intento. Resolver problemas técnicos
    dentro del alcance. Tras interrupción, inspeccionar recursos vivos propios antes
    de limpiar/reintentar.
 6. Al cerrar el stack, actualizar plan/TODO, resumir diff acumulado y candidato exacto
    probado, checks no ejecutados, limpieza y decisiones. Preparar instrucción de
-   entrada del stack siguiente y esperar revisión humana. M0 termina aquí, antes
-   de implementar M1.
+   entrada del stack siguiente y esperar revisión humana. El propietario registra la aceptación de M1 antes de iniciar M2.
 
-Instrucción sugerida para la siguiente tarea tras aceptación:
-
-> Lee AGENTS.md y docs/EN/maintainers/cloud-execution-plan.md. Confirma la aceptación
-> registrada de M0 e implementa solo el stack M1 aprobado de tres PRs, empezando por
-> feat/development-evidence-mode desde main actualizado. Conserva todos los controles
-> aplicables, usa salidas efímeras de desarrollo y limpieza segura de recursos propios,
-> ejecuta comprobaciones proporcionales y prepara una revisión del stack. No implementes
-> M2, hagas merge ni publiques una release.
+Tras la aceptación humana de las tres capas de M1, actualiza main a la revisión aceptada y abre `spike/kyverno-1-20-selection-revalidation`. Comprueba el soporte oficial vigente y evalúa solo el contrato de selección aprobado para M2. Registra GO, NO_GO o INCONCLUSIVE. El cambio de pins activos y la migración de admisión requieren su propia decisión.

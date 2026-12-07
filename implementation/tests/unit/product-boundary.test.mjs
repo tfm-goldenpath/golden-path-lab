@@ -48,6 +48,7 @@ test('actual projected runtime executes source, service, policy and package oper
  }
  for(const name of ['tests','scripts/lib','scripts/demo.sh','scripts/package-evidence.py','demo','evidence']) assert.equal(existsSync(join(root,name)),false,name);
  assert.match(pass(run('python3',[join(d,'src/evidence-lifecycle.py'),'--help'],d)),/supervise/);
+ assert.match(pass(run('python3',['-I','-S',join(d,'src/finalize-candidate.py'),'--help'],d)),/restore/);
  // Explicitly synthetic source metadata for a unit test; real integration uses
  // the original candidate commit through product-boundary.py's sparse checkout.
  pass(run('git',['init','-q'],d));pass(run('git',['add','.'],d));

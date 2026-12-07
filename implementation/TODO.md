@@ -33,6 +33,8 @@ and deferred manual measurement/calibration scope are not reopened.
 
 Review the three dependent M1 changes together. After owner acceptance, open the bounded M2 spike specified in the [M1–M3 plan](../docs/EN/maintainers/cloud-execution-plan.md#milestones-dependencies-and-small-stacks).
 
+M1 implements ephemeral local execution, the required CI profiles and [explicit candidate finalization](../docs/EN/legitimate-delivery.md#finalize-an-identified-local-candidate). Review the three PRs in dependency order. A verified audit package may describe a failed candidate. Release readiness, remote custody and human acceptance are pending.
+
 ### Completed quality increments and historical observations
 
 PR **#79 is merged** at `d52190240d9f44ef908cd6d3237b2a69ed531157`, including the live-monitor temporary-deletion fix. Its Node observations remain attached to their original revisions.
