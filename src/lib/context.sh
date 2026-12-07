@@ -153,11 +153,13 @@ delivery_package() {
 
 delivery_finalize() {
   local functional=$1 cleanup=$2 retention=$3 code=$1
+  local finished
+  finished=$(python3 -c 'import datetime;print(datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00","Z"))') || return
   [[ "$code" != 0 || "$cleanup" == 0 ]] || code=$cleanup
   [[ "$code" != 0 || "$retention" == 0 ]] || code=$retention
   jq -n --arg mode "$evidence_mode" --argjson exitStatus "$code" --argjson functionalExitStatus "$functional" \
-    --argjson cleanupStatus "$cleanup" --argjson retentionStatus "$retention" \
-    '{schema:"legitimate-delivery-finalization/v1",mode:$mode,status:(if $exitStatus==0 then "PASS" else "ERROR" end),exitStatus:$exitStatus,functionalExitStatus:$functionalExitStatus,cleanupStatus:$cleanupStatus,retentionStatus:$retentionStatus,finishedAt:(now|todateiso8601)}' > "$state_dir/finalization.json"
+    --argjson cleanupStatus "$cleanup" --argjson retentionStatus "$retention" --arg finishedAt "$finished" \
+    '{schema:"legitimate-delivery-finalization/v1",mode:$mode,status:(if $exitStatus==0 then "PASS" else "ERROR" end),exitStatus:$exitStatus,functionalExitStatus:$functionalExitStatus,cleanupStatus:$cleanupStatus,retentionStatus:$retentionStatus,finishedAt:$finishedAt}' > "$state_dir/finalization.json"
 }
 
 # Explicit internal roots for the fixed local profile; no environment API yet.

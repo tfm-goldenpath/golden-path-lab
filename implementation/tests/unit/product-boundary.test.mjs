@@ -227,3 +227,33 @@ for(const name of legacyRootEntries) test(`legacy ${name} startup selects the ca
  for(const cwd of [d,dirname(alias),'/tmp'])
   assert.equal(pass(run('bash',[cwd===dirname(alias)?name.split('/').at(-1):alias],cwd)),root);
 });
+test('development smoke preserves unmatched containers for explicit recovery',t=>{
+ const checkout=temporary(t),root=join(checkout,'implementation'),scripts=join(root,'scripts');
+ const tools=join(checkout,'tools'),marker=join(checkout,'simulate-foreign'),events=join(checkout,'docker-events');
+ for(const dir of [scripts,tools,join(checkout,'src')]) mkdirSync(dir,{recursive:true});
+ cpSync(join(implementation,'scripts/smoke-environment.sh'),join(scripts,'smoke-environment.sh'));
+ cpSync(join(repository,'src/evidence-lifecycle.py'),join(checkout,'src/evidence-lifecycle.py'));
+ writeFileSync(join(root,'versions.env'),'');
+ writeFileSync(join(scripts,'check-environment.sh'),'exit 19\n');
+ writeFileSync(marker,'fixture');
+ writeFileSync(join(tools,'docker'),`#!/bin/bash
+echo "$1 $2" >> "$EVENTS"
+if [[ $1 == ps && $* == *control-plane* && -e $MARKER ]]; then printf '%064d\\n' 42; fi
+`,{mode:0o755});
+ const env={...process.env,PATH:tools+':'+process.env.PATH,EVENTS:events,MARKER:marker,LAB_RETENTION:'development'};
+ const invoke=(...args)=>spawnSync('bash',[join(scripts,'smoke-environment.sh'),...args],{env,encoding:'utf8'});
+ const first=invoke();
+ assert.equal(first.status,19,first.stderr+first.stdout);
+ const initial=JSON.parse(first.stdout.trim().split('\n').at(-1));
+ assert.equal(initial.retained,true);
+ assert.match(first.stdout,/Unconfirmed node identity/);
+ assert.doesNotMatch(readFileSync(events,'utf8'),/^rm /m);
+ rmSync(marker); // The foreign resource was removed by its owner.
+ const retry=invoke('--recover',initial.recoveryDirectory);
+ assert.equal(retry.status,19,retry.stderr+retry.stdout);
+ const final=JSON.parse(retry.stdout.trim().split('\n').at(-1));
+ assert.equal(final.functionalExitStatus,19);
+ assert.equal(final.cleanupStatus,0);
+ assert.equal(final.retained,false);
+ assert.equal(existsSync(initial.recoveryDirectory),false);
+});

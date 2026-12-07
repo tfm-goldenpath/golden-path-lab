@@ -83,7 +83,7 @@ A delivery gets an exclusive directory under `implementation/.tmp/runs/` for rep
 
 ## Cleanup
 
-On normal exit, the runner closes producers, checks owned resources and retires the development directory. The supervisor monitors a one-hour runtime, 8 GiB of working files, 12 GiB of data and 100,000 entries. If it cannot establish retirement, it reports failure and a recovery directory. The receipt gives a 24-hour diagnostic window. If the host stopped, recover from the original checkout when it returns. Use the absolute path printed by the runner:
+On normal exit, the runner closes producers, checks owned resources and retires the development directory. The supervisor monitors a one-hour runtime, 8 GiB of working files, 12 GiB of data and 100,000 entries. If it cannot establish retirement, it reports failure and a recovery directory. The receipt gives a 24-hour diagnostic window. The next invocation of the same kind checks up to 64 entries and retires expired development diagnostics only when ownership, producer shutdown and resource cleanup are proven. It reports blocked cases for explicit recovery. If the host stopped, recover from the original checkout when it returns. Use the absolute path printed by the runner:
 
 ```bash
 bash bin/deliver cleanup "$RUN_DIRECTORY"

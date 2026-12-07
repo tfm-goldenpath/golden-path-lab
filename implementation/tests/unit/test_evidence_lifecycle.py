@@ -37,6 +37,16 @@ class EvidenceLifecycleTests(unittest.TestCase):
                                  '-c', child, str(functional), str(cleanup)], capture_output=True, text=True)
         return result, json.loads(result.stdout.splitlines()[-1])
 
+    def expired_fixture(self, mode='development', safe=True):
+        # A synthetic receipt created by a finished process; no real control result.
+        code = "import importlib.util,json;from pathlib import Path;s=importlib.util.spec_from_file_location('l'," + repr(str(SCRIPT)) + ");m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(json.dumps(m.create(Path(" + repr(str(self.parent)) + "),'delivery'," + repr(mode) + ")))"
+        receipt = json.loads(subprocess.check_output([sys.executable, '-c', code]))
+        state = Path(receipt['stateDirectory'])
+        if safe:
+            (state / '.resources-retired').touch()
+            L.write_new(state / 'finalization.json', {'cleanupStatus': 0, 'retentionStatus': 0})
+        return receipt
+
     def test_development_pass_retires_owned_outputs_without_an_archive(self):
         result, summary = self.invoke()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -64,7 +74,23 @@ class EvidenceLifecycleTests(unittest.TestCase):
         state = Path(summary['recoveryDirectory'])
         self.assertEqual(L.inspect(state)['mode'], 'candidate')
         self.assertTrue((state / 'functional.json').is_file())
+        self.assertEqual(L.regular_json(state / 'lifecycle-summary.json'), summary)
         self.assertFalse(list(self.parent.rglob('*.tar.gz')))
+
+    def test_candidate_outer_failure_is_preserved_and_recovery_cannot_overwrite_it(self):
+        result, first = self.invoke(mode='candidate', cleanup=23)
+        state = Path(first['recoveryDirectory'])
+        self.assertEqual(result.returncode, 23)
+        original = (state / 'lifecycle-summary.json').read_bytes()
+        self.assertEqual(json.loads(original), first)
+        self.assertEqual(first['retentionStatus'], 1)
+        recovery = subprocess.run([sys.executable, str(SCRIPT), 'recover', str(state), '--',
+                                   sys.executable, '-c', CHILD, '0', '0'], capture_output=True, text=True, timeout=5)
+        self.assertEqual(recovery.returncode, 0, recovery.stderr + recovery.stdout)
+        self.assertEqual((state / 'lifecycle-summary.json').read_bytes(), original)
+        latest = json.loads(recovery.stdout.splitlines()[-1])
+        self.assertEqual(latest['operation'], 'recovery')
+        self.assertEqual(L.regular_json(next(state.glob('lifecycle-recovery-*.json'))), latest)
 
     def test_missing_finalization_is_error_even_with_child_exit_zero(self):
         result, summary = self.invoke(child='pass')
@@ -156,14 +182,59 @@ time.sleep(30)
                     time.sleep(0.02)
                 retry = subprocess.run([sys.executable, str(SCRIPT), 'recover', str(state), '--',
                                         sys.executable, '-c', CHILD, '17', '0'], capture_output=True, text=True, timeout=5)
-                self.assertEqual(retry.returncode, 17, retry.stderr + retry.stdout)
-                self.assertFalse(state.exists())
+                self.assertNotEqual(retry.returncode, 0)
+                self.assertIn('retirement is unconfirmed', retry.stderr)
+                self.assertTrue(state.exists())
             finally:
                 if supervisor.poll() is None:
                     supervisor.kill(); supervisor.wait(timeout=5)
                 if producer:
                     try:os.killpg(producer['processGroup'], signal.SIGKILL)
                     except ProcessLookupError:pass
+
+    def test_detached_descendant_is_retired_before_development_files_are_removed(self):
+        pid_file = self.parent / 'detached.pid'
+        child = '''
+import subprocess,sys,pathlib
+p=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)'],start_new_session=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+pathlib.Path(sys.argv[3]).write_text(str(p.pid))
+''' + CHILD
+        result = subprocess.run([sys.executable, str(SCRIPT), 'supervise', '--parent', str(self.parent),
+                                 '--kind', 'delivery', '--mode', 'development', '--', sys.executable,
+                                 '-c', child, '0', '0', str(pid_file)], capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid_file.read_text()), 0)
+
+    def test_expiry_sweep_retires_only_safe_inactive_development(self):
+        receipt = self.expired_fixture()
+        self.assertEqual(L.sweep(self.parent, 'delivery'), [])
+        outcomes = L.sweep(self.parent, 'delivery', current=L.now()+L.dt.timedelta(hours=25))
+        self.assertEqual(outcomes, [{'runId': receipt['runId'], 'status': 'retired'}])
+        self.assertFalse(Path(receipt['rootDirectory']).exists())
+
+    def test_expiry_sweep_preserves_active_unsafe_and_candidate_runs(self):
+        active = L.create(self.parent, 'delivery', 'development')
+        unsafe = self.expired_fixture(safe=False)
+        candidate = self.expired_fixture(mode='candidate')
+        outcomes = L.sweep(self.parent, 'delivery', current=L.now()+L.dt.timedelta(hours=25))
+        self.assertEqual({item['runId'] for item in outcomes}, {active['runId'], unsafe['runId']})
+        self.assertTrue(all(item['status']=='blocked' for item in outcomes))
+        self.assertTrue(all(Path(item['rootDirectory']).exists() for item in (active,unsafe,candidate)))
+
+    def test_expiry_sweep_is_bounded_and_refuses_a_locked_run(self):
+        first = self.expired_fixture()
+        second = self.expired_fixture()
+        fd = L.lock(first['rootDirectory'])
+        second_fd = L.lock(second['rootDirectory'])
+        try:
+            outcomes = L.sweep(self.parent, 'delivery', current=L.now()+L.dt.timedelta(hours=25), limit=1)
+            self.assertEqual(outcomes[-1]['status'], 'bounded')
+            self.assertTrue(Path(first['rootDirectory']).exists())
+            self.assertTrue(Path(second['rootDirectory']).exists())
+        finally:
+            os.close(fd)
+            os.close(second_fd)
 
 
 if __name__ == '__main__':

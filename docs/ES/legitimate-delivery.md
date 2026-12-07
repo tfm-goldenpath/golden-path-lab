@@ -82,7 +82,7 @@ Una entrega usa un directorio exclusivo bajo `implementation/.tmp/runs/`. Allí 
 
 ## Limpieza
 
-La salida normal cierra productores, comprueba los recursos propios y retira el directorio de desarrollo. El supervisor vigila una hora de ejecución, 8 GiB de trabajo, 12 GiB para datos y 100 000 entradas. Si no puede demostrar la retirada, devuelve error e indica el directorio de recuperación. El recibo fija una ventana de diagnóstico de 24 horas. Si el host se detuvo, recupera desde el checkout original al volver a iniciarlo. Usa la ruta absoluta que imprimió el proceso:
+La salida normal cierra productores, comprueba los recursos propios y retira el directorio de desarrollo. El supervisor vigila una hora de ejecución, 8 GiB de trabajo, 12 GiB para datos y 100 000 entradas. Si no puede demostrar la retirada, devuelve error e indica el directorio de recuperación. El recibo fija una ventana de diagnóstico de 24 horas. La siguiente invocación del mismo tipo inspecciona hasta 64 entradas y retira diagnósticos de desarrollo caducados solo cuando acredita propiedad, cierre de procesos y limpieza. Los casos bloqueados se indican para recuperación explícita. Si el host se detuvo, recupera desde el checkout original al volver a iniciarlo. Usa la ruta absoluta que imprimió el proceso:
 
 ```bash
 bash bin/deliver cleanup "$RUN_DIRECTORY"

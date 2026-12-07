@@ -44,8 +44,15 @@ fi
 [[ $# == 1 && "$1" == local || $# == 2 && "$1" == cleanup ]] || { echo 'Use --help for supported invocation.' >&2; exit 2; }
 mode=local; phase=$1; execution_profile=delivery-v1
 [[ -z "$consumer_root" ]] || execution_profile=consumer-v1
+source "$root/versions.env"
+for module in context admission local-environment delivery attestations workload local-delivery; do
+  source "$engine_root/lib/$module.sh"
+done
+context_init
 if [[ "$phase" == local ]]; then
   [[ -z "${GP_STATE_DIR:-}" ]] || { echo 'Delivery resume is unsupported; GP_STATE_DIR cannot select prior state.' >&2; exit 1; }
+  [[ -z "${DELIVERY_CACHE_FROM:-}" && -z "${GP_REUSE_VULNERABILITY_DB:-}" ]] || fail 'Measurement/manual cache controls are not delivery configuration.'
+  [[ "${GP_NODE_IMAGE:-$SERVICE_NODE_IMAGE}" == "$SERVICE_NODE_IMAGE" ]] || fail 'This profile uses the pinned quotes-node base.'
   if [[ "${GP_RUN_SUPERVISOR_PID:-}" != "$PPID" ]]; then
     [[ -z "${GP_VULNERABILITY_SNAPSHOT_ROOT:-}" ]] || { echo 'Lifecycle runs own their snapshot storage; GP_VULNERABILITY_SNAPSHOT_ROOT is incompatible. An immutable GP_VULNERABILITY_DB input remains supported.' >&2; exit 2; }
     [[ "$(realpath -m -- "$root/.tmp/runs")" == "$root/.tmp/runs" ]] || { echo 'Symlinked lifecycle parent' >&2; exit 1; }
@@ -57,11 +64,6 @@ elif [[ -f "$2/evidence-lifecycle.json" || -L "$2/evidence-lifecycle.json" ]]; t
     exec python3 "$engine_root/evidence-lifecycle.py" recover "$2" -- bash "$engine_root/run-delivery.sh" cleanup "$2"
   fi
 fi
-source "$root/versions.env"
-for module in context admission local-environment delivery attestations workload local-delivery; do
-  source "$engine_root/lib/$module.sh"
-done
-context_init
 build_context=services/quotes-node
 if [[ -n "$consumer_root" ]]; then service_root="$consumer_root/service"; build_context="$service_root"; fi
 if [[ "$phase" == cleanup ]]; then
@@ -75,14 +77,18 @@ if [[ "$phase" == cleanup ]]; then
   if [[ "${evidence_mode:-legacy}" == legacy ]]; then
     delivery_package || { [[ "$cleanup_code" != 0 ]] || cleanup_code=1; }
   else
-    delivery_finalize "$(jq -er .exitStatus "$state_dir/result.json")" "$cleanup_code" 0
+    original_functional=$(jq -er .exitStatus "$state_dir/result.json")
+    if [[ -f "$state_dir/finalization.json" && ! -L "$state_dir/finalization.json" ]]; then
+      original_functional=$(jq -er '.functionalExitStatus // .exitStatus' "$state_dir/finalization.json")
+    fi
+    delivery_finalize "$original_functional" "$cleanup_code" 0
   fi
   exit "$cleanup_code"
 fi
 [[ -z "${GP_STATE_DIR:-}" ]] || fail 'Delivery resume is unsupported; GP_STATE_DIR cannot select prior state.'
 [[ -z "${DELIVERY_CACHE_FROM:-}" && -z "${GP_REUSE_VULNERABILITY_DB:-}" ]] || fail 'Measurement/manual cache controls are not delivery configuration.'
 [[ "${GP_NODE_IMAGE:-$SERVICE_NODE_IMAGE}" == "$SERVICE_NODE_IMAGE" ]] || fail 'This profile uses the pinned quotes-node base.'
-create_delivery_state
+state_dir="$GP_RUN_STATE"; private="$GP_RUN_PRIVATE"; delivery_initialized=0
 exec 3>&1 4>&2
 log_pid=
 on_exit() {
@@ -90,6 +96,15 @@ on_exit() {
   code=$functional_code
   trap - EXIT
   trap '' INT TERM
+  if [[ "$delivery_initialized" == 0 ]]; then
+    # No protected operation can run before state initialization returns.
+    # A failed local write does not create Docker or external resources.
+    [[ "$code" != 0 ]] || code=1
+    touch "$state_dir/.resources-retired" || cleanup_code=1
+    delivery_finalize "$code" "$cleanup_code" 0 || true
+    printf 'Delivery initialization failed (exit %s); no infrastructure was attempted.\n' "$code" >&2
+    exit "$code"
+  fi
   # These routines explicitly propagate every failure; protected stages above
   # are never called from a conditional that suppresses Bash errexit.
   environment_cleanup || cleanup_code=$?
@@ -107,6 +122,8 @@ on_exit() {
 trap on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+create_delivery_state
+delivery_initialized=1
 exec > >(tee "$state_dir/run.log") 2>&1
 log_pid=$!
 # Direct stage calls preserve fail-stop behavior within all shared operations.

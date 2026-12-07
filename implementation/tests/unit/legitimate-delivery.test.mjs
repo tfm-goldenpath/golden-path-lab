@@ -114,6 +114,31 @@ test('new entry rejects prior state instead of resuming a laboratory',()=>{
  const r=spawnSync('bash',['scripts/deliver.sh','local'],{cwd:root,encoding:'utf8',env:{...process.env,GP_STATE_DIR:'/previous/laboratory'}});
  assert.notEqual(r.status,0);assert.match(r.stderr,/resume is unsupported/);
 });
+test('unsupported mutable snapshot or measurement controls fail before lifecycle allocation',()=>{
+ for(const setting of [{GP_VULNERABILITY_SNAPSHOT_ROOT:'/tmp'},{DELIVERY_CACHE_FROM:'/tmp'}]) {
+  const r=spawnSync('bash',['scripts/deliver.sh','local'],{cwd:root,encoding:'utf8',env:{...process.env,...setting}});
+  assert.notEqual(r.status,0);assert.doesNotMatch(r.stdout,/evidence-lifecycle-summary/);
+  assert.match(r.stderr,/incompatible|cache controls/);
+ }
+});
+
+test('no-infrastructure lifecycle cleanup skips daemon storage accounting but keeps preflight',t=>{
+ const d=directory(t);
+ const created=spawnSync('python3',['-c',`import importlib.util,json;from pathlib import Path;s=importlib.util.spec_from_file_location('l',${JSON.stringify(join(root,'../src/evidence-lifecycle.py'))});m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(json.dumps(m.create(Path(${JSON.stringify(d)}),'delivery','development')))`],{encoding:'utf8'});
+ assert.equal(created.status,0,created.stderr);
+ const receipt=JSON.parse(created.stdout),state=receipt.stateDirectory;
+ writeFileSync(join(state,'state.json'),JSON.stringify({ownedContainers:{}}));
+ const r=spawnSync('bash',['-c',String.raw`
+set -euo pipefail
+source "$REAL/../src/lib/local-delivery.sh"
+state_dir="$STATE"; engine_root="$REAL/../src"
+docker() { echo called-docker >> "$STATE/docker-calls"; return 77; }
+environment_capacity after-cleanup
+if environment_capacity before-infrastructure; then exit 90; else [[ $? == 77 ]]; fi
+`],{encoding:'utf8',env:{...process.env,REAL:root,STATE:state}});
+ assert.equal(r.status,0,r.stderr);
+ assert.equal(readFileSync(join(state,'docker-calls'),'utf8').trim(),'called-docker');
+});
 test('function-only imports perform no commands or writes',t=>{
  const d=directory(t);
  const r=spawnSync('bash',['-c',String.raw`

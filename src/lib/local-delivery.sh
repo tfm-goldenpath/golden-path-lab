@@ -14,6 +14,11 @@ environment_check() {
 environment_capacity() {
   local checkpoint=$1 docker_root
   [[ ! -f "$state_dir/.evidence-packaged" || "$checkpoint" != after-cleanup ]] || return 0
+  if [[ "$checkpoint" == after-cleanup && -f "$state_dir/evidence-lifecycle.json" && ! -L "$state_dir/evidence-lifecycle.json" && ! -e "$state_dir/java-test-container.id" ]] &&
+     jq -e '.infrastructureAttempted != "true" and (.ownedContainers|type=="object" and length==0) and ((.ownedVolumes // {})|length==0)' "$state_dir/state.json" >/dev/null; then
+    python3 "$engine_root/evidence-lifecycle.py" inspect "$state_dir" >/dev/null || return
+    return 0
+  fi
   docker_root=$(docker info --format '{{.DockerRootDir}}') || return
   { nproc || return; free -h || return; df -h "$root" /tmp "$docker_root" || return; df -i "$root" /tmp "$docker_root" || return; docker system df || return; } > "$state_dir/storage-$checkpoint.log"
   # Cold-start planning allowance, not a universal guarantee. Evidence needs a

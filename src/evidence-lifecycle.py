@@ -6,10 +6,12 @@ Candidate originals survive for explicit finalization. This is a cooperative
 runner, not a sandbox for malicious code running as the same operating-system user.
 """
 import argparse
+import ctypes
 import datetime as dt
 import errno
 import fcntl
 import json
+import itertools
 import os
 from pathlib import Path
 import re
@@ -108,6 +110,7 @@ def create(parent, kind, mode):
                'privateDirectory': str(private), 'startedAt': iso(started),
                'diagnosticExpiresAt': iso(started + dt.timedelta(hours=24)),
                'owner': identity(os.getpid()),
+               'producerSupervision': 'linux-subreaper/v1',
                'rootIdentity': {'device': root.stat().st_dev, 'inode': root.stat().st_ino},
                'maxSeconds': MAX_SECONDS, 'maxBytes': MAX_BYTES,
                'maxDataBytes': MAX_DATA_BYTES, 'maxEntries': MAX_ENTRIES}
@@ -226,6 +229,35 @@ def retire_group(producer):
         time.sleep(0.05)
 
 
+def retire_adopted():
+    """The subreaper owns orphaned descendants, including detached sessions."""
+    until = time.monotonic() + 5
+    while True:
+        children = []
+        for entry in Path('/proc').iterdir():
+            if not entry.name.isdigit():
+                continue
+            try:
+                fields = (entry / 'stat').read_text().rsplit(')', 1)[1].split()
+                if int(fields[1]) == os.getpid():
+                    children.append(identity(int(entry.name)))
+            except FileNotFoundError:
+                continue
+        for owner in children:
+            if live(owner):
+                try:os.kill(owner['pid'], signal.SIGKILL)
+                except ProcessLookupError:pass
+        while True:
+            try:
+                pid, _ = os.waitpid(-1, os.WNOHANG)
+                if pid == 0:break
+            except ChildProcessError:
+                return
+        if time.monotonic() >= until:
+            raise ValueError('Adopted descendant retirement could not be confirmed')
+        time.sleep(0.05)
+
+
 def check_limits(receipt):
     if inspect(receipt['stateDirectory']) != receipt:
         raise ValueError('Lifecycle receipt changed during execution')
@@ -234,8 +266,75 @@ def check_limits(receipt):
         raise ValueError('Lifecycle byte limit exceeded')
 
 
+def inactive_producers(receipt):
+    if live(receipt['owner']):
+        raise ValueError('The original run is still active; cleanup refused')
+    root = Path(receipt['rootDirectory'])
+    records = [root / 'producer.json', *itertools.islice(root.glob('recovery-producer-*.json'), 66)]
+    if len(records) > 65:
+        raise ValueError('Recovery receipt inspection limit exceeded')
+    for record in records:
+        if record.exists():
+            producer = regular_json(record)
+            if live(producer['owner']) or group_members(producer['processGroup']):
+                raise ValueError('An owned producer remains live; cleanup refused')
+    if receipt.get('producerSupervision') == 'linux-subreaper/v1' and (root / 'producer.json').exists() and receipt['owner']['bootId'] == identity(os.getpid())['bootId']:
+        try:
+            retired = regular_json(root / 'producers-retired.json')
+            if retired.get('schema') != 'evidence-producers-retired/v1':
+                raise ValueError('Invalid producer retirement receipt')
+        except FileNotFoundError:
+            raise ValueError('Producer retirement is unconfirmed after abrupt supervisor loss; retain recovery and investigate or recover after an instance restart')
+
+
+def sweep(parent, kind, current=None, limit=64):
+    """Opportunistic bounded expiry, never a timer deleting unresolved resources."""
+    parent = canonical(parent)
+    current = current or now()
+    outcomes = []
+    count = 0
+    with os.scandir(parent) as entries:
+        for entry in entries:
+            count += 1
+            if count > limit:
+                outcomes.append({'status': 'bounded', 'reason': 'Inspection limit reached; remaining entries were not inspected'})
+                break
+            if not re.fullmatch(re.escape(kind) + r'-[a-f0-9]{32}', entry.name) or not entry.is_dir(follow_symlinks=False):
+                continue
+            state = Path(entry.path) / 'evidence/raw' / entry.name
+            try:
+                receipt = inspect(state)
+                if receipt['mode'] != 'development':
+                    continue
+                expires = dt.datetime.fromisoformat(receipt['diagnosticExpiresAt'].replace('Z', '+00:00'))
+                if expires > current:
+                    continue
+                fd = lock(receipt['rootDirectory'])
+                try:
+                    inactive_producers(receipt)
+                    retirement_ready(receipt)
+                    retire(receipt)
+                finally:
+                    os.close(fd)
+                outcomes.append({'runId': entry.name, 'status': 'retired'})
+            except (OSError, ValueError, KeyError) as error:
+                # Unknown/unsafe directories are never adopted or deleted.
+                outcomes.append({'runId': entry.name, 'status': 'blocked', 'reason': str(error),
+                                 'recoveryDirectory': str(state)})
+    return outcomes
+
+
 def run(receipt, command, lock_fd, recovery=False):
     root = Path(receipt['rootDirectory'])
+    def publish(summary):
+        summary['finishedAt'] = iso(now())
+        summary['operation'] = 'recovery' if recovery else 'run'
+        if receipt['mode'] == 'candidate':
+            name = 'lifecycle-recovery-' + uuid.uuid4().hex + '.json' if recovery else 'lifecycle-summary.json'
+            if recovery:
+                summary['originalSummary'] = 'lifecycle-summary.json'
+            write_new(Path(receipt['stateDirectory']) / name, summary)
+        print(json.dumps(summary), flush=True)
     env = dict(os.environ, GP_RUN_STATE=receipt['stateDirectory'],
                GP_RUN_PRIVATE=receipt['privateDirectory'], GP_RUN_ROOT=str(root),
                GP_RUN_MODE=receipt['mode'], GP_RUN_SUPERVISOR_PID=str(os.getpid()),
@@ -245,6 +344,8 @@ def run(receipt, command, lock_fd, recovery=False):
         interrupted.append(signum)
     old_handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGTERM, signal.SIGINT)}
     # The child retains this lock if the supervisor crashes or is killed.
+    if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), 'Cannot establish owned descendant supervision')
     process = subprocess.Popen(command, env=env, start_new_session=True, pass_fds=(lock_fd,))
     try:
         try:
@@ -284,6 +385,10 @@ def run(receipt, command, lock_fd, recovery=False):
         code = process.wait()
         code = code if code >= 0 else 128 - code
         retire_group(producer)
+        retire_adopted()
+        retired = root / 'producers-retired.json'
+        if not retired.exists():
+            write_new(retired, {'schema': 'evidence-producers-retired/v1', 'finishedAt': iso(now())})
         # A short producer may finish between monitoring samples. Its final bytes
         # and root identity must satisfy the same limits before any retirement.
         check_limits(receipt)
@@ -301,21 +406,28 @@ def run(receipt, command, lock_fd, recovery=False):
             summary['retained'] = False
         else:
             summary.update(retained=True, recoveryDirectory=receipt['stateDirectory'])
-        print(json.dumps(summary), flush=True)
+        publish(summary)
         return code
     except (OSError, ValueError, KeyError) as error:
         try:
             final = regular_json(Path(receipt['stateDirectory']) / 'finalization.json')
         except (OSError, ValueError):
             final = {}
-        print(json.dumps({'schema': 'evidence-lifecycle-summary/v1', 'runId': receipt['runId'],
-                          'mode': receipt['mode'], 'exitStatus': process.returncode or 1,
+        code = process.returncode or 1
+        if code < 0:code = 128 - code
+        summary = {'schema': 'evidence-lifecycle-summary/v1', 'runId': receipt['runId'],
+                          'mode': receipt['mode'], 'exitStatus': code,
                           'functionalExitStatus': final.get('functionalExitStatus', final.get('exitStatus')),
                           'cleanupStatus': final.get('cleanupStatus'),
                           'retentionStatus': 1, 'retained': True,
                           'recoveryDirectory': receipt['stateDirectory'], 'error': str(error),
-                          'diagnosticExpiresAt': receipt['diagnosticExpiresAt']}), flush=True)
-        return process.returncode if process.returncode and process.returncode > 0 else 1
+                          'diagnosticExpiresAt': receipt['diagnosticExpiresAt']}
+        try:
+            publish(summary)
+        except (OSError, ValueError) as publication_error:
+            print('ERROR: lifecycle outcome could not be preserved: ' + str(publication_error), file=sys.stderr)
+            print(json.dumps(summary), flush=True)
+        return code
     finally:
         for sig, previous in old_handlers.items():
             signal.signal(sig, previous)
@@ -342,6 +454,9 @@ def main(argv=None):
     if not command:
         parser.error('A child command is required')
     if args.operation == 'supervise':
+        expired = sweep(args.parent, args.kind)
+        if expired:
+            print(json.dumps({'schema': 'evidence-lifecycle-sweep/v1', 'outcomes': expired}), flush=True)
         receipt = create(args.parent, args.kind, args.mode)
     else:
         receipt = inspect(args.state)
@@ -350,12 +465,7 @@ def main(argv=None):
     fd = lock(receipt['rootDirectory'])
     try:
         if args.operation == 'recover':
-            root = Path(receipt['rootDirectory'])
-            for record in [root / 'producer.json', *root.glob('recovery-producer-*.json')]:
-                if record.exists():
-                    producer = regular_json(record)
-                    if live(producer['owner']) or group_members(producer['processGroup']):
-                        raise ValueError('An owned producer remains live; cleanup refused')
+            inactive_producers(receipt)
         return run(receipt, command, fd, args.operation == 'recover')
     finally:
         os.close(fd)
