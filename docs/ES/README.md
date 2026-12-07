@@ -11,6 +11,8 @@
 Para orientarte sin ejecutar, consulta [primeros pasos](getting-started.md).
 Para mantenimiento: [contrato de módulos](../../implementation/docs/ES/architecture.md#organización-implementada-y-dependencias),
 [mapa del repositorio](../EN/maintainers/repository-map.md) y [decisiones actuales](../../implementation/TODO.md#current-decisions-and-actions).
+El [plan de ejecución cloud y cierre](maintainers/cloud-execution-plan.md) define M0–M3,
+el alcance propuesto de versión y la continuidad desde otra tarea.
 [Propón un caso de uso](use-case-intake.md) o consulta el
 [ADR propuesto de selección](maintainers/attestation-selection-contract.md).
 

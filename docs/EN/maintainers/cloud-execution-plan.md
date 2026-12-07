@@ -1,0 +1,331 @@
+# Cloud execution and bounded release plan
+
+[Español](../../ES/maintainers/cloud-execution-plan.md) · [Current decisions](../../../implementation/TODO.md#current-decisions-and-actions) · [Repository map](repository-map.md)
+
+**M0: proposed for human review, 7 December 2026.** This is the canonical execution
+plan for new work. It documents policy and future changes; it does not implement a
+development mode, migrate admission or accept a release. M0 ends with its reviewable
+PR. Start M1 only after the owner accepts the plan and its stack scope.
+
+## Inspected baseline and reconciliation
+
+Fetched `main` and GitHub's merged-PR list on 7 December: both identify
+`03203f4a1b99ed15b7ca1811ee6915e0e3923494` (PR #80). The previously supplied SHA
+therefore remains current at inspection, not a permanent base pin. Reconcile again
+at each stack. Source inspection and historical reports are not a new integration
+validation. No former Codespace or downloaded historical artifact is needed for M0.
+
+| Area | Implemented baseline and limits | Remaining work |
+| --- | --- | --- |
+| Delivery product | [PR #74](https://github.com/tfm-goldenpath/golden-path-lab/pull/74) extracted `bin/deliver`/`src/`; [#75](https://github.com/tfm-goldenpath/golden-path-lab/pull/75) clarified adapters. Fixed local quotes-node delivery is distinct from the lab. | Current-candidate acceptance, supported admission and new retention behavior. Keep `implementation/` canonical and documented `implementacion/` aliases/wrappers compatible. |
+| Independent consumers | [#77](https://github.com/tfm-goldenpath/golden-path-lab/pull/77) Node and [#78](https://github.com/tfm-goldenpath/golden-path-lab/pull/78) bounded Java profiles/templates are merged. [Node](independent-consumer-validation.md) and [Java](java-consumer-validation.md) records describe their own exact revisions. | Broader frameworks/build tools are outside this version; recorded deliveries do not validate a new candidate or establish hosted trust. |
+| Quality | [#79](https://github.com/tfm-goldenpath/golden-path-lab/pull/79) Node native lines/functions/branches and [#80](https://github.com/tfm-goldenpath/golden-path-lab/pull/80) Java JaCoCo lines/methods/branches are implemented opt-in local/CI gates. [Commands and scope](../consumer-quickstart.md#optional-test-and-coverage-gate), [Java](../java-consumer-quickstart.md#optional-java-test-and-coverage-gate), [dated validation](consumer-quality-validation.md). Missing configuration means NOT_EXECUTED, not quality acceptance. | Quality is not an authenticated-results requirement or admission gate. `src/contracts.mjs` still requires seven checks: unitTests, manifestPolicy, workflowPolicy, vulnerabilityPolicy, signature, sbom, provenance. Do not schedule basic Java coverage again. |
+| Security controls | Conftest checks, original SBOM/schema checks, vulnerability policy, independent image signature/SBOM/provenance/results and Kyverno admission exist. | Schema validity is not independent SBOM↔image completeness; freshness/revocation and exact authorization selection are separate contracts. |
+| Admission research | [#65–68](kyverno-cel-migration.md) investigated order dependence, [statement-byte selection](attestation-selection-contract.md), [official feasibility NO_GO](admission-selection-feasibility.md) and [envelope alternative INCONCLUSIVE](immutable-envelope-authorization.md). Active pins remain Kyverno 1.19.2 and ClusterPolicy. | No migration approval follows from a merged investigation. Statement bytes and OCI envelope bytes are different identities. M2 must demonstrate an approved contract on a supported controller. |
+| Laboratory | F01–F14/L01–L06, reference/protected lanes, demonstration and historical campaigns remain lab features. [Readiness matrix](../../../implementation/docs/EN/evaluation-readiness.md) and dated acceptance retain their scope. | Do not reopen deferred human-effort measurement, relabel scripted repair as human productivity, or present the defense viewer as a product dashboard. |
+
+GitHub also reports draft [PR #81](https://github.com/tfm-goldenpath/golden-path-lab/pull/81)
+open at `67a7f2f5f1e416fa540223aff53615afb54e7e67`: an optional independent SBOM/image
+spike with reported bounded dpkg observations, **not merged or adopted**. Its PR
+report was read; its experiments/artifacts were not rerun or retrieved. Reuse its
+design if separately accepted, rather than duplicate it. Tooling updates #72/#82
+and superseded AJV proposal #23 remain open; their disposition is separate work.
+
+### Time-sensitive admission finding
+
+On 7 December, the official [latest release endpoint](https://api.github.com/repos/kyverno/kyverno/releases/latest)
+reported [v1.20.0](https://github.com/kyverno/kyverno/releases/tag/v1.20.0), published
+12 November 2026. Its changelog includes [upstream #18049](https://github.com/kyverno/kyverno/pull/18049):
+deterministic newest-verified-attestation selection, timestamp rules and tie/error
+handling. This does **not** prove exact selection of the statement authorized by
+this project. The release also includes [#18164](https://github.com/kyverno/kyverno/pull/18164)
+and [#18228](https://github.com/kyverno/kyverno/pull/18228): legacy policies cease
+enforcement; retained objects/reports do not prove protection. These are upstream
+source/release observations, not local validation. M2 must recheck versions and
+support then; no active pins change in M0 and no blind 1.20 upgrade is permitted.
+
+## Proposed version to close: GP-RC1
+
+`GP-RC1` is a planning identifier, not a published tag or a production-support
+promise. Recommend one reusable **Linux AMD64 local-delivery candidate**, covering
+the fixed quotes-node path, independent Node and the existing bounded Java profile,
+their opt-in quality commands/CI behavior, development retention and explicit
+authorization on an officially supported admission path. Existing quality remains
+separate from signed results unless the owner explicitly expands this scope.
+
+The candidate is complete only when:
+
+1. M1 demonstrates equivalent applicable controls in development and finalization,
+   bounded temporary state and safe cleanup; development produces no historical packages.
+2. M2 establishes supported admission and the owner-approved selection semantics;
+   CREATE/UPDATE, contradictions, duplicates, cache and integration-error behavior
+   have attributable outcomes. An unresolved NO_GO blocks this target. It can close
+   the spike, not the migration or GP-RC1; narrowing the target needs owner approval.
+3. M3 tests one identified source/engine/configuration candidate across the scoped
+   profiles, preserves fresh final favorable and unfavorable observations, and
+   verifies the final package and declared recovery level. Different SHAs are not
+   silently combined. A changed control invalidates affected acceptance checks.
+4. Documentation and compatibility match observed behavior. Unsupported general Java,
+   production clusters and untested hosted claims remain explicit exclusions.
+5. The owner accepts limitations, licensing/reporting disposition and the candidate;
+   remote custody/publication happens only with explicit authorization and verified
+   destination bytes. A prepared package or draft release is not published custody.
+
+Local trust does not establish GitHub OIDC. M2's hosted checks are required for any
+hosted behavior included in the decision; recommendation is to keep a local product
+claim and treat hosted laboratory regression as a separate, exact-SHA validation
+on an explicitly authorized runner. A missing required hosted check remains a block,
+not an implied waiver. No general hosted-consumer support is added by this plan.
+
+## Milestones, dependencies and small stacks
+
+| Milestone / PR branch | Scope | Acceptance and dependency |
+| --- | --- | --- |
+| **M0** `chore/cloud-execution-plan` | This EN/ES plan, reconciled TODO, navigation and inventory. | Document checks; owner reviews the decisions below. No M1 features in this PR. |
+| **M1.1** `feat/development-evidence-mode` | Explicit development/finalization lifecycle using existing coordinators and packagers. Preserve compatibility and all applicable controls. Separate functional temporary outputs from historical archive. | Tests prove both modes apply the same checks, propagate failures and retire only owned resources. Requires accepted M0. No automatic archive in development, including failure/interrupt paths. |
+| **M1.2** `ci/lightweight-development-validation` | Proportional validation routing, short retention, no routine intermediate uploads/downloads; integrate owned cleanup and concise status. | Required checks/protections still work, unrelated changes cannot skip necessary checks, cleanup failures remain visible. Depends on M1.1; do not change protections administratively. |
+| **M1.3** `feat/release-evidence-finalization` | Fresh bounded candidate validation, existing package/verifier reuse, recovery test and finalization failure handling. | Verifiable final package; clear audit/reexecution scope and bounded recovery after publication failure. No automatic release. Depends on M1.1–2. |
+| **M2.1** `spike/kyverno-1-20-selection-revalidation` | Recheck official versions/support and only the cases needed to decide viability of the approved selection contract. Use M1 ephemeral development mode. | GO/NO_GO/INCONCLUSIVE with same-object authentication, independence, contradiction/duplicate/order/cache/CREATE/UPDATE/error cases and local/hosted scope. Depends on M1 and semantic decision; investigate alternatives without adopting them. |
+| **M2.2–3**, names fixed after GO | One control/renderer/verification PR, then one integration/docs/compatibility PR if separation helps review. | Conditional on explicit semantics and demonstrated official capability. Never leave legacy controls unenforced between pins and policies. Exact-source required integration before migration closure. |
+| **M3** `chore/product-release-readiness` | Freeze candidate, final matrix, package/recovery, coherent support docs and release proposal. | Requires M1 and completed M2, fresh final validation and human release approval. No merge or publication by implication. |
+
+Estimate: **M0 one PR; first implementation block M1 three PRs**. Keep M1.2 and
+M1.3 separate because CI routing and final custody have different failure modes;
+combine only if the resulting diff remains small and both acceptance boundaries
+remain reviewable. Later: one M2 spike, one or two implementation PRs **only after
+GO/decision**, and one M3 readiness PR. Not a fixed promise of migration feasibility.
+
+M2 proceeds in gates: inspect official support/source/API first, then the minimal
+local cryptographic/selection counterexample, then real admission and hosted cases
+when earlier gates permit them. A demonstrated NO_GO stops unnecessary later phases,
+which remain NOT_EXECUTED with a reason. The complete approved matrix is required
+for migration GO/closure, not for documenting an early feasibility rejection.
+
+For a stack, open PR1 against current main, PR2 against PR1, PR3 against PR2; record
+dependency/base/head SHAs and each relevant CI run. Keep each diff independently
+reviewable. Review the cumulative diff and exact top-of-stack candidate at closure.
+After authorized merges, reconcile bases/CI before closing dependents; do not infer
+merge permission. No bypass of CODEOWNERS, branch protection or required per-PR approvals.
+
+## Autonomy, checkpoints and product decisions
+
+Within an accepted stack the agent can implement dependent PRs, run/correct scoped
+tests, resolve justified technical comments, update its own branches/docs and remove
+owned temporaries. Routine names, paragraph organization and reversible fixes do
+not need questions. Maintain one concise PR/stack summary with evaluated SHA,
+commands, outcomes, missing checks, limitations and run links while available.
+Update this plan/TODO at stack closure when status changes; no per-attempt chronicle.
+
+Stop for human review at **M0 acceptance, each stack closure, changes to authorization
+semantics/accepted risk, and final publication**. If an unapproved decision blocks
+one path, document alternatives and continue independent scoped work. Agent review
+is automated review, never human acceptance. No merges, releases, administrative
+changes or unrelated publications without explicit authority. Do not reopen old
+human acceptance to claim approval of new changes.
+
+| Decision to review together in M0 | Recommendation | Alternative and consequence |
+| --- | --- | --- |
+| D1 — authorization identity | Keep exact signed-statement-byte selection as the proposed contract, subject to owner approval and M2 feasibility; retain four independent evidence requirements and delivery context. | Explicit envelope-OCI selection can be investigated, but repacking/re-signing changes identity and requires its own approved semantics. Newest/any PASS is not an equivalent fallback. |
+| D2 — version boundary | Accept GP-RC1's bounded local Node/Java scope and three-PR M1. Quality stays opt-in and separate from authenticated results. | Adding quality to authorization expands contracts/producers/verifiers/admission and adds a separately estimated stack; do not silently make it an M3 prerequisite. |
+| D3 — retention and final custody | Accept ephemeral development, limits below, one fresh final candidate archive; use an existing owner-approved remote destination when finalizing. | Stronger offline reexecution needs additional pinned inputs/storage. Choose that level and destination before M3 acquisition; no new storage service is a prerequisite. |
+| D4 — supported admission/no viable engine | Require official support and an approved demonstrable contract before migration. | If NO_GO, owner can defer the release or explicitly narrow its claim; do not downgrade controls or quietly call the migration complete. |
+| D5 — license/private security channel | Owner selects reuse terms and confirms a private reporting route before a generally reusable/public release. | Keep an explicitly restricted evaluation candidate without claiming a license grant or verified private channel. No license is invented by the agent. |
+
+## Backlog classification for this version
+
+| Item | Classification | Boundary |
+| --- | --- | --- |
+| Existing Node/Java quality measurement | **Already implemented** (#79/#80). | Existing bounded opt-in local/CI scope only; human threshold/scope review remains separate. |
+| Quality in authenticated results | **After this version**, recommended; D2 can change scope. | Seven current signed checks do not include quality. |
+| Independent SBOM↔image consistency | **After this version**; draft #81 is prior optional research. | Not a merged gate or general inventory guarantee; review before reuse. |
+| Deployed-image vulnerability reevaluation | **After this version**. | Needs triggers, DB age, running digest and revocation policy; ordinary pre-delivery scanning already exists. |
+| Fresh authorization on redeployment | **Decision pending**. | D1/M2 must define delivery-specific authorization; continuous freshness/supersession/revocation is deferred, not implied by newest selection. |
+| Supported admission and explicit selection | **Required to close** GP-RC1. | M2; a successful spike alone is insufficient. |
+| AI diagnosis → draft repair PR | **After this version**. | One future bounded opt-in repair flow; no AI delivery authorization or measured manual task. |
+| Additional default policies | **After this version**. | Existing controls retained; new workload/exception scope needs owner oracles. |
+| Manager dashboard | **After this version**. | Existing defense presentation is lab functionality, not a verified product dashboard. |
+| License/security route | **Decision pending**, D5. | Blocks general reuse/public-release claims unless scope is explicitly narrowed. |
+| Context retrieval/Serena/Repomix evaluation | **After this version**, optional. | Existing pilot is INSUFFICIENT_EVIDENCE; no mandatory adoption/benchmark chain. |
+| Full old-dossier custody | **Separate historical decision**. | Preserve outstanding records; not a new requirement to download old runs for M0/M1. |
+
+## Retention policy: functional material versus historical archive
+
+**Approved task direction, not yet implemented runtime behavior.** It applies to
+new development; existing published/referenced releases, campaigns and closure
+records remain untouched. No deletion, repackaging or download of old archives is
+part of this branch. Existing source still auto-packages some runs; do not claim
+that updating this document changes it. Until M1 supports the policy, do not launch
+an incompatible development lab; use document/unit fixtures or an approved path.
+
+**Functional material** includes SBOMs, signatures/bundles, provenance/results,
+quality reports, configuration, scanner DBs and inputs a live control needs. It must
+exist long enough to execute and verify every applicable control. **Historical
+archive** means retained copies/packages/publications for future audit. Removing
+post-run retention must never remove signature, identity, digest, policy, coverage
+or admission verification. Development and finalization differ in retention, not
+in authorization semantics or applicable gates.
+
+Development retains GitHub check state and a concise PR/stack summary, not an
+archive per attempt. No routine tar/ZIP, persistent raw/export/snapshot/DB copies,
+artifact downloads, intermediate release upload or indefinite task workspace.
+Use labelled task-owned temporary directories with declared owners, maximum bytes,
+deadline and cleanup receipt. A failure retains only the diagnosis needed for its
+resolution, then expires. Logs/run links can disappear; do not call them preserved
+historical evidence. If an acceptance result can no longer be checked, rerun only
+the relevant validation. Do not reconstruct old receipts or reassign another run.
+A security incident needing exceptional retention gets a specific bounded proposal.
+
+### Existing behavior M1 must change
+
+| Current producer/consumer | Automatic or retained behavior | Planned change |
+| --- | --- | --- |
+| `src/run-delivery.sh`, `src/lib/context.sh`, `src/lib/local-delivery.sh` | Exit/cleanup calls `delivery_package` (defined in context); evidence and package are retained even on failure. | Explicit lifecycle mode propagated to both normal and failure cleanup; no development archive. Preserve final-mode verification and first failure. |
+| `implementation/scripts/lib/lab.sh`, `demo.sh` | Lab cleanup invokes `package-evidence.py` before owned-resource removal. | Apply same retention policy in lab adapter without changing Fxx/Lxx oracles or ownership. |
+| `implementation/scripts/lane-a-validation.py`, `lane_a_evidence.py` | Copies packages/checksums, preserves DBs and exports. | Development uses bounded shared functional inputs, no persistent copies; final candidate records actual required inputs. |
+| `implementation/scripts/smoke-environment.sh` | Keeps environment logs and diagnostic directories after resource cleanup. | Bound and retire new development outputs once dependent resources are closed. |
+| `implementation/scripts/paired-rg.py`, defense/demo freeze tools | Per-arm/campaign packaging and retained export/static snapshots. | Preserve historical workflows; make new development runs explicit and ephemeral. Campaign/final publication remains a separately chosen operation, not a default dev side effect. |
+| `src/quality-gate.mjs`, `src/quality-java.mjs`, consumer templates | Fresh quality reports under evidence/raw and CI artifacts; controlled scratch cleanup already exists. | Retain reports through verification, then retire according to mode; do not treat NOT_EXECUTED as PASS or drop functional reports early. |
+| `.github/workflows/ci.yml`, golden-path/lane-a/paired/demo workflows | Shared CI uploads Java/Node quality and workflow artifacts; other workflows retain/publish lab outputs. | Change new development routing/retention in M1.2 without weakening required checks; keep explicit final/campaign operations distinct. M0 does not edit these workflows. |
+| `src/package_evidence.py`, `src/verify_package.py`, lab/release wrappers | Existing packaging, safe-member and hash verification. | Reuse for finalization; do not build a parallel archive framework. Hash verification alone is not authenticity or a successful restore. |
+
+### Final candidate archive
+
+Create the auditable archive **only from a real, bounded final validation of the
+identified candidate**. Preserve unfavorable outcomes/incidents that support its
+acceptance or limitations. Include source/engine/configuration identities, artifact
+and image digests, policy versions/thresholds, tests run/unrun, input→decision
+associations, original reports needed for audit, authenticated objects/identities,
+errors and limitations. Distinguish outer/internal integrity, signature/identity
+verification, remote byte verification and actual recovery; one does not prove all.
+
+Declare an **audit level** (retained material supports checking recorded decisions)
+and a **reexecution level** (which inputs/toolchains/DBs/images can actually be
+restored and run). Hashes and mutable/unavailable URLs alone do not promise exact
+reproduction. Do not automatically include caches, node_modules, target, Docker
+images, duplicate DBs or a whole workspace. Include/reference large inputs only
+where the declared recovery level requires them, deduplicating by verified identity.
+Test safe recovery into a fresh bounded directory and rerun the selected checks;
+do not equate archive listing with restoration.
+
+Keep existing exclusions for private keys, tokens, kubeconfigs and private run
+state. Any indispensable private recovery material stays separate, minimal,
+access-controlled and temporary with an owner/expiry; it is never automatically
+uploaded as part of the auditable package.
+
+Publication needs explicit destination/authority. Verify remote bytes and the
+applicable trust/recovery checks before declaring custody complete or deleting
+working copies. On upload failure retain the single necessary local recovery copy
+temporarily, record its owner/size/deadline and report incomplete custody. No failed
+upload is a successful release, and development summaries cannot reconstruct it.
+
+## Resources, cleanup and interruption recovery
+
+Budget: **4 vCPU, 16 GiB RAM, 32 GB disk**, one heavy lab and at most two auxiliary
+workers when capacity permits. M0 observed 5 logical CPUs but a cgroup quota of 4,
+32 GiB memory limit and a 63 GiB workspace filesystem with about 58 GiB free. This
+is a dated observation, not an entitlement or a future-task assumption.
+
+Before each heavy phase inspect actual cgroup/available memory, free bytes and
+Docker/workspace backing filesystems; model peak build/scanner/package growth.
+Preserve existing preflight gates: local delivery's 3 GiB reserve plus planned
+growth: 0.5 GiB for evidence, cold Docker growth of 5 GiB Node / 7 GiB Java, and
+snapshot/cache checks of 2 GiB Node / 4 GiB Java each at applicable checkpoints.
+These are per-path checks, not proof that cumulative growth fits a shared filesystem.
+Final release preparation also protects 10,000 free inodes plus output growth.
+Quality and lane-specific limits remain authoritative. No smaller gate to force a
+pass. Avoid duplicate DBs/contexts, and do not infer capacity from a GitHub plan.
+
+Proposed M1 defaults for review: each development invocation has a **60-minute
+ceiling**, **8 GiB task scratch cap**, and a **24-hour maximum** for inactive local
+diagnostic temporaries; remote CI diagnostics expire after **7 days** when supported.
+These are ceilings, not reservations or already implemented settings. Existing
+stricter limits win. The 8 GiB cap covers invocation scratch outputs, report/export
+copies and temporary acquisition; shared retained tool/DB/image stores are accounted
+separately. Estimate all growth together on the actual backing filesystem without
+double-counting shared bytes; this cap does not waive Docker or DB capacity gates.
+Check predicted scratch against actual free space/reserves
+before starting. If insufficient, reduce unrelated concurrency or use an appropriate
+runner; report a bounded exception proposal instead of weakening controls. Final
+validation has a separately calculated cap; a failed-publication recovery copy gets
+an explicit expiry (proposed 7 days) and escalates before expiry if still the only copy.
+
+Cleanup is part of execution: record immutable resource IDs plus run identity,
+close/reap dependent processes before deleting their directories, and protect active
+runs with ownership/liveness checks. Never follow collected/deleted symlinks, recurse
+outside the owned root, remove another run's files or use global Docker prune.
+Bound stdout/stderr, collection bytes and time. On interruption reconcile owned
+receipts against actual resources and retire safely; do not resume protected stages
+from stale state where current contracts require a fresh delivery. Idempotent
+cleanup must not overwrite the first useful diagnosis or turn incomplete collection,
+verification or retirement into PASS. Report functional and cleanup outcomes separately.
+Some current laboratory deletion paths suppress failures with `|| true`; M1 must
+make retirement outcomes honest for new development runs, not merely document success.
+
+Cloud suitability is a precondition. In particular, Node quality's supervisor
+requires `/proc/self/task/<pid>/children`; a kernel without `CONFIG_PROC_CHILDREN`
+cannot validate that path even inside a container sharing that kernel. Verify tools,
+Docker, proxy/CA access and this capability before choosing a runner. Unsupported
+integration goes to an appropriate Actions/other runner with explicit scope and
+permissions; a skipped/unrun test is not a pass. No secrets in summaries or config.
+
+## Validation by change and M0 checks
+
+| Change | Required evidence of correctness (scope to affected behavior) |
+| --- | --- |
+| Documentation/M0 | AGENTS/CONTRIBUTING consistency, exact ownership inventory and its existing fixtures, relative links/anchors, EN/ES parity, documented command/Make dry-run review, `git diff --check`. No lab or real-run packages. |
+| Service/API | Existing service/unit tests; real HTTP and pinned runtime image checks when runtime behavior changes. |
+| Quality runner | Relevant Node/Java unit tests and bounded real quality cases for the affected adapter; thresholds, absent opt-in, errors, unsafe output and process retirement. No relaxed assertions. |
+| Evidence lifecycle/M1 | Synthetic normal/failure/interrupt/cleanup and compatibility fixtures; then smallest real scoped flow proving unchanged controls and no development archive. Finalization separately tests package/recovery and failed publication handling without an unapproved real release. |
+| Contracts/policies/admission/M2 | Unit/contract, independent Rego/Kyverno policy checks and real offline cryptography as applicable; exact-image real admission and local/hosted trust cases required by the approved contract. Mocks do not establish admission. |
+| Candidate/M3 | Fresh final matrix on identified source/engine/config, bounded profiles and approved admission; package integrity/authenticity/recovery plus verified authorized custody. Retain unfavorable final observations and all NOT_EXECUTED boundaries. |
+
+For M0, from the repository root, stage only intended new documentation/inventory
+files before exact tracked-path validation:
+
+```bash
+python3 docs/EN/maintainers/check_inventory.py
+python3 -m unittest discover -s docs/EN/maintainers -p 'test_inventory.py'
+python3 docs/EN/maintainers/check_inventory.py --summary
+python3 -m unittest discover -s implementation/tests/defense_demo -p 'test_documentation.py'
+make -C implementation --dry-run doctor test smoke-env
+git diff --check
+git diff --cached --check
+```
+
+Also check all changed Markdown links/anchors and command definitions without
+executing referenced lab commands. No new test should assert literal plan text.
+Current push/PR CI runs broader suites and uploads artifacts automatically: inspect
+actual check/run status and logs as needed, without routine artifact downloads.
+Do not modify workflows/protections to avoid M0 checks. The M0 PR reports what ran,
+its SHA and failures/unrun checks; no historical execution archive is generated by
+M0's local commands. Existing automatic CI uploads remain a stated M1 gap.
+
+## Start or continue in a new cloud task
+
+1. Read `AGENTS.md`, `CONTRIBUTING.md`, this plan, current TODO and linked decisions.
+   Read the accepted stack's PR/review outcome; if unavailable, acceptance is pending.
+   Do not rely on previous chat, ignored files or an old Codespace.
+2. Inspect Git status and remotes, preserve others' changes, fetch current main and
+   reconcile merged/open PRs. Use the existing isolated Cloud checkout; do not create
+   a worktree unless requested. Use the approved branch/dependency base, not the
+   historical SHA in this document. Never reset unrelated changes/local commits.
+3. Confirm scope/acceptance criteria, existing tool pins, real capacity and runner
+   capabilities. Use supported setup commands with verification intact; inspect
+   credential presence only and use injected GitHub HTTPS authentication first.
+4. For M1, implement the explicit lifecycle before any development run that otherwise
+   auto-archives. Reuse current interfaces/packagers, preserve legacy compatibility,
+   and validate the first PR before proceeding to dependent changes in the stack.
+5. Record a concise PR summary and temporary-resource ownership/expiry; use GitHub
+   status/run links, not per-attempt versioned logs. Resolve technical issues within
+   scope. If interrupted, inspect owned live resources before cleanup/retry.
+6. At stack closure update plan/TODO status, summarize the cumulative diff and exact
+   tested candidate, unrun checks, cleanup and decisions. Prepare the next stack's
+   entry instruction and wait for human review. M0 stops here before implementing M1.
+
+Suggested next-task instruction after acceptance:
+
+> Read AGENTS.md and docs/EN/maintainers/cloud-execution-plan.md. Confirm M0's recorded
+> acceptance and implement only the approved three-PR M1 stack, starting with
+> feat/development-evidence-mode from updated main. Keep all applicable controls,
+> use ephemeral development outputs and safe owned cleanup, run proportional checks,
+> and prepare one stack review. Do not implement M2, merge or publish a release.

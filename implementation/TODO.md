@@ -2,23 +2,30 @@
 
 ## Current decisions and actions
 
-As of 10 November 2026, PR #78 is merged at
-`ccc52a59c499510d331d5cb06a9a98e164ee2f1e`. The owner authorizes
-`feat/consumer-quality-gate`: an opt-in Node test/coverage command and CI gate,
-local validation, commit/push and a draft PR, without merge or deployment.
-This index separates
-owner decisions, engineering, unexecuted validation and deferred proposals.
+As of 7 December 2026, fetched main is
+`03203f4a1b99ed15b7ca1811ee6915e0e3923494` (PR #80). Independent Node/Java consumers
+and both opt-in quality gates are merged; quality is not yet a signed-results or
+admission requirement. The current authorized branch is documentation-only
+`chore/cloud-execution-plan` (M0). Its [canonical plan](../docs/EN/maintainers/cloud-execution-plan.md)
+([ES](../docs/ES/maintainers/cloud-execution-plan.md)) proposes a bounded candidate,
+three-PR M1 stack, ephemeral development and final-candidate archival. M0 requires
+human review before M1 starts; the retention policy is not yet runtime behavior.
+This index separates owner decisions, engineering, unexecuted validation and deferred proposals.
 Merge/CI does not establish human acceptance, custody or untested execution.
 Dated checklists below retain their original conclusions; this index supplies
 current navigation, not replacement evidence.
 
 | Item | Current status/type | Decision owner / role | Next action | Blocks | Canonical record |
 | --- | --- | --- | --- | --- | --- |
+| M0 cloud continuity and GP-RC1 plan | Documentation proposal; human acceptance pending | Owner reviews; agent prepares | Review version boundary, authorization semantics, retention/limits and M1 stack together; no M1 implementation in M0 | Starting the new stack | [Execution plan](../docs/EN/maintainers/cloud-execution-plan.md) |
+| Node/Java quality / PR #79–80 | Merged opt-in local/CI gates; authenticated quality deferred | Maintainer; owner reviews scope/thresholds | Reuse existing gates; decide separately whether quality belongs in authenticated results | Expanded authorization claim only | [Quality record](../docs/EN/maintainers/consumer-quality-validation.md) |
+| Independent SBOM/image spike / PR #81 | Open draft at `67a7f2f`; reported bounded observations, not in main | Owner/reviewer | Review existing spike before any new design; no experiment rerun or archive retrieval in M0 | Optional adoption, not GP-RC1 | [PR #81](https://github.com/tfm-goldenpath/golden-path-lab/pull/81) |
 | Bounded local separation / PR #74 | Merged at `e0f2f569`; broader acceptance/custody remain separate | Repository owner/reviewer | Use merged local engine; review this interface increment separately | Acceptance of this increment | [PR #74](https://github.com/tfm-goldenpath/golden-path-lab/pull/74), [validation](../docs/EN/maintainers/delivery-core-validation.md#p01b-implementation-boundary--4-november-2026) |
-| Interfaces / PR #75 and independent consumer | PR #75 merged at `f64dcc0`; PR #77 merged; review-fix independent delivery PASS at `0f949b4`, including one directed negative admission binding; legacy `4d743fa` observations retained; human review pending | Maintainer implements; owner reviews | Preserve PR #77 corrections, failed attempts and exact-revision receipts; retain historical [PR #75 receipts](../docs/EN/maintainers/delivery-core-validation.md#pr-75-review-fixes--5-november-2026) | Supported consumer claim; then bounded Java trial | [Consumer validation](../docs/EN/maintainers/independent-consumer-validation.md), [migration map](../docs/EN/maintainers/repository-map.md#migration-sequence) |
+| Interfaces / PR #75 and independent consumer | PR #75 merged at `f64dcc0`; PR #77 merged; review-fix independent delivery PASS at `0f949b4`, including one directed negative admission binding; legacy `4d743fa` observations retained; human review pending | Maintainer implements; owner reviews | Preserve PR #77 corrections, failed attempts and exact-revision receipts; retain historical [PR #75 receipts](../docs/EN/maintainers/delivery-core-validation.md#pr-75-review-fixes--5-november-2026) | Human acceptance of the bounded consumer claim; Java #78 is already merged | [Consumer validation](../docs/EN/maintainers/independent-consumer-validation.md), [migration map](../docs/EN/maintainers/repository-map.md#migration-sequence) |
 | License and private security route | Owner decisions pending | Repository owner | Select reuse terms and verify a private reporting channel | Declared reuse grant/private reporting instructions | [Reuse/support](../docs/EN/getting-started.md#reuse-and-support) |
 | Full historical dossier custody and detailed release review | Owner verification/review pending; partial custody confirmations retained | Evidence custodian / human reviewer | Complete required-original preservation and detailed review | Complete custody/release-review claims, not accepted reduced evaluation | [P00](#p00--laboratory-release-custody-before-product-restructuring), [custody assessment](../docs/EN/maintainers/repository-map.md#p00-baseline) |
 | PR #72 CLI update | Open; engineering compatibility validation and review pending | Tooling maintainer / reviewer | Check CLI 0.90.0 against three profiles, locks/hooks and required build/startup boundaries in separate work | Adopting #72; not #74 docs | [Update record](../docs/EN/maintainers/dependabot-tooling.md), [PR #72](https://github.com/tfm-goldenpath/golden-path-lab/pull/72) |
+| PR #82 CLI update | Open; newer 0.91.0 proposal, not adopted | Tooling maintainer / reviewer | Reconcile with #72 in a bounded maintenance task | Tooling update only | [PR #82](https://github.com/tfm-goldenpath/golden-path-lab/pull/82) |
 | PR #23 AJV update | Open; superseded proposal, owner disposition pending | Repository owner | Proposed: close as superseded after reviewing main's AJV/fast-uri correction; no action taken here | Disposition of old update only | [Dependency record](../docs/EN/maintainers/dependency-refresh-validation.md), [PR #23](https://github.com/tfm-goldenpath/golden-path-lab/pull/23) |
 | Admission-selection semantics and official capability | Owner semantic decision + engineering/support gate + validation pending | Product/security owner; admission maintainer | Decide statement-byte vs experimental envelope contract; establish supported official engine and same-object binding, then full local/hosted checks | Authorization-selection implementation and CEL adoption | [ADR](../docs/EN/maintainers/attestation-selection-contract.md), [NO_GO](../docs/EN/maintainers/admission-selection-feasibility.md), [INCONCLUSIVE spike](../docs/EN/maintainers/immutable-envelope-authorization.md) |
 | Hosted trust on extracted source | Validation NOT_EXECUTED on this candidate | Owner authorizes; maintainer executes | Separately authorize exact-SHA hosted verification; preserve historical successes | Current-source hosted readiness claim, not local-path evidence | [PR #74 limits](../docs/EN/maintainers/delivery-core-validation.md#p01b-observed-execution-and-handoff) |
@@ -26,17 +33,26 @@ current navigation, not replacement evidence.
 | Context retrieval | Optional evaluation; INSUFFICIENT_EVIDENCE, no navigation adoption | Research owner / reviewer | Review protocol/scoring/custody; choose a further pilot only if useful | Adoption claims only; no mandatory benchmark chain | [Pilot](#g-context-retrieval-pilot-perfcodex-context-retrieval) |
 | Maintenance and dated review prompts | Historical/integrated, not future branches | Maintainer | Use merged dependency/devcontainer/security/Actions/updater work; review only remaining items above | No renewed implementation gate | [Maintenance history](#subsequent-maintenance-branches-outside-p03) |
 
-The 2 November review target below is **historical**, not a new scheduled action;
-no fresh engine-release investigation is claimed here. The separate 30 November
-09:00 Europe/Madrid reminder remains unchanged, not a retirement date or upgrade
-authorization. The [accepted reduced evaluation](registros/evaluation_acceptance_20261004_ES.md)
+The 2 November review target and 30 November 09:00 Europe/Madrid reminder below
+are **historical**, not future scheduled actions or upgrade authorization. M0's
+[dated upstream inspection](../docs/EN/maintainers/cloud-execution-plan.md#time-sensitive-admission-finding)
+confirms Kyverno 1.20.0 includes #18049 and removes legacy enforcement; no new
+admission experiment or active-pin update is claimed. The [accepted reduced evaluation](registros/evaluation_acceptance_20261004_ES.md)
 and deferred manual measurement/calibration scope are not reopened.
 
 ### Next implementation increment
 
+After M0 acceptance, start M1.1 `feat/development-evidence-mode`, followed by the
+dependent CI and finalization PRs in the [M1 stack](../docs/EN/maintainers/cloud-execution-plan.md#milestones-dependencies-and-small-stacks).
+Do not run a development lab that auto-archives before the new mode supports the
+approved policy. Existing historical packages and custody records remain untouched.
+
+### Completed quality increments and historical observations
+
 PR **#79 is merged** at `d52190240d9f44ef908cd6d3237b2a69ed531157`, including the live-monitor temporary-deletion fix. Its Node observations remain attached to their original revisions.
 
-Current branch: **`feat/java-quality-gate`**. Adds opt-in Java tests and JaCoCo
+PR **#80 is merged** at `03203f4a1b99ed15b7ca1811ee6915e0e3923494`.
+`feat/java-quality-gate` added opt-in Java tests and JaCoCo
 lines/methods/branches, strict committed scope/configuration, deterministic
 PASS/FAIL/ERROR and NOT_EXECUTED when absent, with bounded local/CI evidence.
 No admission, authenticated results, profile versions or delivery policies change.
@@ -86,13 +102,19 @@ outcome; only their operating requirements remain open.
 | --- | --- | --- |
 | Broader Java support | Frameworks, dependencies, alternative build tools and general workload configuration | Separate from the bounded Java trial above; no general Java-support claim from one service. |
 | AI blocker diagnosis → draft PR | Allowed blockers, readable evidence, redaction, credentials, patch scope and retry limits | One opt-in diagnosis/repair case ending in a draft PR with reproducible tests and human review; AI cannot authorize delivery or enter measured manual tasks. |
-| Broader quality coverage | Java measurement and any authenticated-results/admission contract | Separate from the opt-in Node CI/local gate above; define independent oracles and validation before adoption. |
+| Authenticated quality and broader coverage | Signed-results/admission semantics, additional adapters and scope beyond the implemented Node/Java gates | Basic Java measurement is complete in #80. Define independent oracles for authenticated quality separately; recommended after GP-RC1. |
 | Deployed-image vulnerability reassessment and redeployment freshness | Trigger/cadence, DB/evidence age, exact running digest and reject/revoke/reprepare behavior | Bounded reassessment of one deployed digest plus new-delivery freshness rules; retain original authorization, reports and failure/unreached states. Separate from currently deferred continuous revocation in the [ADR](../docs/EN/maintainers/attestation-selection-contract.md). |
 | Independent SBOM/image inventory comparison | Independent source, matching rules, scope and discrepancy oracle | One genuine image comparison with attributable differences; no inventory-completeness claim from schema validity. |
 | Scoped default Conftest/Kyverno policies | Supported workloads/namespaces, rule catalogue, exceptions and change ownership | One agreed default scope with matching tests per consumer and real admission where required; preserve existing oracles until explicitly changed. |
 | Manager-oriented control/evidence dashboard | Audience decisions, data sources, freshness, access and unknown-state presentation | Read-only view of verified records linking controls to evidence; distinguish PASS/rejection/error/unreached and historical/current data. Existing defense presentation is not this product. |
 
 ## P00 — laboratory release custody before product restructuring
+
+The P00/P01/P01b and other dated sections below retain their original decisions and
+unchecked human/custody gates. Old implementation sequences are historical, not a
+fresh backlog: bounded P01b/#74, P03b/#75, P04/#77 and Java/#78 are now merged.
+Use the current index and M0–M3 plan above for new work; do not infer acceptance
+or complete custody from those merges.
 
 - [ ] Preparation/tooling reviewed: [EN guide](docs/EN/lab-release-freeze.md), [ES guide](docs/ES/lab-release-freeze.md), [validation](registros/lab_release_freeze_EN.md). Implementation alone does not satisfy review.
 - [x] Owner confirms downloaded frozen-0002 custody/hash on 24 October 2026; recorded separately from local automated verification.
@@ -130,9 +152,9 @@ owner and are not P00/P01 blockers. Historical entries below retain their dates.
 - [x] Complete documentation/inventory validation: exact 500-path coverage, 10 focused validator tests, relative links/anchors, EN/ES navigation, command dry-run and protected-path comparison. See the [validation record](../docs/EN/maintainers/validation.md).
 - [ ] Human review and acceptance of P01. AI assistance: OpenAI Codex / GPT-6; no human review inferred.
 - [x] P03 `refactor/delivery-core`: bounded functional implementation and both Linux integrations on `e3850a4`; human PR review remains pending below.
-- [ ] P01b physical product/laboratory file separation, after applicable custody/review gates.
-- [ ] P03b script/interface consolidation or deletion after caller/compatibility review.
-- [ ] P04 real consumer template; new controls, dashboard redesign, P15 richer catalogue and future product release remain later work.
+- [x] Bounded P01b local separation merged in #74; broader physical separation/custody/review remain separate (status reconciled 7 December).
+- [x] Bounded P03b interface consolidation merged in #75; no blanket deletion or compatibility retirement approved.
+- [x] P04 independent Node template merged in #77, followed by bounded Java #78. New controls, dashboard and P15 remain later work; next release work follows M0–M3.
 
 P01 can be developed locally or in Codespaces without Kubernetes. Its validation
 is documentation/inventory validation, not a new laboratory run. Later runtime
@@ -155,14 +177,14 @@ review, or rewrite their earlier conclusions. Actual baseline: fetched main
 - [x] Validate the bounded candidate: real sparse-checkout delivery `delivery-UMD8FHsa` on `185401c`, representative lab `run-M7Hm2UlM` and shared suite on `6e721a1`; verify archives/retirement and retain the failed first lab attempt. Product inputs are identical across those candidates; see the [existing validation record](../docs/EN/maintainers/delivery-core-validation.md#p01b-implementation-boundary--4-november-2026).
 - [ ] Human review of this bounded increment. No repository-wide separation claim.
 - Remaining physical/mixed interfaces: neutral policies/schemas/pins/tooling and selected synthetic service still under `implementacion/`; laboratory adapters/tests remain there; shared contracts retain compatibility namespaces/profiles and hosted trust adapters. Configuration is internal, fixed to quotes-node/local.
-- Next: interface consolidation → independent consumer template → Java trial. Separate CLI compatibility work for Dependabot PR #72 remains outside this branch.
+- Historical next sequence on 4 November: interface consolidation → independent consumer template → Java trial. Those bounded increments are now merged (#75/#77/#78); use the current M0–M3 index. Separate CLI compatibility work for Dependabot PR #72 remains outside that increment.
 - Admission-selection capability/validation blockers, hosted negative gaps, deferred human calibration, new controls, dashboard and release work remain unchanged. No campaign rerun or publishing dispatch is authorized here.
 
 ## Structured use-case intake (`docs/use-case-intake`)
 
 - [x] Start from fetched main `3e5a41c0d94ab8e68b152cc47991812b61e066f0` (PR #71) in a clean worktree, preserving unrelated work.
 - [x] Add one public EN-labelled form accepting EN/ES answers, three required inputs (category, problem and success), two optional inputs (environment and references/ideas) and non-sensitive guidance; no routing defaults or automation. [EN guide](../docs/EN/use-case-intake.md) / [ES](../docs/ES/use-case-intake.md) explain observable outcomes and maintainer triage.
-- [x] Distinguish proposed, implemented and revision/boundary-verified capabilities; Java/template and vulnerability reassessment examples are illustrative and unimplemented. Preserve all twenty Fxx/Lxx expectations.
+- [x] Distinguish proposed, implemented and revision/boundary-verified capabilities; Java/template and vulnerability reassessment examples were illustrative and unimplemented at the 4 November validation. Bounded Node/Java templates were subsequently merged (#77/#78); vulnerability reassessment remains deferred. Preserve all twenty Fxx/Lxx expectations.
 - [x] Initial validation at `655a1f8` (4 November 2026): pinned YAML parsing and 5 form contract tests; affected policy target passes (129 Python tests, 62 Conftest decisions, 16 Kyverno checks and existing workflow/manifest checks). Exact 542-path inventory, 10 inventory regressions and 402 relative links/anchors pass. Assistant walkthrough of both unimplemented examples finds all five answers actionable with explicit unknowns; this is not a human usability study. Initial policy attempt lacked installed AJV in the new worktree; reuse of existing pinned modules resolved it without dependency changes.
 - [x] Refine the form to five fields (three required, two optional) and shorten both public guides. Six focused form tests, exact inventory/10 regressions and 243 relative links/anchors including all incoming guide links pass; no links target removed headings. PR records final refinement CI separately from the initial validation above.
 - [ ] Human review and acceptance of this increment; assistant walkthrough is not a human usability study. PR records exact checks and final-source CI.
@@ -307,8 +329,8 @@ runner/analyzer, original observations and executed-source hashes.
 Historical coordination proposals from the pilot follow. The pilot, Actions
 refresh, Dependabot setup and intake are now merged; bounded local separation is
 merged in PR #74 at `e0f2f569`. Interface consolidation and the English migration
-are implemented on the current branch above; an independent consumer template
-is the next bounded proposal after review. The old pairs are not a work
+were merged in #75; independent Node/Java consumers followed in #77/#78 and quality
+in #79/#80. The old pairs are not a work
 queue or renewed authorization; unselected future names remain proposals.
 
 | Pair | Scope and acceptance boundary |
@@ -318,8 +340,9 @@ queue or renewed authorization; unselected future names remain proposals.
 | Conditional future pair: physical product/lab separation + AI assistance design for blocks | Branch names not fixed; pairing proposed only. Separation retains custody/review gates and proves product operation without laboratory files. AI assistance must remain outside deterministic security/acceptance decisions. |
 | Conditional future pair: consumable template + control-catalogue documentation | Branch names not fixed; pairing proposed only after interfaces stabilize. A real independent consumer execution is required; no fictional supported template beforehand. |
 
-Keep the dependency sequence **physical separation → script/interface
-consolidation → consumable template → Java trial depending on that template**.
+The historical dependency sequence was **physical separation → script/interface
+consolidation → consumable template → Java trial depending on that template**;
+its bounded implementation is complete. Use M0–M3 for new work.
 Delivery-authorization implementation remains blocked by its documented support,
 format/admission and hosted-validation requirements; this navigation pilot does
 not unlock it. The independent 30 November reminder is unchanged.

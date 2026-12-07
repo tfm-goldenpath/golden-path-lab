@@ -65,18 +65,18 @@ The optional [context retrieval pilot](context-retrieval.md) records a bounded
 A/B/C comparison; it does not change these navigation or ownership rules.
 
 <!-- inventory-summary:start -->
-862 tracked paths; 508 individually enumerated scripts/helpers/tests.
+870 tracked paths; 513 individually enumerated scripts/helpers/tests.
 
 | Current classification | Paths |
 | --- | ---: |
-| developer | 420 |
+| developer | 422 |
 | generated | 1 |
 | historical | 63 |
 | laboratory | 273 |
-| product | 77 |
-| shared | 28 |
+| product | 81 |
+| shared | 30 |
 
-121 entries carry explicit investigation notes; these are unresolved migration/coverage questions, not missing inventory rows.
+123 entries carry explicit investigation notes; these are unresolved migration/coverage questions, not missing inventory rows.
 
 <!-- inventory-summary:end -->
 
@@ -151,9 +151,12 @@ Scope clarification — 4 November 2026: the owner explicitly authorizes the bou
 human acceptance remains pending. This supersedes the earlier intake prerequisite
 for this increment only; the dated P01 validation record retains its original
 conclusion. Custody, physical restructuring and broader acceptance remain separate.
-The dependency sequence remains physical separation → interface consolidation →
-independent consumer template → Java trial. Admission-selection implementation
-retains its existing capability and validation blockers.
+That bounded implementation sequence is now merged through PR #78; Node and Java
+opt-in quality followed in #79–80. It is not a new backlog. The
+[cloud execution plan](cloud-execution-plan.md) defines proposed M0–M3 continuity,
+ephemeral development and final-candidate archival. Human acceptance and historical
+custody remain separate; admission still requires a semantic decision, demonstrated
+official capability and exact-source validation.
 
 P15's richer
 control/evidence catalogue, new quality/security/runtime controls, dashboard redesign
