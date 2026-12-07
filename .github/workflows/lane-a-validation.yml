@@ -2,6 +2,14 @@ name: Lane A integration validation
 
 on:
   workflow_dispatch:
+    inputs:
+      purpose:
+        description: Validation to run
+        type: choice
+        default: campaign
+        options:
+          - campaign
+          - development
 
 permissions:
   contents: read
@@ -11,7 +19,25 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  development:
+    if: inputs.purpose == 'development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Validate one temporary local delivery
+        uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca
+        with:
+          configFile: .devcontainer/implementation/devcontainer.json
+          push: never
+          inheritEnv: false
+          runCmd: bash bin/deliver local --evidence-mode development
   validation:
+    if: inputs.purpose != 'development'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:

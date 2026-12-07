@@ -4,6 +4,12 @@
 
 M0 merged at `42b7faa` (PR #83). The authorized M1 stack implements retention in layers. The current entry-point matrix is in [retention modes and cleanup](../legitimate-delivery.md#evidence-and-retirement). M1 human acceptance is pending. The dated inspection and original plan follow.
 
+The required `tests` job uses the documentation profile only for an exact, exclusively guide-only change. Code, configuration, mixed changes and unknown comparisons select the full suite. Ordinary CI verifies functional reports, writes a summary for the evaluated SHA and uploads no artifacts. GitHub retains console logs according to repository settings. To validate a single local development delivery on the pinned Actions devcontainer, use the Lane A workflow with the explicit purpose below. The campaign option retains its historical behavior.
+
+```bash
+gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=development
+```
+
 ## Inspected baseline and reconciliation
 
 Fetched `main` and GitHub's merged-PR list on 7 December: both identify

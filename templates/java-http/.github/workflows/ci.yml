@@ -55,20 +55,3 @@ jobs:
             echo 'Java quality gate: ERROR (missing summary; inspect job log).' >> "$GITHUB_STEP_SUMMARY"
           fi
           bash "$GITHUB_WORKSPACE/engine/bin/deliver" quality --verify "$RUNNER_TEMP/java-quality"
-      - name: Retain quality evidence even on rejection
-        if: always() && steps.quality.outputs.enabled == 'true'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: java-quality-${{ github.run_id }}-${{ github.run_attempt }}
-          include-hidden-files: true
-          path: ${{ runner.temp }}/java-quality/**
-          if-no-files-found: error
-          retention-days: 14
-      - name: Retain ordinary test evidence
-        if: always() && steps.quality.outputs.enabled == 'false'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: java-ordinary-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/java-ordinary/**
-          if-no-files-found: error
-          retention-days: 14

@@ -195,7 +195,7 @@ los artefactos cuando retirada/colección falla. Use `python3
 registrada; exige ID, propietario e imagen exactos. No elimine trabajo vivo.
 
 CI usa Ubuntu con Node/Docker y motor por SHA; calidad activa o pruebas ordinarias
-una vez, con resumen/artefactos incluso al rechazar. Sin Docker-in-Docker
+una vez, con resumen y verificación incluso al rechazar. El runner alojado retira sus informes. Sin Docker-in-Docker
 privilegiado, secretos de publicación ni cambios de admisión. El
 [registro único](../EN/maintainers/consumer-quality-validation.md) distingue fixtures
 locales/CI del motor de ejecución alojada en un repositorio consumidor real.

@@ -219,7 +219,7 @@ work. Cleanup needs exact ID, owner and image receipts.
 
 The starter workflow uses Ubuntu with Node/Docker and the exact engine checkout.
 Opted-in consumers invoke this public command; otherwise the bounded ordinary
-Java tests run once. Summaries/artifacts are retained on rejection. No privileged
+Java tests run once. Rejections appear in the job summary. The hosted runner retires its reports. No privileged
 Docker-in-Docker, publication secrets or admission changes are introduced.
 See the [single quality validation record](maintainers/consumer-quality-validation.md)
 for actual local/engine-CI observations, distinct from hosted consumer execution.
