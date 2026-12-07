@@ -72,7 +72,26 @@ jobs:
         if: steps.scope.outputs.scope != 'docs'
         run: |
           python3 scripts/check-tool-versions.py
-          make test WORKFLOW_EVIDENCE="$GP_CI_DIR/workflow-ci"
+          set -o pipefail
+          if make test WORKFLOW_EVIDENCE="$GP_CI_DIR/workflow-ci" 2>&1 | tee "$GP_CI_DIR/shared-check.log"; then
+            exit 0
+          else
+            status=$?
+          fi
+          # Keep check annotations available when full hosted logs have expired.
+          python3 - "$GP_CI_DIR/shared-check.log" <<'PYTHON'
+          import re, sys
+          count = 0
+          with open(sys.argv[1], errors='replace') as lines:
+              for line in lines:
+                  text = re.sub(r'\x1b\[[0-9;]*m', '', line).strip()
+                  if re.match(r'^(not ok |✖ |FAIL: |ERROR: |make: \*\*\*)', text):
+                      print('::error title=Shared check::' + text[:500].replace('%', '%25').replace('\r', '%0D'))
+                      count += 1
+                      if count == 12:
+                          break
+          PYTHON
+          exit "$status"
       - name: Run bounded Java service tests
         if: steps.scope.outputs.scope != 'docs'
         run: make test-java JAVA_TEST_OUTPUT="$GP_CI_DIR/java-service-tests"
