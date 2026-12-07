@@ -305,13 +305,18 @@ git diff --cached --check
 
 Comprobar también enlaces/anclas Markdown cambiados y definiciones de comandos sin
 ejecutar comandos de laboratorio referenciados. No añadir una prueba que compruebe
-literalmente el texto del plan. La CI actual de push/PR ejecuta suites más amplias
-y sube artefactos automáticamente: inspeccionar estado real de checks/runs y logs
-según necesidad, sin descargas rutinarias de artefactos. No modificar workflows/
-protecciones para evitar checks M0. La PR M0 informa de lo ejecutado, SHA y fallos/
-checks no ejecutados; sus comandos locales no generan un archivo histórico de
-ejecución. Los uploads automáticos existentes de CI siguen siendo una carencia
-declarada para M1.
+literalmente el texto del plan. Durante M0, los checks de push y PR ejecutaban
+suites más amplias y subían artefactos automáticamente. La PR #83 registra la
+revisión evaluada y los resultados. Sus comprobaciones locales de planificación
+no generaron archivos de ejecución. El flujo de desarrollo de M1 registra el
+commit, los checks y el diagnóstico en Actions y retira los informes temporales.
+
+El evaluador de vulnerabilidades existente exige un contador positivo de éxitos de
+Conftest. La versión fijada puede informar de cero éxitos para un informe válido
+con varios hallazgos bloqueantes. En ese caso la entrega registra un error
+operativo y se detiene antes de la firma y la admisión. La PR #86 registra la
+ejecución de desarrollo y su diagnóstico. Hay que revisar esa clasificación por
+separado antes de usar esa ejecución para aceptar un candidato.
 
 ## Iniciar o continuar en una tarea cloud nueva
 
