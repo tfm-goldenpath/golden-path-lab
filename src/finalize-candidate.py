@@ -8,7 +8,6 @@ import argparse
 import base64
 import datetime as dt
 import hashlib
-import io
 import importlib.util
 import json
 import os
@@ -25,7 +24,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from package_evidence import write_package, is_public_key_pem
-from verify_package import verify_package, sha
+from verify_package import open_verified_package, sha
 
 _lifecycle_spec = importlib.util.spec_from_file_location('candidate_lifecycle', Path(__file__).with_name('evidence-lifecycle.py'))
 _lifecycle = importlib.util.module_from_spec(_lifecycle_spec)
@@ -363,14 +362,18 @@ def receipt(run):
     return {'schema': value['schema'], 'mode': 'candidate', 'runId': run.name, 'startedAt': value['startedAt']}
 
 
+def check_capacity(parent, growth):
+    fs = os.statvfs(parent)
+    if fs.f_bavail * fs.f_frsize < RESERVE + growth or fs.f_favail < 10000 + MAX_FILES * 3:
+        fail('Insufficient capacity; preserve 3 GiB and 10000 inodes plus output growth')
+
+
 def fresh_output(path, growth=MAX_BYTES * 3):
     path = Path(path)
     if not path.is_absolute():
         fail('Absolute output path required')
     parent = canonical(path.parent, directory=True)
-    fs = os.statvfs(parent)
-    if fs.f_bavail * fs.f_frsize < RESERVE + growth or fs.f_favail < 10000 + MAX_FILES * 3:
-        fail('Insufficient capacity; preserve 3 GiB and 10000 inodes plus output growth')
+    check_capacity(parent, growth)
     path.mkdir(mode=0o700)
     return path
 
@@ -416,14 +419,11 @@ def authentication(files, public_key=None):
 
 def restore_bytes(archive, target, expected_hash):
     archive = canonical(archive)
-    if sha(archive) != expected_hash:
-        fail('Independent package hash mismatch')
-    checked = verify_package(archive, max_bytes=MAX_BYTES, max_members=MAX_FILES + 3, max_depth=5)
-    frozen = read(archive, MAX_BYTES)
-    if digest(frozen) != expected_hash:
-        fail('Archive changed before restore')
-    target = fresh_output(target, MAX_BYTES)
-    with tarfile.open(fileobj=io.BytesIO(frozen), mode='r:gz') as package:
+    parent = canonical(Path(target).parent, directory=True)
+    check_capacity(parent, MAX_BYTES * 2 + 8 * 1024**2 + tarfile.RECORDSIZE)
+    with open_verified_package(archive, expected_hash=expected_hash, max_bytes=MAX_BYTES,
+                               max_members=MAX_FILES + 3, max_depth=5, scratch_dir=parent) as (package, checked):
+        target = fresh_output(target, MAX_BYTES)
         for member in package:
             relative = PurePosixPath(member.name)
             # verify_package rejects aliases, links, duplicate and traversal paths before any writes.

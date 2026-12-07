@@ -395,6 +395,20 @@ class ArchiveBoundaryTests(unittest.TestCase):
         self.package([('root/file',b'x',tarfile.REGTYPE)]*2)
         with self.assertRaisesRegex(ValueError,'Unsafe'):verify_package(self.path)
 
+    def test_pax_metadata_counts_towards_expansion_before_parsing(self):
+        content=b'x'
+        sums=(C.digest(content)+'  report.txt\n').encode()
+        with tarfile.open(self.path,'w:gz',format=tarfile.PAX_FORMAT) as archive:
+            for name,data in [('report.txt',content),('SHA256SUMS.txt',sums)]:
+                info=tarfile.TarInfo('root/'+name)
+                info.size=len(data)
+                info.pax_headers={'comment':'metadata '*4096}
+                archive.addfile(info,io.BytesIO(data))
+        Path(str(self.path)+'.sha256').write_text(C.sha(self.path)+'  '+self.path.name+'\n')
+        self.assertEqual(verify_package(self.path)['internalHashes'],1)
+        with self.assertRaisesRegex(ValueError,'size limit including metadata'):
+            verify_package(self.path,max_bytes=4096,max_members=2)
+
     def test_expanded_bytes_and_member_limits(self):
         self.package([('root/large',b'0'*10000,tarfile.REGTYPE)])
         with self.assertRaisesRegex(ValueError,'size limit'):verify_package(self.path,max_bytes=1000)
