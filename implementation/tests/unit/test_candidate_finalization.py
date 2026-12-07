@@ -97,6 +97,130 @@ class CandidateTests(unittest.TestCase):
     def archive(self):
         return self.root/'output'/(self.run.name+'.tar.gz')
 
+    def producer_result(self, exit_status, cleanup_status):
+        self.put('state.json', {'profile':'delivery-v1','sourceRepository':self.config['source']['repository'],
+                               'sourceCommit':self.source,'sourceSnapshot':self.snapshot,
+                               'configurationSha256':self.expected['configurationSha256'],
+                               'imageRepository':self.image.split('@')[0],'digest':self.image.split('@')[1]})
+        subprocess.run(['node',str(ROOT/'src/contracts.mjs'),'delivery-result',str(self.run),str(exit_status),str(cleanup_status)],check=True,capture_output=True)
+
+    def producer_finalization(self, functional, cleanup, retention=0):
+        subprocess.run(['bash','-c','source "$1/src/lib/context.sh"; state_dir="$2"; evidence_mode=candidate; delivery_finalize "$3" "$4" "$5"',
+                        '_',str(ROOT),str(self.run),str(functional),str(cleanup),str(retention)],check=True,capture_output=True)
+
+    def supervisor_observation(self, recovery=False):
+        final=json.loads((self.run/'finalization.json').read_text())
+        value={key:final[key] for key in ('exitStatus','functionalExitStatus','cleanupStatus','retentionStatus')}
+        value.update(schema='evidence-lifecycle-summary/v1',runId=self.run.name,mode='candidate',retained=True,
+                     operation='recovery' if recovery else 'run',finishedAt=dt.datetime.now(dt.timezone.utc).isoformat())
+        if recovery:value['originalSummary']='lifecycle-summary.json'
+        self.put('lifecycle-recovery-'+'a'*32+'.json' if recovery else 'lifecycle-summary.json',value)
+
+    def test_actual_scanner_diagnostic_prefixes_preserve_full_failed_output(self):
+        prefixes=('database-download','java-database-download','sbom-generation','vulnerability-scan')
+        for prefix in prefixes:
+            observed=subprocess.run(['bash','-c','source "$1/src/lib/delivery.sh"; state_dir="$2"; delivery_analysis_command "$3" python3 -c "$4"',
+                                     '_',str(ROOT),str(self.run),prefix,'print("SYNTHETIC scanner output " * 1500);raise SystemExit(7)'],capture_output=True)
+            self.assertEqual(observed.returncode,7)
+            self.assertGreater((self.run/(prefix+'.log')).stat().st_size,16384)
+        report=self.create();dest=self.root/'restored'
+        C.restore_bytes(self.archive(),dest,report['archiveSha256'])
+        for prefix in prefixes:
+            for suffix in ('-request.txt','-exit.txt','.log'):
+                name=prefix+suffix
+                self.assertEqual((dest/self.run.name/name).read_bytes(),(self.run/name).read_bytes())
+        self.assertEqual(report['candidateOutcome'],'ERROR')
+
+    def test_actual_cleanup_only_recovery_preserves_original_error(self):
+        self.full();self.producer_result(1,1);self.producer_finalization(0,1);self.supervisor_observation()
+        initial=(self.run/'lifecycle-summary.json').read_bytes();original=(self.run/'result.json').read_bytes()
+        self.producer_finalization(0,0);self.supervisor_observation(recovery=True)
+        report=self.create()
+        self.assertEqual(report['candidateOutcome'],'ERROR');self.assertEqual(report['lifecycleOutcome'],'ERROR')
+        self.assertEqual((self.run/'result.json').read_bytes(),original)
+        self.assertEqual((self.run/'lifecycle-summary.json').read_bytes(),initial)
+        dest=self.root/'restored';C.restore_bytes(self.archive(),dest,report['archiveSha256'])
+        self.assertEqual(C.inspect_restored(dest,self.expected)['candidateOutcome'],'ERROR')
+        self.assertEqual(json.loads((dest/self.run.name/'finalization.json').read_text())['status'],'PASS')
+        for name in ('lifecycle-recovery-'+'a'*32+'.json',):
+            saved=(self.run/name).read_bytes();(self.run/name).unlink()
+            with self.assertRaisesRegex(ValueError,'False successful finalization'):C.validate_material(C.originals(self.run),self.expected)
+            (self.run/name).write_bytes(saved)
+        initial_value=json.loads(initial);initial_value['functionalExitStatus']=1;self.put('lifecycle-summary.json',initial_value)
+        with self.assertRaisesRegex(ValueError,'False successful finalization'):C.validate_material(C.originals(self.run),self.expected)
+
+    def test_actual_rejection_contracts_require_corresponding_structured_originals(self):
+        reports={'workflowPolicy':'workflow-policy.json','manifestPolicy':'manifest-policy.json',
+                 'vulnerabilityPolicy':'analysis.json','admission':'admission-failure.json','deploy':'admission-failure.json'}
+        for stage,name in reports.items():
+            with self.subTest(stage=stage):
+                self.steps={key:{'status':'NOT_REACHED'} for key in C.STAGES}
+                self.steps['source']={'status':'PASS','sourceCommit':self.source,'sourceSnapshot':self.snapshot,'evidence':{}}
+                self.steps[stage]={'status':'RUNNING','sourceCommit':self.source,'sourceSnapshot':self.snapshot,'image':self.image,'evidence':{}}
+                self.put('delivery-steps.json',self.steps)
+                if stage in ('workflowPolicy','manifestPolicy'):
+                    self.put(name,[{'filename':'synthetic-original.yaml','namespace':'workflow' if stage=='workflowPolicy' else 'manifests',
+                                    'successes':1,'failures':[{'msg':'Synthetic original policy rejection'}]}])
+                elif stage=='vulnerabilityPolicy':
+                    fixture=(ROOT/'implementation/tests/unit/support/vulnerability-fixture.mjs').as_uri()
+                    subprocess.run(['node','--input-type=module','-e',f'import {{syntheticAnalysis}} from {json.dumps(fixture)}; syntheticAnalysis(process.argv[1],"F03-vulnerable",{{image:process.argv[2]}});',str(self.run),self.image],check=True,capture_output=True)
+                    self.put('vulnerability-policy-exit.txt',b'1\n')
+                else:
+                    log='admission-readiness-probe.log' if stage=='admission' else 'admission.log'
+                    self.put(log,b"resource Deployment/tfm-golden/quotes-node was blocked due to the following policies\ntfm-runtime:\n  restricted-containers: 'validation failure: synthetic rejection'\n")
+                    subprocess.run(['bash','-c','source "$1/src/lib/admission.sh"; admission_record_failure "$2" "$3" 1','_',str(ROOT),str(self.run/log),str(self.run/name)],check=True,capture_output=True)
+                self.producer_result(1,0);self.producer_finalization(1,0);self.supervisor_observation()
+                self.assertEqual(C.validate_material(C.originals(self.run),self.expected)['status'],'POLICY_REJECTED')
+                saved=(self.run/name).read_bytes();(self.run/name).unlink()
+                with self.assertRaisesRegex(ValueError,'Missing rejection original'):C.validate_material(C.originals(self.run),self.expected)
+                (self.run/name).write_bytes(saved)
+                changed=json.loads(saved)
+                if isinstance(changed,list):changed[0]['namespace']='wrong-stage'
+                else:changed['status']='PASS'
+                self.put(name,changed)
+                with self.assertRaisesRegex(ValueError,'rejection original'):C.validate_material(C.originals(self.run),self.expected)
+                (self.run/name).write_bytes(saved)
+                if stage=='vulnerabilityPolicy':
+                    changed=json.loads(saved);changed['image']='registry.invalid/other@sha256:'+'f'*64;self.put(name,changed)
+                    with self.assertRaisesRegex(ValueError,'Mixed vulnerability rejection'):C.validate_material(C.originals(self.run),self.expected)
+                    (self.run/name).write_bytes(saved)
+                    original=(self.run/'vulnerabilities.json').read_bytes();self.put('vulnerabilities.json',b'{}')
+                    with self.assertRaisesRegex(ValueError,'changed vulnerability rejection original'):C.validate_material(C.originals(self.run),self.expected)
+                    (self.run/'vulnerabilities.json').write_bytes(original)
+                elif stage in ('admission','deploy'):
+                    original=(self.run/log).read_bytes();(self.run/log).unlink()
+                    other='admission.log' if stage=='admission' else 'admission-readiness-probe.log'
+                    self.put(other,original)
+                    with self.assertRaisesRegex(ValueError,'admission rejection original'):C.validate_material(C.originals(self.run),self.expected)
+                    for changed_log in (b'connection refused\n', original.replace(b'synthetic rejection',b'unrelated rejection'),
+                                        original.replace(b'tfm-runtime:',b'other-policy:'), original.replace(b'restricted-containers:',b'other-rule:')):
+                        self.put(log,changed_log)
+                        with self.assertRaisesRegex(ValueError,'admission rejection original'):C.validate_material(C.originals(self.run),self.expected)
+                    variant=original.replace(b'restricted-containers:',b'autogen-restricted-containers:').replace(b'synthetic rejection',b'synthetic\n    rejection')
+                    self.put(log,variant)
+                    alternate=self.root/'alternate-admission.json'
+                    subprocess.run(['bash','-c','source "$1/src/lib/admission.sh"; admission_record_failure "$2" "$3" 1','_',str(ROOT),str(self.run/log),str(alternate)],check=True,capture_output=True)
+                    self.assertEqual(json.loads(alternate.read_text()),json.loads(saved))
+                    C.validate_material(C.originals(self.run),self.expected)
+                    (self.run/log).write_bytes(original)
+                output=self.root/('package-'+stage)
+                report=C.create(self.run,output,self.expected)
+                restored=self.root/('restore-'+stage)
+                C.restore_bytes(output/(self.run.name+'.tar.gz'),restored,report['archiveSha256'])
+                self.assertEqual(C.inspect_restored(restored,self.expected)['candidateOutcome'],'POLICY_REJECTED')
+                self.assertEqual((restored/self.run.name/name).read_bytes(),saved)
+
+    def test_error_and_not_reached_do_not_require_policy_decision_originals(self):
+        for stage in ('workflowPolicy','manifestPolicy','vulnerabilityPolicy','admission','deploy'):
+            self.steps={key:{'status':'NOT_REACHED'} for key in C.STAGES}
+            self.steps['source']={'status':'PASS','sourceCommit':self.source,'sourceSnapshot':self.snapshot,'evidence':{}}
+            self.steps[stage]={'status':'RUNNING','sourceCommit':self.source,'sourceSnapshot':self.snapshot,'image':self.image,'evidence':{}}
+            self.put('delivery-steps.json',self.steps);self.producer_result(2,0)
+            self.producer_finalization(2,0);self.supervisor_observation()
+            result=C.validate_material(C.originals(self.run),self.expected)
+            self.assertEqual(result['status'],'ERROR');self.assertEqual(result['stages'][stage]['status'],'ERROR')
+            self.assertEqual(result['stages']['http']['status'],'NOT_REACHED')
+
     def test_unfavorable_candidate_retained_and_actually_restored(self):
         report=self.create()
         self.assertEqual(report['candidateOutcome'],'ERROR')

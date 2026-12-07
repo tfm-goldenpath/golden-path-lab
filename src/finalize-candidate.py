@@ -80,8 +80,8 @@ PUBLIC_PATTERNS = [
     r'(?:image|sbom|provenance|results)\.bundle\.json\.schema\.json',
     r'(?:image|sbom|provenance|results)\.bundle\.json\.signing(?:-attempt-[1-3]\.log|\.json)',
     r'storage-(?:before-infrastructure|after-build|before-analysis|after-cleanup|before-package|after-package)\.log',
-    r'(?:sbom|vulnerabilities)-(?:request|exit)\.txt',
-    r'(?:sbom|vulnerabilities)\.log',
+    r'(?:database-download|java-database-download|sbom-generation|vulnerability-scan)-(?:request|exit)\.txt',
+    r'(?:database-download|java-database-download|sbom-generation|vulnerability-scan)\.log',
     r'admission-controller-(?:[1-9]|[12][0-9]|30)-(?:deployment|replicasets|pods|endpoints|check)\.json',
     r'admission-(?:failure|startup)-kyverno-admission-controller-[a-z0-9-]+\.log',
     r'cleanup-(?:tfm-zot-delivery-|tfm-delivery-|buildx_buildkit_tfm-build-delivery-)[a-f0-9-]+(?:0|control-plane)?\.log',
@@ -226,8 +226,16 @@ def validate_material(files, expected):
         fail('Unfinished stage')
     if result['status'] == 'PASS' and (any(v['status'] != 'PASS' for v in steps.values()) or result.get('exitStatus') != 0):
         fail('False successful candidate')
-    if final['status'] == 'PASS' and (result['status'] != 'PASS' or any(final[k] != 0 for k in ('exitStatus', 'cleanupStatus', 'retentionStatus'))):
-        fail('False successful finalization')
+    if final['status'] == 'PASS':
+        if any(final[k] != 0 for k in ('exitStatus', 'cleanupStatus', 'retentionStatus')):
+            fail('False successful finalization')
+        if result['status'] != 'PASS' and not recovered_cleanup_only(files, result, steps, final):
+            fail('False successful finalization')
+    rejected = [name for name, step in steps.items() if step['status'] == 'POLICY_REJECTED']
+    if rejected or result['status'] == 'POLICY_REJECTED':
+        if len(rejected) != 1 or result['status'] != 'POLICY_REJECTED' or result.get('exitStatus') != 1:
+            fail('Mixed rejection outcome')
+        validate_rejection_original(files, rejected[0], steps[rejected[0]], result)
     originals = dict(EVIDENCE)
     if result['profile'] == 'consumer-v1' and config['binding'].get('profile') == 'java-http-consumer/v1':
         originals['unitTests'] = 'java-tests.json'
@@ -263,6 +271,90 @@ def validate_material(files, expected):
     if 'run.log' not in files:
         fail('Missing original run log')
     return result
+
+
+def recovered_cleanup_only(files, result, steps, final):
+    """A later cleanup can succeed without rewriting the original delivery failure."""
+    initial = obj(files['lifecycle-summary.json'])
+    recoveries = [obj(data) for name, data in files.items() if re.fullmatch(r'lifecycle-recovery-[a-f0-9]{32}\.json', name)]
+    if not recoveries:
+        return False
+    latest = max(recoveries, key=lambda value: stamp(value['finishedAt']))
+    return (result['status'] == 'ERROR' and all(step['status'] == 'PASS' for step in steps.values())
+            and type(result.get('cleanupStatus')) is int and result['cleanupStatus'] > 0
+            and result.get('exitStatus') == result['cleanupStatus']
+            and initial.get('functionalExitStatus') == 0 and initial.get('cleanupStatus') == result['cleanupStatus']
+            and initial.get('exitStatus') == result['exitStatus']
+            and type(final.get('functionalExitStatus')) is int and final['functionalExitStatus'] == 0
+            and all(latest.get(key) == 0 for key in ('exitStatus', 'functionalExitStatus', 'cleanupStatus', 'retentionStatus'))
+            and stamp(initial['finishedAt']) <= stamp(final['finishedAt']) <= stamp(latest['finishedAt']))
+
+
+def validate_rejection_original(files, stage, step, result):
+    """Bind existing structured decisions to their stage; do not rerun policy."""
+    def required(name):
+        if name not in files:
+            fail('Missing rejection original: ' + name)
+        return obj(files[name])
+    def conftest(name, namespace):
+        rows = required(name)
+        if (not isinstance(rows, list) or not rows or any(
+                not isinstance(row, dict) or row.get('namespace') != namespace
+                or type(row.get('successes')) is not int or row['successes'] <= 0
+                or any(row.get(key, []) != [] for key in ('exceptions', 'errors', 'warnings'))
+                or not isinstance(row.get('failures', []), list) for row in rows)
+                or not any(isinstance(item, dict) and isinstance(item.get('msg'), str) and item['msg']
+                           for row in rows for item in row.get('failures', []))):
+            fail('Invalid structured rejection original: ' + name)
+    if step.get('exitStatus') != 1:
+        fail('Mixed rejection stage exit')
+    if stage in ('workflowPolicy', 'manifestPolicy'):
+        conftest(EVIDENCE[stage], 'workflow' if stage == 'workflowPolicy' else 'manifests')
+    elif stage == 'vulnerabilityPolicy':
+        analysis = required('analysis.json')
+        if (not isinstance(analysis, dict) or analysis.get('status') != 'BLOCKED' or analysis.get('exitCode') != 1
+                or analysis.get('image') != result.get('image') or analysis.get('image') != step.get('image')
+                or not isinstance(analysis.get('diagnostics'), list) or not analysis['diagnostics']
+                or any(not isinstance(value, str) or not value for value in analysis['diagnostics'])):
+            fail('Mixed vulnerability rejection original')
+        for field, name in (('sbomSha256', 'sbom.cdx.json'), ('reportSha256', 'vulnerabilities.json'), ('policySha256', 'vulnerability-policy.json')):
+            if name not in files or digest(files[name]) != analysis.get(field):
+                fail('Missing or changed vulnerability rejection original: ' + name)
+        if analysis.get('database') != required('database-identity.json'):
+            fail('Mixed vulnerability rejection database')
+        conftest('vulnerability-policy.json', 'trivy')
+        if files.get('vulnerability-policy-exit.txt', b'').strip() != b'1' or files.get('vulnerability-policy-stderr.log', b'missing').strip():
+            fail('Missing or inconsistent vulnerability rejection evaluator originals')
+    elif stage in ('admission', 'deploy'):
+        decision = required('admission-failure.json')
+        log = 'admission-readiness-probe.log' if stage == 'admission' else 'admission.log'
+        if (not isinstance(decision, dict) or decision.get('status') != 'POLICY_REJECTED'
+                or decision.get('exitStatus') != step['exitStatus']
+                or any(not isinstance(decision.get(key), str) or not decision[key] for key in ('policy', 'rule', 'diagnostic'))
+                or not files.get(log, b'').strip() or not admission_original_matches(files[log], decision)):
+            fail('Missing or invalid admission rejection original: ' + log)
+    else:
+        fail('Unsupported rejection stage: ' + stage)
+
+
+def admission_original_matches(raw, decision):
+    """Check the producer's singleton diagnostic fields, without deciding policy."""
+    lines = raw.decode('utf-8').splitlines()
+    blocks = [i for i, line in enumerate(lines) if re.fullmatch(
+        r'resource (?:Deployment|Pod)/tfm-golden/quotes-node was blocked due to the following policies\s*', line)]
+    if len(blocks) != 1:
+        return False
+    lines = lines[blocks[0] + 1:]
+    policies = [match.group(1) for line in lines if (match := re.fullmatch(r'([A-Za-z0-9_.-]+):\s*', line))]
+    rules = [(i, match.group(1), match.group(2)) for i, line in enumerate(lines)
+             if (match := re.match(r'^  ([A-Za-z0-9_.-]+):(.*)$', line))]
+    if policies != [decision['policy']] or len(rules) != 1 or rules[0][1] not in (decision['rule'], 'autogen-' + decision['rule']):
+        return False
+    index, _, first = rules[0]
+    reason = ' '.join((' '.join([first, *lines[index + 1:]])).split())
+    if len(reason) >= 2 and reason[0] in ('\"', "'") and reason[-1] == reason[0]:
+        reason = reason[1:-1]
+    return reason == decision['diagnostic']
 
 
 def validate_java_originals(files):
