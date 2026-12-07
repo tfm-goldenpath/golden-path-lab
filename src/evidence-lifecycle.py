@@ -28,6 +28,8 @@ MAX_SECONDS = 3600
 MAX_BYTES = 8 * 1024**3
 MAX_DATA_BYTES = 12 * 1024**3
 MAX_ENTRIES = 100000
+MAX_RECOVERY_GROWTH = 64 * 1024**2
+MAX_LOG_BYTES = 16 * 1024**2
 
 
 def now():
@@ -119,7 +121,7 @@ def create(parent, kind, mode):
     return receipt
 
 
-def sizes(root):
+def sizes(root, *, log_baseline=None, capture_logs=None):
     """Never traverse directory links or special files; disappearing children are normal."""
     root = canonical(root)
     scratch = data = entries = 0
@@ -137,8 +139,16 @@ def sizes(root):
             if entries > MAX_ENTRIES:
                 raise ValueError('Lifecycle entry limit exceeded')
             if stat.S_ISREG(info.st_mode):
-                if path.suffix == '.log' and info.st_size > 16 * 1024**2:
-                    raise ValueError('Lifecycle log byte limit exceeded')
+                if path.suffix == '.log':
+                    relative = str(path.relative_to(root))
+                    if capture_logs is not None:
+                        capture_logs[relative] = info.st_size
+                    else:
+                        allowed = MAX_LOG_BYTES
+                        if log_baseline is not None:
+                            allowed = max(allowed, log_baseline.get(relative, 0) + MAX_LOG_BYTES)
+                        if info.st_size > allowed:
+                            raise ValueError('Lifecycle log byte limit exceeded')
                 if path.is_relative_to(root / 'data'):
                     data += info.st_size
                 else:
@@ -259,11 +269,24 @@ def retire_adopted():
         time.sleep(0.05)
 
 
-def check_limits(receipt):
+def recovery_baseline(receipt):
+    # Called under the exclusive run lock, after dead-producer verification.
+    # A previous quota failure must not make its own cleanup impossible.
+    logs = {}
+    scratch, data = sizes(receipt['rootDirectory'], capture_logs=logs)
+    return {'scratch': scratch, 'data': data, 'logs': logs,
+            'exceeded': scratch > receipt['maxBytes'] or data > receipt['maxDataBytes']
+                        or any(size > MAX_LOG_BYTES for size in logs.values())}
+
+
+def check_limits(receipt, baseline=None):
     if inspect(receipt['stateDirectory']) != receipt:
         raise ValueError('Lifecycle receipt changed during execution')
-    scratch, data = sizes(receipt['rootDirectory'])
-    if scratch > receipt['maxBytes'] or data > receipt['maxDataBytes']:
+    scratch, data = sizes(receipt['rootDirectory'], log_baseline=baseline['logs'] if baseline else None)
+    if baseline is not None:
+        if max(0, scratch-baseline['scratch']) + max(0, data-baseline['data']) > MAX_RECOVERY_GROWTH:
+            raise ValueError('Lifecycle recovery growth limit exceeded')
+    elif scratch > receipt['maxBytes'] or data > receipt['maxDataBytes']:
         raise ValueError('Lifecycle byte limit exceeded')
 
 
@@ -328,6 +351,7 @@ def sweep(parent, kind, current=None, limit=64):
 
 def run(receipt, command, lock_fd, recovery=False):
     root = Path(receipt['rootDirectory'])
+    baseline = recovery_baseline(receipt) if recovery else None
     def publish(summary):
         summary['finishedAt'] = iso(now())
         summary['operation'] = 'recovery' if recovery else 'run'
@@ -369,7 +393,7 @@ def run(receipt, command, lock_fd, recovery=False):
     try:
         while process.poll() is None:
             try:
-                check_limits(receipt)
+                check_limits(receipt, baseline)
                 if time.monotonic() - started > receipt['maxSeconds']:
                     raise ValueError('Lifecycle time limit exceeded')
                 if interrupted:
@@ -393,11 +417,15 @@ def run(receipt, command, lock_fd, recovery=False):
             write_new(retired, {'schema': 'evidence-producers-retired/v1', 'finishedAt': iso(now())})
         # A short producer may finish between monitoring samples. Its final bytes
         # and root identity must satisfy the same limits before any retirement.
-        check_limits(receipt)
+        check_limits(receipt, baseline)
         if failure:
             print('ERROR: ' + failure, file=sys.stderr)
             code = code or (128 + interrupted[0] if interrupted else 1)
         final = retirement_ready(receipt)
+        if recovery:
+            # Cleanup success never turns the original functional/quota failure
+            # into success. Resource retirement remains independently reported.
+            code = code or final.get('functionalExitStatus', final.get('exitStatus', 0)) or (1 if baseline['exceeded'] else 0)
         summary = {'schema': 'evidence-lifecycle-summary/v1', 'runId': receipt['runId'],
                    'mode': receipt['mode'], 'exitStatus': code,
                    'functionalExitStatus': final.get('functionalExitStatus', final.get('exitStatus')),

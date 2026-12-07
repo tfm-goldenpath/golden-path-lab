@@ -82,11 +82,11 @@ environment_admission() {
 
 environment_cleanup() {
   local code=0 name expected actual volume
-  if [[ -n "${state_dir:-}" && -f "$state_dir/java-test-container.id" ]]; then
-    python3 "${engine_root:-$root/../src}/java-tests.py" cleanup "$state_dir" || code=1
+  if [[ -n "${state_dir:-}" ]] && [[ -e "$state_dir/java-test-container.id" || -L "$state_dir/java-test-container.id" || -e "$state_dir/java-test-work.json" || -L "$state_dir/java-test-work.json" ]]; then
+    python3 "${engine_root:-$root/../src}/java-tests.py" cleanup-work "$state_dir" || code=1
   fi
   [[ -z "${port_pid:-}" ]] || { kill "$port_pid" 2>/dev/null || true; wait "$port_pid" 2>/dev/null || true; port_pid=''; }
-  [[ -n "${state_dir:-}" && -f "$state_dir/state.json" ]] || return 0
+  [[ -n "${state_dir:-}" && -f "$state_dir/state.json" ]] || return "$code"
   [[ ! -L "$state_dir/.resources-retired" && ! -L "$state_dir/.diagnostics-retained" ]] || return 1
   [[ ! -f "$state_dir/.resources-retired" ]] || return "$code"
   [[ ! -L "$state_dir/state.json" ]] || return 1

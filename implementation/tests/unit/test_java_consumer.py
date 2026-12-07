@@ -24,6 +24,64 @@ R = load('java-test-reports.py')
 D = load('vulnerability-database.py')
 J = load('java-tests.py')
 
+class WorkRecovery(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='gp-java-work-test-')
+        self.addCleanup(self.temp.cleanup)
+        self.parent = Path(self.temp.name)
+        self.receipt = J.lifecycle.create(self.parent, 'delivery', 'development')
+        self.output = Path(self.receipt['stateDirectory'])
+
+    def work(self, parent=None):
+        work = Path(tempfile.mkdtemp(prefix='gp-java-test-', dir=parent or J.work_parent(self.output)))
+        self.addCleanup(J.shutil.rmtree, work, ignore_errors=True)
+        info = work.stat()
+        (self.output/'java-test-work.json').write_text(json.dumps({'path':str(work),'device':info.st_dev,'inode':info.st_ino}))
+        return work
+
+    def test_work_is_contained_in_validated_private_storage(self):
+        with patch.dict(os.environ, {'GP_RUN_PRIVATE':'/untrusted/environment'}):
+            self.assertEqual(J.work_parent(self.output), Path(self.receipt['privateDirectory']))
+        receipt = self.output/'evidence-lifecycle.json'
+        contents = receipt.read_bytes(); receipt.unlink()
+        foreign = self.parent/'foreign.json'; foreign.write_bytes(contents)
+        receipt.symlink_to(foreign)
+        with self.assertRaises((ValueError, OSError)):
+            J.work_parent(self.output)
+
+    def test_recorded_work_retires_after_container_cleanup_without_following_links(self):
+        work = self.work()
+        sentinel = self.parent/'sentinel'; sentinel.write_text('must survive')
+        (work/'external').symlink_to(sentinel)
+        def cleanup(output):
+            self.assertTrue(work.exists())
+        with patch.object(J, 'cleanup', side_effect=cleanup) as retired:
+            J.cleanup_work(self.output)
+            retired.assert_called_once_with(self.output)
+        self.assertFalse(work.exists())
+        self.assertEqual(sentinel.read_text(), 'must survive')
+
+    def test_old_external_work_has_explicit_identity_checked_recovery(self):
+        work = self.work(Path(tempfile.gettempdir()).resolve())
+        with patch.object(J, 'cleanup'):
+            J.cleanup_work(self.output)
+            J.cleanup_work(self.output)
+        self.assertFalse(work.exists())
+
+    def test_failed_producer_retirement_or_replaced_work_keeps_recovery(self):
+        work = self.work()
+        with patch.object(J, 'cleanup', side_effect=ValueError('live producer')):
+            with self.assertRaisesRegex(ValueError, 'live producer'):
+                J.cleanup_work(self.output)
+        self.assertTrue(work.exists())
+        receipt = json.loads((self.output/'java-test-work.json').read_text())
+        receipt['inode'] += 1
+        (self.output/'java-test-work.json').write_text(json.dumps(receipt))
+        with patch.object(J, 'cleanup'):
+            with self.assertRaisesRegex(ValueError, 'identity changed'):
+                J.cleanup_work(self.output)
+        self.assertTrue(work.exists())
+
 class Reports(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='synthetic java reports ')
@@ -298,6 +356,20 @@ class CollectionBoundary(unittest.TestCase):
         self.assertEqual((self.out/'java-test-container.id').read_text(), 'a'*64)
         self.assertFalse((self.out/'java-tests.json').exists())
         self.assertFalse((self.out/'java-test-exit.txt').exists())
+
+    def test_delivery_collection_failure_retains_only_contained_recoverable_work(self):
+        lifecycle = J.lifecycle.create(self.root, 'delivery', 'development')
+        self.out = Path(lifecycle['stateDirectory'])
+        self.produce = lambda: (self.report/'external.txt').symlink_to(self.sentinel)
+        with self.assertRaisesRegex(ValueError, 'Unsafe'):
+            self.run_mock()
+        self.assertTrue(self.work.is_relative_to(Path(lifecycle['privateDirectory'])))
+        self.assertTrue(self.work.exists())
+        self.assertTrue((self.out/'java-test-errors.json').is_file())
+        with patch.object(J, 'cleanup'):
+            J.cleanup_work(self.out)
+        self.assertFalse(self.work.exists())
+        self.assert_no_external()
 
     def test_interruption_collection_enospc_keeps_primary(self):
         self.exit = InterruptedError('synthetic SIGINT')

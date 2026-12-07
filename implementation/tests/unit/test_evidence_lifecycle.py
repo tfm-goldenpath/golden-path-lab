@@ -156,6 +156,53 @@ time.sleep(30)
         self.assertTrue(summary['retained'])
         self.assertIn('byte limit', summary.get('error', '') + result.stderr)
 
+    def test_quota_recovery_retires_old_oversized_files_and_preserves_failure(self):
+        for name, size in (('large', 8*1024**3+1), ('large.log', 16*1024**2+1)):
+            with self.subTest(name=name):
+                child = CHILD.replace("(s/'functional.json').write_text", "with open(s/"+repr(name)+",'wb') as f:f.truncate("+str(size)+")\n(s/'functional.json').write_text")
+                result, first = self.invoke(child=child)
+                self.assertNotEqual(result.returncode, 0)
+                state = Path(first['recoveryDirectory'])
+                recovery = subprocess.run([sys.executable, str(SCRIPT), 'recover', str(state), '--',
+                                           sys.executable, '-c', CHILD, '0', '0'], capture_output=True, text=True, timeout=5)
+                summary = json.loads(recovery.stdout.splitlines()[-1])
+                self.assertEqual(recovery.returncode, 1, recovery.stderr + recovery.stdout)
+                self.assertEqual(summary['exitStatus'], 1)
+                self.assertEqual(summary['cleanupStatus'], 0)
+                self.assertEqual(summary['retentionStatus'], 0)
+                self.assertFalse(summary['retained'])
+                self.assertFalse(state.exists())
+
+    def test_recovery_still_rejects_excess_new_output(self):
+        result, first = self.invoke(cleanup=23)
+        state = Path(first['recoveryDirectory'])
+        child = CHILD.replace("(s/'functional.json').write_text", "with open(s/'new','wb') as f:f.truncate(64*1024**2+1)\n(s/'functional.json').write_text")
+        recovery = subprocess.run([sys.executable, str(SCRIPT), 'recover', str(state), '--',
+                                   sys.executable, '-c', child, '0', '0'], capture_output=True, text=True, timeout=5)
+        summary = json.loads(recovery.stdout.splitlines()[-1])
+        self.assertNotEqual(recovery.returncode, 0)
+        self.assertIn('recovery growth limit', summary['error'])
+        self.assertTrue(summary['retained'])
+
+    def test_successful_recovery_preserves_original_functional_failure(self):
+        result, first = self.invoke(functional=17, cleanup=23)
+        state = Path(first['recoveryDirectory'])
+        child = CHILD.replace('sys.exit(int(sys.argv[1]) or int(sys.argv[2]))', 'sys.exit(0)')
+        recovery = subprocess.run([sys.executable, str(SCRIPT), 'recover', str(state), '--',
+                                   sys.executable, '-c', child, '17', '0'], capture_output=True, text=True, timeout=5)
+        summary = json.loads(recovery.stdout.splitlines()[-1])
+        self.assertEqual(recovery.returncode, 17, recovery.stderr + recovery.stdout)
+        self.assertEqual(summary['exitStatus'], 17)
+        self.assertEqual(summary['functionalExitStatus'], 17)
+        self.assertEqual(summary['cleanupStatus'], 0)
+        self.assertFalse(summary['retained'])
+
+    def test_signal_exit_and_printed_summary_use_the_same_shell_status(self):
+        result, summary = self.invoke(child='import os,signal;os.kill(os.getpid(),signal.SIGTERM)')
+        self.assertEqual(result.returncode, 143)
+        self.assertEqual(summary['exitStatus'], 143)
+        self.assertEqual(summary['retentionStatus'], 1)
+
     def test_killed_supervisor_cannot_leave_live_producer_unlocked_for_recovery(self):
         with tempfile.TemporaryFile() as output:
             supervisor = subprocess.Popen([sys.executable, str(SCRIPT), 'supervise', '--parent', str(self.parent),

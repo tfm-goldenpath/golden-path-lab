@@ -82,6 +82,7 @@ if [[ "$phase" == cleanup ]]; then
       original_functional=$(jq -er '.functionalExitStatus // .exitStatus' "$state_dir/finalization.json")
     fi
     delivery_finalize "$original_functional" "$cleanup_code" 0
+    [[ "$original_functional" == 0 ]] || exit "$original_functional"
   fi
   exit "$cleanup_code"
 fi
