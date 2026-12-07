@@ -250,6 +250,8 @@ por defecto y delivery-v1 declara/verifica `implementacion/scripts/deliver.sh`.
 no cambia la política firmada. Hosted mantiene obligaciones de certificados, OIDC,
 transparencia, procedencia nativa e identidades autorizadas.
 
+El manifiesto de candidato de M1 (`candidate-evidence/v1`) vincula la fuente, el motor y la configuración esperados con los registros de etapas y los resultados iniciales y de recuperación. El recibo de custodia verificada corresponde a un único paquete local. Autenticidad, preparación de release y publicación tienen campos independientes.
+
 ## Perfil de consumidor independiente
 
 La ejecución `consumer-v1` utiliza los mismos módulos. Fuente, workflow, pruebas

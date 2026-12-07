@@ -263,6 +263,8 @@ one delivery without scenario summaries. This archive profile is not a new signe
 policy/predicate version. Hosted certificate, OIDC, transparency, native provenance
 and authorized workflow paths retain their existing obligations.
 
+The M1 candidate manifest (`candidate-evidence/v1`) binds the expected source, engine and delivery configuration to the retained stage records and initial/recovery lifecycle outcomes. Its verified custody report concerns one local package. Authenticity, release readiness and publication have separate fields.
+
 ## Independent consumer profile
 
 The separately configured `consumer-v1` execution uses the same delivery modules.
