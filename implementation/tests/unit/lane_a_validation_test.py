@@ -203,11 +203,18 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(development['if'], "inputs.purpose == 'development'")
         self.assertNotIn('strategy', development)
         self.assertEqual(development['timeout-minutes'], 90)
-        self.assertEqual(len(development['steps']), 2)
+        self.assertEqual(len(development['steps']), 4)
+        self.assertNotIn('permissions', development)
         selected = development['steps'][0]
         self.assertEqual(selected['uses'], 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1')
         self.assertEqual(selected['with'], {'fetch-depth': 1, 'persist-credentials': False})
-        temporary = development['steps'][1]
+        install = development['steps'][1]['run']
+        self.assertIn('mktemp -d "$RUNNER_TEMP/gp-development-launcher.XXXXXXXX"', install)
+        self.assertIn('lane-a-validation.py launcher --suite demo --output "$output"', install)
+        verify = development['steps'][2]['run']
+        self.assertIn("package-lock.json').packages['node_modules/@devcontainers/cli'].version", verify)
+        self.assertIn('test "$(devcontainer --version)" = "$expected"', verify)
+        temporary = development['steps'][3]
         self.assertEqual(temporary['uses'], 'devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca')
         self.assertEqual(temporary['with'], {
             'configFile': '.devcontainer/implementation/devcontainer.json',

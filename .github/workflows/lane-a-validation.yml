@@ -29,6 +29,14 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+      - name: Install the locked host launcher outside the checkout
+        run: |
+          output=$(mktemp -d "$RUNNER_TEMP/gp-development-launcher.XXXXXXXX")
+          python3 implementation/scripts/lane-a-validation.py launcher --suite demo --output "$output"
+      - name: Verify the locked host launcher version
+        run: |
+          expected=$(node -p "require('./implementation/tooling/package-lock.json').packages['node_modules/@devcontainers/cli'].version")
+          test "$(devcontainer --version)" = "$expected"
       - name: Validate one temporary local delivery
         uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca
         with:
