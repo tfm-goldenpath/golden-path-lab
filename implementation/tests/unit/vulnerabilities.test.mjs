@@ -10,6 +10,20 @@ import {target,remediation} from '../scenarios/vulnerability-evidence.mjs';
 import {syntheticAnalysis,image} from './support/vulnerability-fixture.mjs';
 const root=resolve(import.meta.dirname,'../..');
 function setup(t,name='F03-repaired',options) {const d=mkdtempSync(join(tmpdir(),'vulnerability-unit-'));t.after(()=>rmSync(d,{recursive:true,force:true}));return {d,...syntheticAnalysis(d,name,options)};}
+test('zero-success evaluation reports bounded counts and stays an operational error', t => {
+  const fixture = setup(t);
+  const [row] = read(join(fixture.d, 'vulnerability-policy.json'));
+  row.successes = 0;
+  row.failures = Array.from({length: 4}, () => ({msg: 'private fixture detail'}));
+  fixture.put('vulnerability-policy.json', [row]);
+  assert.throws(() => decision(fixture.d, 1), error => {
+    const prefix = 'Wrong evaluator input or incomplete evaluation ';
+    assert.ok(error.message.startsWith(prefix));
+    assert.deepEqual(JSON.parse(error.message.slice(prefix.length)),
+      {namespaceMatches: true, inputMatches: true, successes: 0, failureCount: 4});
+    return true;
+  });
+});
 function shell(d,code,env={}) {return spawnSync('bash',['-c',`set -Eeuo pipefail\nsource scripts/lib/context.sh\nsource scripts/lib/delivery.sh\nsource tests/scenarios/vulnerabilities.sh\nengine_root="$PWD/../src"; state_dir="$GP_STATE"; image="$GP_IMAGE"; mode=local; root="$PWD"; port_pid=''\n${code}`],{cwd:root,encoding:'utf8',env:{...process.env,BASH_ENV:'',GP_STATE:d,GP_IMAGE:image,...env},timeout:20000});}
 for(const name of ['F03-vulnerable','F03-repaired','F04','L02']) test(`actual evaluator and scenario assertion: ${name}`,t=>{
  const f=setup(t,name);const r=shell(f.d,`delivery_evaluate_vulnerabilities\nscenario_vulnerability_assert ${name}`); assert.equal(r.status,0,r.stderr);assert.equal(read(join(f.d,'target-attribution.json')).case,name);

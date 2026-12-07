@@ -101,11 +101,15 @@ bibliotecas de producción, no se demuestra cobertura general Java ni SBOM compl
 
 Para desarrollar, ejecute la entrega desde el consumidor confirmado. Use `--evidence-mode candidate` para conservar los originales de una validación final. Consulte [modos y retirada](legitimate-delivery.md#interpretar-conservar-y-retirar).
 
-Para una prueba Java independiente interrumpida:
+<a id="recuperacion-de-la-prueba-independiente"></a>
+
+Si se interrumpe una prueba Java independiente, cierre el proceso de prueba y revise sus informes. Use el directorio de salida original para retirar el contenedor identificado y el directorio de trabajo privado registrado:
 
 ```bash
-python3 "$ENGINE/src/java-tests.py" cleanup "$TEST_OUTPUT"
+python3 "$ENGINE/src/java-tests.py" cleanup-work "$TEST_OUTPUT"
 ```
+
+El subcomando `cleanup` retira solo el contenedor. Tras la verificación, el llamante también retira su propio directorio de informes `TEST_OUTPUT`.
 
 Diagnóstico: fuentes (`consumer-inputs.json`, `run.log`); pruebas/descargas Maven
 (`unit-tests.log`, `java-test-exit.txt`, `java-test-reports/`); descarga imagen/tool

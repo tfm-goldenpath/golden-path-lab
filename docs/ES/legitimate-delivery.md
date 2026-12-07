@@ -75,6 +75,7 @@ siendo contratos separados.
 | La misma entrega con `--evidence-mode candidate` | Candidato explícito | Originales en el directorio indicado, para finalizar la revisión exacta. La entrega por sí sola no produce ningún paquete. |
 | `bash bin/deliver quality --consumer PATH` | Desarrollo | Ejecuta el gate configurado, verifica los informes y retira su salida temporal. Sin configuración informa `NOT_EXECUTED`. |
 | `quality --consumer PATH --output DIR_NUEVO` | Salida funcional explícita | El llamante verifica con `quality --verify DIR_NUEVO` y retira después los informes. |
+| `python3 src/java-tests.py SERVICE DIR_NUEVO` o `make -C implementation test-java JAVA_TEST_OUTPUT=DIR_NUEVO` | Salida funcional explícita | Los informes de prueba quedan a cargo del llamante. Véase [recuperación de la prueba Java](java-consumer-quickstart.md#recuperacion-de-la-prueba-independiente). |
 | `make -C implementation smoke-env`, `demo`, `reference` | Desarrollo local | Resumen de ejecución y retirada. Los tres targets aceptan `LAB_RETENTION=campaign` para su protocolo histórico. |
 | Campañas, pares, manual, defensa, vulnerabilidades, flujo alojado por fases | Protocolo propio | Pueden conservar o publicar material. Están fuera del desarrollo efímero y del finalizador de entrega local. |
 
@@ -91,7 +92,7 @@ bash implementation/scripts/demo.sh local cleanup --recover "$RUN_DIRECTORY"
 bash implementation/scripts/smoke-environment.sh --recover "$RUN_DIRECTORY"
 ```
 
-La limpieza comprueba la identidad de la ejecución y rechaza recursos activos, ajenos o sustituidos. El diagnóstico puede contener datos privados. El modo candidato conserva sus originales para verificación explícita. Los recibos anteriores a M1 conservan su propio procedimiento de retirada.
+La limpieza comprueba la identidad de la ejecución y rechaza recursos activos, ajenos o sustituidos. El diagnóstico puede contener datos privados. El modo candidato conserva sus originales para verificación explícita. Los siete días de elegibilidad para finalizar un candidato no eliminan sus originales. El operador los retira explícitamente tras la verificación, cuando la copia necesaria está asegurada. Los recibos anteriores a M1 conservan su propio procedimiento de retirada.
 
 ## Finalizar un candidato local identificado
 
@@ -142,7 +143,7 @@ validan sus revisiones registradas, no un checkout posterior. Véanse
 
 `GP_SOURCE_REPOSITORY` indica el repositorio HTTPS esperado (por defecto este).
 `GP_VULNERABILITY_DB` selecciona una DB Trivy real existente; en otro caso se descarga
-la del publicador. Los datos de escaneo nuevos se ubican bajo la raíz de la ejecución. Las entradas externas que suministra el usuario siguen bajo su control.
+la del publicador. La ejecución fija su propio `TRIVY_CACHE_DIR` y rechaza un `GP_VULNERABILITY_SNAPSHOT_ROOT` externo. Las bases de datos aportadas por el usuario siguen bajo su control.
 
 Rutas de motor/servicio/políticas/tooling/evidencias/privados son **rutas internas
 derivadas**, registradas en `delivery-config.json`; se rechazan raíces con symlinks.

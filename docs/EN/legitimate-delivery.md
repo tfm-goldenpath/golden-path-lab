@@ -76,6 +76,7 @@ SBOM, provenance and results remain separate evidence contracts.
 | Same delivery with `--evidence-mode candidate` | Explicit candidate | Originals in the printed directory for finalization of that revision. Delivery alone creates no package. |
 | `bash bin/deliver quality --consumer PATH` | Development | Runs the configured gate, verifies the reports and retires temporary output. Missing configuration reports `NOT_EXECUTED`. |
 | `quality --consumer PATH --output FRESH_DIR` | Explicit functional output | Caller verifies with `quality --verify FRESH_DIR` and retires the reports after use. |
+| `python3 src/java-tests.py SERVICE FRESH_DIR` or `make -C implementation test-java JAVA_TEST_OUTPUT=FRESH_DIR` | Explicit functional output | The caller owns the test reports. See [standalone Java recovery](java-consumer-quickstart.md#standalone-test-recovery). |
 | `make -C implementation smoke-env`, `demo`, `reference` | Local development | Execution and retirement summary. These targets take `LAB_RETENTION=campaign` for their historical protocol. |
 | Campaigns, pairs, manual, defense, vulnerabilities, multi-phase hosted lane | Separate protocols | May retain or publish material. Outside ephemeral development and local delivery finalization. |
 
@@ -92,7 +93,7 @@ bash implementation/scripts/demo.sh local cleanup --recover "$RUN_DIRECTORY"
 bash implementation/scripts/smoke-environment.sh --recover "$RUN_DIRECTORY"
 ```
 
-Cleanup checks run identity and rejects active, foreign or replaced resources. Diagnostics can contain private material. Candidate mode retains its originals for explicit verification. Pre-M1 receipts keep their original cleanup protocol.
+Cleanup checks run identity and rejects active, foreign or replaced resources. Diagnostics can contain private material. Candidate mode retains its originals for explicit verification. The seven-day eligibility limit for finalization does not remove a candidate. The operator retires its originals explicitly after verification, once the required copy is secure. Pre-M1 receipts keep their original cleanup protocol.
 
 ## Finalize an identified local candidate
 
@@ -143,7 +144,7 @@ See [current decisions and next increment](../../implementation/TODO.md#current-
 
 `GP_SOURCE_REPOSITORY` supplies the expected HTTPS source repository (default:
 this repository). `GP_VULNERABILITY_DB` selects an existing real Trivy DB; otherwise
-the publisher DB is downloaded. New scanner working data belongs to the run. User-supplied external inputs remain under caller control.
+the publisher DB is downloaded. The run sets its own `TRIVY_CACHE_DIR` and rejects an external `GP_VULNERABILITY_SNAPSHOT_ROOT`. User-supplied database inputs remain under caller control.
 
 Engine/service/policy/tooling/evidence/private paths are **derived internal paths**,
 recorded in `delivery-config.json`; symlinked roots are rejected. See the

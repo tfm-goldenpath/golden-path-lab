@@ -115,11 +115,15 @@ completeness are outside the conclusion.
 
 Run the development delivery from committed consumer inputs. Use `--evidence-mode candidate` to retain originals for final validation. See [retention modes and cleanup](legitimate-delivery.md#evidence-and-retirement).
 
-For an interrupted standalone Java test:
+<a id="standalone-test-recovery"></a>
+
+For an interrupted standalone Java test, close the test process and inspect its reports. Use the original output directory to retire the identified container and any recorded private working directory:
 
 ```bash
-python3 "$ENGINE/src/java-tests.py" cleanup "$TEST_OUTPUT"
+python3 "$ENGINE/src/java-tests.py" cleanup-work "$TEST_OUTPUT"
 ```
+
+The `cleanup` subcommand retires only the container. After verification, the caller also retires its own report directory `TEST_OUTPUT`.
 
 Common failures: committed source drift/missing inputs (`consumer-inputs.json`,
 `run.log`); test/download failures (`unit-tests.log`, `java-test-exit.txt`,
