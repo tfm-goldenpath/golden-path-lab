@@ -203,7 +203,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(development['if'], "inputs.purpose == 'development'")
         self.assertNotIn('strategy', development)
         self.assertEqual(development['timeout-minutes'], 90)
-        self.assertEqual(len(development['steps']), 4)
+        self.assertEqual(len(development['steps']), 5)
         self.assertNotIn('permissions', development)
         selected = development['steps'][0]
         self.assertEqual(selected['uses'], 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1')
@@ -216,10 +216,11 @@ class ValidationTests(unittest.TestCase):
         self.assertIn('test "$(devcontainer --version)" = "$expected"', verify)
         temporary = development['steps'][3]
         self.assertEqual(temporary['uses'], 'devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca')
-        self.assertEqual(temporary['with'], {
+        self.assertIn('bash bin/deliver local --evidence-mode development', temporary['with']['runCmd'])
+        self.assertEqual(development['steps'][4]['if'], 'always()')
+        self.assertEqual({k:v for k,v in temporary['with'].items() if k != 'runCmd'}, {
             'configFile': '.devcontainer/implementation/devcontainer.json',
             'push': 'never', 'inheritEnv': False,
-            'runCmd': 'bash bin/deliver local --evidence-mode development',
         })
         self.assertFalse(any('upload-artifact' in step.get('uses', '') for step in development['steps']))
         self.assertEqual(workflow['permissions'], {'contents': 'read'})

@@ -38,12 +38,42 @@ jobs:
           expected=$(node -p "require('./implementation/tooling/package-lock.json').packages['node_modules/@devcontainers/cli'].version")
           test "$(devcontainer --version)" = "$expected"
       - name: Validate one temporary local delivery
+        id: delivery
         uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca
         with:
           configFile: .devcontainer/implementation/devcontainer.json
           push: never
           inheritEnv: false
-          runCmd: bash bin/deliver local --evidence-mode development
+          runCmd: |
+            bash -o pipefail <<'DELIVERY'
+            mkdir -p implementation/.tmp
+            note=implementation/.tmp/ci-development-${{ github.run_id }}-${{ github.run_attempt }}.txt
+            (set -o noclobber; : > "$note") || exit 1
+            bash bin/deliver local --evidence-mode development 2>&1 | awk -v note="$note" '
+              { print; last=substr($0,1,400) }
+              /^== / { stage=substr($0,1,200) }
+              /ERROR:|Error:|fatal:|[Pp]ermission denied|failed to|[Nn]o space left/ { reason=substr($0,1,400) }
+              END { print stage > note; print reason >> note; print last >> note }
+            '
+            DELIVERY
+      - name: Report development outcome
+        if: always()
+        env:
+          OUTCOME: ${{ steps.delivery.outcome }}
+        run: |
+          note=implementation/.tmp/ci-development-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          echo "Development delivery on $GITHUB_SHA · $OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f "$note" && ! -L "$note" ]]; then
+            if [[ "$OUTCOME" == failure ]]; then
+              while IFS= read -r line; do
+                line=${line//$'\r'/}
+                [[ -z "$line" ]] || printf '::error title=Development delivery::%s\n' "${line//%/%25}"
+              done < "$note"
+            fi
+            rm -- "$note"
+          elif [[ "$OUTCOME" == failure ]]; then
+            echo '::error title=Development delivery::The container action failed before producing a delivery summary.'
+          fi
   validation:
     if: inputs.purpose != 'development'
     runs-on: ubuntu-24.04
