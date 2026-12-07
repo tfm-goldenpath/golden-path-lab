@@ -1,5 +1,7 @@
 # Laboratorio
 
+Antes de ejecutar un target local, consulte [modos y retirada](../docs/ES/legitimate-delivery.md#interpretar-conservar-y-retirar).
+
 [Introducción del producto](../README.es.md) · [English](README.md)
 
 El laboratorio ejecutable sigue en `implementation/`. Este directorio es solo una

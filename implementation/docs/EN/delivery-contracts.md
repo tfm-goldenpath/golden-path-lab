@@ -1,5 +1,7 @@
 # Contracts for the first integrated delivery
 
+For supervisor ownership, retention modes, outcomes and recovery, see [retention modes and cleanup](../../../docs/EN/legitimate-delivery.md#evidence-and-retirement).
+
 [English documentation](README.md)
 
 [Versión en español](../ES/delivery-contracts.md).

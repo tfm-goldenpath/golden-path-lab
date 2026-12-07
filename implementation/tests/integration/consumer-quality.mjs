@@ -30,6 +30,5 @@ for(const [name,expected] of [['pass','PASS'],['threshold','FAIL'],['test-failur
  const manifest=fs.readFileSync(path.join(output,'checksums.json'));
  cases.push({name,expected,observed:result.status,exitCode:run.status,consumerCommit,engineCommit,output,verification,checksumsSha256:createHash('sha256').update(manifest).digest('hex')});
 }
-git('bundle','create',path.join(parent,'consumer.bundle'),'--all');git('bundle','verify',path.join(parent,'consumer.bundle'));
 fs.writeFileSync(path.join(parent,'validation.json'),JSON.stringify({schema:'node-quality-validation/v1',engineCommit,consumerRepository:'https://example.invalid/local-node-quality-validation',remoteConsumer:false,cases},null,2)+'\n',{flag:'wx'});
 console.log(JSON.stringify(cases,null,2));

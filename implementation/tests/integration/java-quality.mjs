@@ -44,7 +44,6 @@ for(const [name,expected] of [['pass','PASS'],['threshold','FAIL'],['assertion',
  const result=JSON.parse(fs.readFileSync(path.join(output,'result.json'))),verification=verifyQuality(output);
  const record={name,expected,observed:result.status,exitCode:run.status,consumerCommit,engineCommit,output,elapsedMs:Date.now()-started,verification,checksumsSha256:createHash('sha256').update(fs.readFileSync(path.join(output,'checksums.json'))).digest('hex')};
  cases.push(record);fs.writeFileSync(path.join(parent,'validation.json'),JSON.stringify({schema:'java-quality-validation/v1',engineCommit,remoteConsumer:false,cases},null,2)+'\n');
- git('bundle','create',path.join(parent,'consumer.bundle'),'--all');
  if(name==='unsafe-output') {
   function inspect(dir) {for(const entry of fs.readdirSync(dir,{withFileTypes:true})) {const p=path.join(dir,entry.name);if(entry.isDirectory()) inspect(p);else if(fs.readFileSync(p).includes('HARMLESS_EXTERNAL_JAVA_QUALITY_SENTINEL')) throw new Error('External sentinel was retained');}}
   inspect(output);
@@ -53,4 +52,3 @@ for(const [name,expected] of [['pass','PASS'],['threshold','FAIL'],['assertion',
  if(name==='unexercised'&&!fs.readFileSync(path.join(output,'report/java-quality-files/report/jacoco.xml'),'utf8').includes('trial/Never')) throw new Error('Unexercised class omitted');
  console.log(JSON.stringify(record));
 }
-git('bundle','verify',path.join(parent,'consumer.bundle'));

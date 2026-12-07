@@ -75,10 +75,6 @@ una etiqueta sola no autoriza borrar. La repetición confirma ausencia.
 ```bash
 TEST_OUTPUT=/absolute/fresh-java-test-evidence
 python3 "$ENGINE/src/java-tests.py" "$CONSUMER/service" "$TEST_OUTPUT"
-DB_STORAGE=/absolute/verified-database-storage
-mkdir -p "$DB_STORAGE/cache" "$DB_STORAGE/snapshots"
-export TRIVY_CACHE_DIR="$DB_STORAGE/cache"
-export GP_VULNERABILITY_SNAPSHOT_ROOT="$DB_STORAGE/snapshots"
 bash "$ENGINE/bin/deliver" local --consumer "$CONSUMER"
 ```
 
@@ -103,27 +99,20 @@ Java, se conservan snapshots y se verifican metadatos/hashes, sin actualizacione
 ambientales durante el análisis. Una DB antigua no es evaluación actual. Sin
 bibliotecas de producción, no se demuestra cobertura general Java ni SBOM completo.
 
-Use el directorio impreso por la entrega y su `.tar.gz` correspondiente:
+Para desarrollar, ejecute la entrega desde el consumidor confirmado. Use `--evidence-mode candidate` para conservar los originales de una validación final. Consulte [modos y retirada](legitimate-delivery.md#interpretar-conservar-y-retirar).
+
+Para una prueba Java independiente interrumpida:
 
 ```bash
-RUN_DIRECTORY=/absolute/engine/implementation/evidence/raw/delivery-XXXXXXXX
-ARCHIVE=/absolute/engine/implementation/evidence/packages/delivery-XXXXXXXX.tar.gz
-python3 "$ENGINE/src/verify_package.py" "$ARCHIVE"
-bash "$ENGINE/bin/deliver" cleanup "$RUN_DIRECTORY"
-# Solo para prueba independiente interrumpida:
 python3 "$ENGINE/src/java-tests.py" cleanup "$TEST_OUTPUT"
 ```
-
-El verificador comprueba hashes externos/internos, no sustituye admisión. Cleanup
-comprueba ID/propiedad inmutables y conserva evidencia; la salida normal retira
-contenedores. Los snapshots DB se retienen fuera de Git para reproducción.
 
 Diagnóstico: fuentes (`consumer-inputs.json`, `run.log`); pruebas/descargas Maven
 (`unit-tests.log`, `java-test-exit.txt`, `java-test-reports/`); descarga imagen/tool
 (salida original); DB/análisis (`database-download.log`, `java-database-download.log`,
 `database-identity.json`, `sbom-generation.log`, `vulnerability-scan.log`); rechazo
 (`analysis.json`, `admission-failure.json`). Errores de descarga no son pruebas
-realizadas; errores de red/escáner no demuestran detección. Conserve intentos fallidos.
+realizadas; errores de red/escáner no demuestran detección.
 
 OIDC alojado, publicación pública, producción y catálogo completo: **NOT_EXECUTED**.
 Licencia, custodia y revisión humana permanecen como decisiones separadas.

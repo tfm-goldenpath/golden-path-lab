@@ -5,7 +5,7 @@
 
 `bash bin/deliver local` builds one quotes-node image, checks and signs its
 evidence, authorizes deployment to ephemeral local kind, observes the workload,
-then preserves evidence and retires its owned resources.
+then retires its owned resources and temporary results.
 
 <a id="prerequisites-and-invocation"></a>
 
@@ -24,7 +24,7 @@ make -C implementation doctor
 
 Commit the source first. The command rejects tracked edits and untracked files
 in selected inputs. Every delivery gets a fresh identity; resume and `GP_STATE_DIR`
-selection are unsupported. A retry must preserve the previous attempt.
+selection are unsupported. Each retry has a new identity.
 
 Inspect actual capacity before running; use the Docker root reported below:
 
@@ -60,7 +60,7 @@ uses quotes-node, local development-key trust, `tfm-golden` and the restricted
 The sequence is committed source → service/workflow checks → build → manifest
 policy → original SBOM and vulnerability analysis → authenticated evidence and
 results authorization → policy/controller readiness and authorized server dry-run
-→ deployment, rollout, effective-image and HTTP observations → cleanup/archive.
+→ deployment, rollout, effective-image and HTTP observations → cleanup.
 The mandatory checks remain `unitTests`, `manifestPolicy`, `workflowPolicy`,
 `vulnerabilityPolicy`, `signature`, `sbom`, `provenance`. Any failed or incomplete
 mandatory control stops later protected stages. Independent image signature,
@@ -70,45 +70,29 @@ SBOM, provenance and results remain separate evidence contracts.
 
 ## Inspect results and evidence
 
-The command prints `implementation/evidence/raw/delivery-XXXXXXXX/`.
-Inspect **`finalization.json` as the final command outcome**, plus the command's
-exit status. `result.json` and `delivery-steps.json` explain delivery/cleanup and
-stage outcomes: `PASS`, attributable `POLICY_REJECTED`, operational `ERROR`, and
-`NOT_REACHED`. A nonzero exit alone does not prove detection. Registry, network,
-verifier or evaluator failure is not an attributable policy rejection; rollout,
-effective-image and HTTP observations are separate from admission.
+| Entry point | Mode | Material available afterwards |
+| --- | --- | --- |
+| `bash bin/deliver local`, with or without `--consumer PATH` (Node or Java) | Default `development` | Console summary and exit code. Temporary originals retire after resource cleanup is verified. |
+| Same delivery with `--evidence-mode candidate` | Explicit candidate | Originals in the printed directory for finalization of that revision. Delivery alone creates no package. |
+| `bash bin/deliver quality --consumer PATH` | Development | Runs the configured gate, verifies the reports and retires temporary output. Missing configuration reports `NOT_EXECUTED`. |
+| `quality --consumer PATH --output FRESH_DIR` | Explicit functional output | Caller verifies with `quality --verify FRESH_DIR` and retires the reports after use. |
+| `make -C implementation smoke-env`, `demo`, `reference` | Local development | Execution and retirement summary. These targets take `LAB_RETENTION=campaign` for their historical protocol. |
+| Campaigns, pairs, manual, defense, vulnerabilities, multi-phase hosted lane | Separate protocols | May retain or publish material. Outside ephemeral development and local delivery finalization. |
 
-The raw directory retains original reports, bundles, verification, source/build
-inputs and workload observations. The archive is under
-`implementation/evidence/packages/`. Verify its outer and every internal hash
-with trusted checkout code, substituting the printed run ID:
-
-```bash
-python3 src/verify_package.py \
-  implementation/evidence/packages/delivery-XXXXXXXX.tar.gz
-```
-
-The archived `result.json` precedes packaging; `finalization.json` is written
-alongside the raw evidence after packaging closes. Never infer final PASS from
-an archived result if packaging failed; inspect `package-failure.json` when
-present. `state.json`, credentials, kubeconfig and private keys are excluded from
-public packages. Recovery material stays under `implementation/.tmp/`; do not
-publish raw state or private files. Preserve identified DB bytes separately.
+A delivery gets an exclusive directory under `implementation/.tmp/runs/` for reports, SBOM, signatures, bundles, sources and configuration, logs, local keys and scanner working data. Results distinguish attributable rejection, operational error and stages never reached. Read the functional status, resource cleanup and retention status separately. After retirement, the summary cannot recover or verify those bytes. If acceptance requires them, rerun the relevant validation in candidate mode on the identified commits.
 
 ## Cleanup
 
-Normal exit performs owned-resource cleanup. After an interruption, use the
-original checkout and the absolute raw delivery directory:
+On normal exit, the runner closes producers, checks owned resources and retires the development directory. The supervisor monitors a one-hour runtime, 8 GiB of working files, 12 GiB of data and 100,000 entries. If it cannot establish retirement, it reports failure and a recovery directory. The receipt gives a 24-hour diagnostic window. If the host stopped, recover from the original checkout when it returns. Use the absolute path printed by the runner:
 
 ```bash
-bash bin/deliver cleanup \
-  /workspaces/golden-path-lab/implementation/evidence/raw/delivery-XXXXXXXX
+bash bin/deliver cleanup "$RUN_DIRECTORY"
+# For a lab or smoke receipt, use the matching coordinator:
+bash implementation/scripts/demo.sh local cleanup --recover "$RUN_DIRECTORY"
+bash implementation/scripts/smoke-environment.sh --recover "$RUN_DIRECTORY"
 ```
 
-Cleanup is retirement only. It validates immutable container IDs and volume
-ownership/consumers, refuses foreign or changed resources, and preserves the
-first diagnostics and archive. Cleanup or packaging errors cannot turn failure
-into PASS. Retain failed attempts and private recovery material.
+Cleanup checks run identity and rejects active, foreign or replaced resources. Diagnostics can contain private material. Candidate mode retains its originals for explicit verification. Pre-M1 receipts keep their original cleanup protocol.
 
 ## Current scope
 
@@ -127,10 +111,7 @@ See [current decisions and next increment](../../implementation/TODO.md#current-
 
 `GP_SOURCE_REPOSITORY` supplies the expected HTTPS source repository (default:
 this repository). `GP_VULNERABILITY_DB` selects an existing real Trivy DB; otherwise
-the publisher DB is downloaded. Each run retains a fresh immutable snapshot and
-`database-identity.json`. `GP_VULNERABILITY_SNAPSHOT_ROOT` can place that snapshot
-in an existing canonical absolute directory. If using temporary storage, preserve
-its original bytes durably before ending the Codespace. Never update old snapshots.
+the publisher DB is downloaded. New scanner working data belongs to the run. User-supplied external inputs remain under caller control.
 
 Engine/service/policy/tooling/evidence/private paths are **derived internal paths**,
 recorded in `delivery-config.json`; symlinked roots are rejected. See the

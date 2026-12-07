@@ -1,0 +1,368 @@
+#!/usr/bin/env python3
+"""Bounded, task-owned functional evidence; no development archive is created.
+
+The lock is held by the supervisor through process retirement and collection.
+Candidate originals survive for explicit finalization. This is a cooperative
+runner, not a sandbox for malicious code running as the same operating-system user.
+"""
+import argparse
+import datetime as dt
+import errno
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import signal
+import stat
+import subprocess
+import sys
+import time
+import uuid
+
+SCHEMA = 'evidence-lifecycle/v1'
+MAX_SECONDS = 3600
+MAX_BYTES = 8 * 1024**3
+MAX_DATA_BYTES = 12 * 1024**3
+MAX_ENTRIES = 100000
+
+
+def now():
+    return dt.datetime.now(dt.timezone.utc)
+
+
+def iso(value):
+    return value.isoformat().replace('+00:00', 'Z')
+
+
+def identity(pid):
+    fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+    return {'pid': pid, 'startTicks': fields[19],
+            'bootId': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
+
+
+def live(owner):
+    try:
+        fields = Path(f"/proc/{owner['pid']}/stat").read_text().rsplit(')', 1)[1].split()
+        return fields[0] != 'Z' and identity(owner['pid']) == owner
+    except (OSError, KeyError, ValueError):
+        return False
+
+
+def canonical(path):
+    path = Path(path)
+    if not path.is_absolute() or path.resolve(strict=True) != path:
+        raise ValueError('Expected an existing canonical absolute path')
+    return path
+
+
+def regular_json(path, limit=1024**2):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as stream:
+        st = os.fstat(stream.fileno())
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > limit:
+            raise ValueError('Unsafe or oversized lifecycle JSON')
+        return json.load(stream)
+
+
+def write_new(path, value):
+    with open(path, 'x', encoding='utf-8') as stream:
+        json.dump(value, stream, indent=2)
+        stream.write('\n')
+
+
+def inspect(state):
+    state = canonical(state)
+    receipt = regular_json(state / 'evidence-lifecycle.json')
+    if receipt.get('schema') != SCHEMA or receipt.get('mode') not in ('development', 'candidate'):
+        raise ValueError('Not a new owned evidence lifecycle')
+    root = canonical(receipt['rootDirectory'])
+    run_id = receipt['runId']
+    if not re.fullmatch(r'(delivery|lab|smoke)-[a-f0-9]{32}', run_id) or root.name != run_id:
+        raise ValueError('Invalid lifecycle identity')
+    if state != root / 'evidence/raw' / run_id or str(state) != receipt['stateDirectory']:
+        raise ValueError('Lifecycle state path mismatch')
+    private = canonical(receipt['privateDirectory'])
+    if private != root / 'private' / ('private-' + run_id.split('-', 1)[1]):
+        raise ValueError('Lifecycle private path mismatch')
+    if root.stat().st_uid != os.getuid() or root.stat().st_mode & 0o077:
+        raise ValueError('Lifecycle root is not private and owned')
+    if receipt.get('rootIdentity') != {'device': root.stat().st_dev, 'inode': root.stat().st_ino}:
+        raise ValueError('Lifecycle root identity changed')
+    return receipt
+
+
+def create(parent, kind, mode):
+    parent = canonical(parent)
+    run_id = kind + '-' + uuid.uuid4().hex
+    root = parent / run_id
+    root.mkdir(mode=0o700)
+    state = root / 'evidence/raw' / run_id
+    private = root / 'private' / ('private-' + run_id.split('-', 1)[1])
+    state.mkdir(parents=True, mode=0o700)
+    private.mkdir(parents=True, mode=0o700)
+    (root / 'data').mkdir(mode=0o700)
+    started = now()
+    receipt = {'schema': SCHEMA, 'mode': mode, 'runId': run_id,
+               'rootDirectory': str(root), 'stateDirectory': str(state),
+               'privateDirectory': str(private), 'startedAt': iso(started),
+               'diagnosticExpiresAt': iso(started + dt.timedelta(hours=24)),
+               'owner': identity(os.getpid()),
+               'rootIdentity': {'device': root.stat().st_dev, 'inode': root.stat().st_ino},
+               'maxSeconds': MAX_SECONDS, 'maxBytes': MAX_BYTES,
+               'maxDataBytes': MAX_DATA_BYTES, 'maxEntries': MAX_ENTRIES}
+    write_new(state / 'evidence-lifecycle.json', receipt)
+    return receipt
+
+
+def sizes(root):
+    """Never traverse directory links or special files; disappearing children are normal."""
+    root = canonical(root)
+    scratch = data = entries = 0
+    def traversal_error(error):
+        if error.errno != errno.ENOENT:
+            raise error
+    for current, dirs, files, directory_fd in os.fwalk(root, follow_symlinks=False, onerror=traversal_error):
+        for name in dirs + files:
+            path = Path(current) / name
+            try:
+                info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            entries += 1
+            if entries > MAX_ENTRIES:
+                raise ValueError('Lifecycle entry limit exceeded')
+            if stat.S_ISREG(info.st_mode):
+                if path.suffix == '.log' and info.st_size > 16 * 1024**2:
+                    raise ValueError('Lifecycle log byte limit exceeded')
+                if path.is_relative_to(root / 'data'):
+                    data += info.st_size
+                else:
+                    scratch += info.st_size
+            elif not (stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)):
+                raise ValueError('Special file in lifecycle output')
+    return scratch, data
+
+
+def lock(root):
+    fd = os.open(Path(root) / '.run.lock', os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    if not stat.S_ISREG(os.fstat(fd).st_mode) or os.fstat(fd).st_nlink != 1:
+        os.close(fd)
+        raise ValueError('Unsafe lifecycle lock')
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BaseException:
+        os.close(fd)
+        raise ValueError('Run is active or cleanup already owns its lock')
+    return fd
+
+
+def retirement_ready(receipt):
+    state = Path(receipt['stateDirectory'])
+    marker = (state / '.resources-retired').lstat()
+    if not stat.S_ISREG(marker.st_mode) or marker.st_nlink != 1:
+        raise ValueError('Missing safe resource-retirement receipt')
+    final = regular_json(state / 'finalization.json')
+    if final.get('cleanupStatus') != 0 or final.get('retentionStatus') != 0:
+        raise ValueError('Collection or resource retirement is incomplete')
+    return final
+
+
+def retire(receipt):
+    # Revalidate immutable paths immediately before fd-based, symlink-resistant removal.
+    checked = inspect(receipt['stateDirectory'])
+    if checked != receipt or not shutil.rmtree.avoids_symlink_attacks:
+        raise ValueError('Lifecycle changed or safe removal is unavailable')
+    retirement_ready(checked)
+    root = Path(checked['rootDirectory'])
+    parent = os.open(root.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        shutil.rmtree(root.name, dir_fd=parent)
+    finally:
+        os.close(parent)
+
+
+def group_signal(process, signum):
+    try:
+        os.killpg(process.pid, signum)
+    except ProcessLookupError:
+        pass
+
+
+def group_members(group):
+    members = []
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / 'stat').read_text().rsplit(')', 1)[1].split()
+            if int(fields[2]) == group and fields[0] != 'Z':
+                members.append(identity(int(entry.name)))
+        except FileNotFoundError:
+            continue
+    return members
+
+
+def retire_group(producer):
+    # Once the original leader exits, signal only individually revalidated members.
+    # A reused numeric group identifier is never sufficient ownership evidence.
+    group = producer['pid']
+    try:
+        if identity(group) != producer:
+            raise ValueError('Producer process identity was reused; retirement refused')
+    except FileNotFoundError:
+        pass
+    members = group_members(group)
+    for owner in members:
+        if live(owner):
+            try:
+                os.kill(owner['pid'], signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+    until = time.monotonic() + 5
+    while group_members(group):
+        if time.monotonic() >= until:
+            raise ValueError('Owned producer group retirement could not be confirmed')
+        time.sleep(0.05)
+
+
+def check_limits(receipt):
+    if inspect(receipt['stateDirectory']) != receipt:
+        raise ValueError('Lifecycle receipt changed during execution')
+    scratch, data = sizes(receipt['rootDirectory'])
+    if scratch > receipt['maxBytes'] or data > receipt['maxDataBytes']:
+        raise ValueError('Lifecycle byte limit exceeded')
+
+
+def run(receipt, command, lock_fd, recovery=False):
+    root = Path(receipt['rootDirectory'])
+    env = dict(os.environ, GP_RUN_STATE=receipt['stateDirectory'],
+               GP_RUN_PRIVATE=receipt['privateDirectory'], GP_RUN_ROOT=str(root),
+               GP_RUN_MODE=receipt['mode'], GP_RUN_SUPERVISOR_PID=str(os.getpid()),
+               GP_RUN_RECOVERY='1' if recovery else '0')
+    interrupted = []
+    def interrupt(signum, _frame):
+        interrupted.append(signum)
+    old_handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGTERM, signal.SIGINT)}
+    # The child retains this lock if the supervisor crashes or is killed.
+    process = subprocess.Popen(command, env=env, start_new_session=True, pass_fds=(lock_fd,))
+    try:
+        try:
+            producer = identity(process.pid)
+        except FileNotFoundError:
+            # A command which already exited has no live identity to authorize signals.
+            producer = {'pid': process.pid, 'startTicks': None,
+                        'bootId': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
+        write_new(root / ('recovery-producer-' + uuid.uuid4().hex + '.json' if recovery else 'producer.json'),
+                  {'owner': producer, 'processGroup': process.pid})
+    except BaseException:
+        group_signal(process, signal.SIGKILL)
+        process.wait()
+        for sig, previous in old_handlers.items():
+            signal.signal(sig, previous)
+        raise
+    started = time.monotonic()
+    failure = None
+    try:
+        while process.poll() is None:
+            try:
+                check_limits(receipt)
+                if time.monotonic() - started > receipt['maxSeconds']:
+                    raise ValueError('Lifecycle time limit exceeded')
+                if interrupted:
+                    raise ValueError('Lifecycle interrupted by signal ' + str(interrupted[0]))
+            except (OSError, ValueError) as error:
+                failure = str(error)
+                group_signal(process, interrupted[0] if interrupted else signal.SIGTERM)
+                try:
+                    process.wait(timeout=30)
+                except subprocess.TimeoutExpired:
+                    group_signal(process, signal.SIGKILL)
+                    process.wait()
+                break
+            time.sleep(0.25)
+        code = process.wait()
+        code = code if code >= 0 else 128 - code
+        retire_group(producer)
+        # A short producer may finish between monitoring samples. Its final bytes
+        # and root identity must satisfy the same limits before any retirement.
+        check_limits(receipt)
+        if failure:
+            print('ERROR: ' + failure, file=sys.stderr)
+            code = code or (128 + interrupted[0] if interrupted else 1)
+        final = retirement_ready(receipt)
+        summary = {'schema': 'evidence-lifecycle-summary/v1', 'runId': receipt['runId'],
+                   'mode': receipt['mode'], 'exitStatus': code,
+                   'functionalExitStatus': final.get('functionalExitStatus', final.get('exitStatus')),
+                   'cleanupStatus': final['cleanupStatus'], 'retentionStatus': 0,
+                   'finishedAt': iso(now())}
+        if receipt['mode'] == 'development' and not failure:
+            retire(receipt)
+            summary['retained'] = False
+        else:
+            summary.update(retained=True, recoveryDirectory=receipt['stateDirectory'])
+        print(json.dumps(summary), flush=True)
+        return code
+    except (OSError, ValueError, KeyError) as error:
+        try:
+            final = regular_json(Path(receipt['stateDirectory']) / 'finalization.json')
+        except (OSError, ValueError):
+            final = {}
+        print(json.dumps({'schema': 'evidence-lifecycle-summary/v1', 'runId': receipt['runId'],
+                          'mode': receipt['mode'], 'exitStatus': process.returncode or 1,
+                          'functionalExitStatus': final.get('functionalExitStatus', final.get('exitStatus')),
+                          'cleanupStatus': final.get('cleanupStatus'),
+                          'retentionStatus': 1, 'retained': True,
+                          'recoveryDirectory': receipt['stateDirectory'], 'error': str(error),
+                          'diagnosticExpiresAt': receipt['diagnosticExpiresAt']}), flush=True)
+        return process.returncode if process.returncode and process.returncode > 0 else 1
+    finally:
+        for sig, previous in old_handlers.items():
+            signal.signal(sig, previous)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest='operation', required=True)
+    p = commands.add_parser('supervise')
+    p.add_argument('--parent', required=True)
+    p.add_argument('--kind', choices=('delivery', 'lab', 'smoke'), required=True)
+    p.add_argument('--mode', choices=('development', 'candidate'), required=True)
+    p.add_argument('command', nargs=argparse.REMAINDER)
+    p = commands.add_parser('recover')
+    p.add_argument('state')
+    p.add_argument('command', nargs=argparse.REMAINDER)
+    p = commands.add_parser('inspect')
+    p.add_argument('state')
+    args = parser.parse_args(argv)
+    if args.operation == 'inspect':
+        print(json.dumps(inspect(args.state)))
+        return 0
+    command = args.command[1:] if args.command[:1] == ['--'] else args.command
+    if not command:
+        parser.error('A child command is required')
+    if args.operation == 'supervise':
+        receipt = create(args.parent, args.kind, args.mode)
+    else:
+        receipt = inspect(args.state)
+        if live(receipt['owner']):
+            raise ValueError('The original run is still active; cleanup refused')
+    fd = lock(receipt['rootDirectory'])
+    try:
+        if args.operation == 'recover':
+            root = Path(receipt['rootDirectory'])
+            for record in [root / 'producer.json', *root.glob('recovery-producer-*.json')]:
+                if record.exists():
+                    producer = regular_json(record)
+                    if live(producer['owner']) or group_members(producer['processGroup']):
+                        raise ValueError('An owned producer remains live; cleanup refused')
+        return run(receipt, command, fd, args.operation == 'recover')
+    finally:
+        os.close(fd)
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, KeyError) as error:
+        sys.exit('Lifecycle ERROR: ' + str(error))

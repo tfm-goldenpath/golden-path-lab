@@ -85,11 +85,6 @@ a label alone cannot authorize deletion. Repeated cleanup confirms absence.
 ```bash
 TEST_OUTPUT=/absolute/fresh-java-test-evidence
 python3 "$ENGINE/src/java-tests.py" "$CONSUMER/service" "$TEST_OUTPUT"
-# Optional DB placement: create these on verified storage before the run.
-DB_STORAGE=/absolute/verified-database-storage
-mkdir -p "$DB_STORAGE/cache" "$DB_STORAGE/snapshots"
-export TRIVY_CACHE_DIR="$DB_STORAGE/cache"
-export GP_VULNERABILITY_SNAPSHOT_ROOT="$DB_STORAGE/snapshots"
 bash "$ENGINE/bin/deliver" local --consumer "$CONSUMER"
 ```
 
@@ -118,22 +113,13 @@ Do not reuse old DB bytes while describing the assessment as current. This start
 has no third-party runtime libraries; general Java dependency coverage and SBOM
 completeness are outside the conclusion.
 
-The delivery prints `RUN_DIRECTORY`; its package is under the engine's
-`implementation/evidence/packages/`. Set `ARCHIVE` to the corresponding `.tar.gz`.
+Run the development delivery from committed consumer inputs. Use `--evidence-mode candidate` to retain originals for final validation. See [retention modes and cleanup](legitimate-delivery.md#evidence-and-retirement).
+
+For an interrupted standalone Java test:
 
 ```bash
-RUN_DIRECTORY=/absolute/engine/implementation/evidence/raw/delivery-XXXXXXXX
-ARCHIVE=/absolute/engine/implementation/evidence/packages/delivery-XXXXXXXX.tar.gz
-python3 "$ENGINE/src/verify_package.py" "$ARCHIVE"
-bash "$ENGINE/bin/deliver" cleanup "$RUN_DIRECTORY"
-# Only for an interrupted standalone test:
 python3 "$ENGINE/src/java-tests.py" cleanup "$TEST_OUTPUT"
 ```
-
-Archive verification checks outer and every internal hash; it is distinct from
-live admission. Normal exit retires owned containers; cleanup validates immutable
-IDs and ownership and preserves original evidence. Java DB snapshots remain
-outside Git for replay and are identified in the archive, like the main DB.
 
 Common failures: committed source drift/missing inputs (`consumer-inputs.json`,
 `run.log`); test/download failures (`unit-tests.log`, `java-test-exit.txt`,
@@ -142,7 +128,7 @@ DB/scan failures (`database-download.log`, `java-database-download.log`,
 `database-identity.json`, `sbom-generation.log`, `vulnerability-scan.log`);
 policy rejection (`analysis.json`, `admission-failure.json`). A download error is
 not an executed test, and a scanner/network error is not policy detection. Fix
-inputs in a new committed attempt; preserve the first failed attempt.
+inputs in a new committed attempt.
 
 Hosted OIDC, public image publication, production and full catalogue execution
 remain **NOT_EXECUTED**. License, custody and human review decisions stay separate.

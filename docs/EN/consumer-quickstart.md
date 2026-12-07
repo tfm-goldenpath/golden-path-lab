@@ -159,7 +159,7 @@ Zero denominators are not 100%: they are not applicable, and an aggregate metric
 with a configured but unevaluable threshold causes ERROR. Comparisons use original
 counts; only display is rounded.
 
-The command prints its fresh `implementation/evidence/raw/quality-*/` directory.
+With explicit `--output`, the caller owns the fresh report directory.
 Read `summary.txt`, `result.json`, `tests.log`, original `coverage.ndjson`,
 `quality-gate.json`, `effective-config.json`, `inputs.json`, `scope.json`, versions,
 command and execution receipts. `checksums.json` covers retained bytes; `--verify`
@@ -193,27 +193,7 @@ record the exact source and observed cases.
 
 ## Evidence and cleanup
 
-The command prints the engine's `implementation/evidence/raw/delivery-XXXXXXXX/`.
-Read `finalization.json`, `result.json` and `delivery-steps.json`; policy rejection,
-operational errors and unreached stages are different outcomes. Consumer/engine
-snapshots, configuration and authenticated statements are retained there. Verify
-all archive hashes using the pinned engine. The archive format remains
-`delivery-v1` / `legitimate-delivery-package/v1`; its summary identifies the
-execution separately as `executionProfile: consumer-v1`:
-
-```bash
-python3 "$ENGINE/src/verify_package.py" \
-  "$ENGINE/implementation/evidence/packages/delivery-XXXXXXXX.tar.gz"
-# Only after an interrupted run needs retirement:
-bash "$ENGINE/bin/deliver" cleanup \
-  "$ENGINE/implementation/evidence/raw/delivery-XXXXXXXX"
-```
-
-Normal exit retires owned resources. Cleanup checks immutable resource receipts,
-refuses foreign resources and preserves the first evidence/archive and failure.
-Private recovery stays in the engine's `implementation/.tmp/`; do not share raw
-state, keys or credentials. Public packages exclude these. See the existing
-[evidence semantics](legitimate-delivery.md#evidence-and-retirement).
+Run the development delivery from committed consumer inputs. Use `--evidence-mode candidate` to retain originals for final validation. See [retention modes and cleanup](legitimate-delivery.md#evidence-and-retirement).
 
 Local development keys do not establish GitHub OIDC, production readiness, SBOM
 completeness or full DORA compliance. Hosted signing, public image publication

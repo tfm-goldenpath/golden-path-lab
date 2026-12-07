@@ -215,6 +215,14 @@ delivery_capture_build_inputs() {
 # The caller owns both paths and retains the original bytes. Never overwrite a
 # destination. Identification/checking remains in delivery_database_prepare.
 delivery_snapshot_database() {
+  # A fresh lifecycle-owned download is already isolated from every other run.
+  # Move its bytes into the frozen location instead of retaining a duplicate DB.
+  if [[ -n "${run_root:-}" && "$1" == "$run_root/data/cache"* && -z "${GP_VULNERABILITY_DB:-}" ]]; then
+    [[ ! -e "$2" && ! -L "$2" && "$(realpath -e -- "$1")" == "$1" ]] || return 1
+    mv -- "$1" "$2" || return
+    printf '%s\n' "$2"
+    return
+  fi
   delivery_copy_database "$@"
 }
 

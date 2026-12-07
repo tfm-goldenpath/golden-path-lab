@@ -31,6 +31,19 @@ function fixture(t) {
  let count=0;
  return {engine,consumer,parent,save,run:()=>runQuality(engine,consumer,path.join(parent,'run-'+(++count)))};
 }
+test('default quality invocation verifies and retires a fresh opt-out run', t => {
+ const f=fixture(t);
+ fs.unlinkSync(path.join(f.consumer,'service/quality-gate.json'));
+ commit(f.consumer);
+ const scratch=path.join(f.parent,'scratch');
+ fs.mkdirSync(scratch);
+ const run=spawnSync('bash',[path.join(f.engine,'bin/deliver'),'quality','--consumer',f.consumer],
+  {encoding:'utf8',env:{...process.env,TMPDIR:scratch,NODE_TEST_CONTEXT:''}});
+ assert.equal(run.status,0,run.stderr);
+ assert.match(run.stdout,/NOT_EXECUTED/);
+ assert.match(run.stdout,/Temporary quality reports retired/);
+ assert.deepEqual(fs.readdirSync(scratch),[]);
+});
 test('real native coverage passes, binds committed config and verifies fresh hashes',async t=>{
  const f=fixture(t),r=await f.run();assert.equal(r.status,'PASS',JSON.stringify(r));
  assert.equal(r.metrics.branches.covered,8);assert.equal(r.metrics.branches.total,9);

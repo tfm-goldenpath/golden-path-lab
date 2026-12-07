@@ -59,6 +59,7 @@ environment_create() {
     existing=$(docker ps -aq --filter "name=^/$name$")
     [[ -z "$existing" ]] || fail 'Requested resource already exists.'
   done
+  put infrastructureAttempted true
   local_create
   docker buildx inspect "$builder" --bootstrap > "$state_dir/builder-bootstrap.log" 2>&1 || status=$?
   existing=$(docker ps -aq --filter "name=^/buildx_buildkit_${builder}0$")
@@ -90,6 +91,25 @@ environment_cleanup() {
     (.ownedVolumes // {} | type=="object" and all(to_entries[];
       (.key==($builder+"_state") or (.key|test("^[a-f0-9]{64}$"))) and .value.Name==.key))
   ' "$state_dir/state.json" >/dev/null || return 1
+  # A tool may create a container/volume and fail before its immutable receipt is
+  # written. Do not silently remove recovery files or delete such objects by name.
+  if jq -e '.infrastructureAttempted=="true"' "$state_dir/state.json" >/dev/null; then
+    for name in "$registry" "${cluster:-}-control-plane" "buildx_buildkit_${builder:-}0"; do
+      if ! jq -e --arg name "$name" '.ownedContainers[$name]' "$state_dir/state.json" >/dev/null; then
+        actual=$(docker ps -aq --filter "name=^/$name$") || { code=1; continue; }
+        if [[ -n "$actual" ]]; then
+          printf 'ERROR: unreceipted possible run resource retained: %s\n' "$name" >&2; code=1
+        fi
+      fi
+    done
+    volume="buildx_buildkit_${builder:-}0_state"
+    if ! jq -e --arg volume "$volume" '.ownedVolumes[$volume]' "$state_dir/state.json" >/dev/null; then
+      actual=$(docker volume ls -q --filter "name=^$volume$") || code=1
+      if [[ -n "$actual" ]]; then
+        printf 'ERROR: unreceipted possible run volume retained: %s\n' "$volume" >&2; code=1
+      fi
+    fi
+  fi
   # Retain private recovery material. Do not delete keys/kubeconfigs on failure.
   if [[ ! -f "$state_dir/.diagnostics-retained" ]]; then
     if [[ -f "$private/kubeconfig" ]]; then
@@ -97,7 +117,9 @@ environment_cleanup() {
       environment_diagnostic "$state_dir/cluster-events.txt" k get events -A --sort-by=.lastTimestamp || code=1
       if [[ ! -f "$state_dir/admission-failure-pods.json" ]]; then local_capture_admission_diagnostics || code=1; fi
     fi
-    environment_diagnostic "$state_dir/registry.log" docker logs --tail 100 "$registry" || code=1
+    if jq -e --arg registry "$registry" '.ownedContainers[$registry]' "$state_dir/state.json" >/dev/null; then
+      environment_diagnostic "$state_dir/registry.log" docker logs --tail 100 "$registry" || code=1
+    fi
     if [[ "$code" == 0 ]]; then touch "$state_dir/.diagnostics-retained" || code=1; fi
   fi
   # No broad kind/buildx deletion: remove only containers with captured IDs.

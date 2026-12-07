@@ -35,7 +35,7 @@ test-defense:
 	python3 -m unittest discover -s tests/defense_demo -p 'test_*.py'
 
 demo:
-	bash scripts/demo.sh local
+	bash scripts/demo.sh local run
 
 reference:
 	bash scripts/demo.sh local reference

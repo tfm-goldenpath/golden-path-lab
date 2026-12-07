@@ -177,12 +177,43 @@ export function verifyQuality(directory) {
  if(result.runId!==manifest.runId) throw new Error('Evidence run identity mismatch');
  return {status:'HASHES_VERIFIED',runId:result.runId,result:result.status,files:manifest.artifacts.length};
 }
+// A caller supplying --output owns that fresh directory. Standalone development
+// instead verifies the functional reports before retiring its exclusive directory.
+async function developmentQuality(engine,consumer) {
+ const base=path.resolve(os.tmpdir());
+ if(fs.realpathSync(base)!==base) throw new Error('Symlinked temporary root');
+ const scratch=fs.mkdtempSync(path.join(base,'gp-quality-'));
+ const identity=fs.lstatSync(scratch);
+ let retire=false;
+ try {
+  const output=path.join(scratch,'reports');
+  const result=await runQuality(engine,consumer,output);
+  const checked=verifyQuality(output);
+  if(checked.result!==result.status) throw new Error('Quality status changed during verification');
+  retire=!result.recoveryWork && !result.recoveryTools;
+  console.log(present(result));
+  if(result.recoveryWork) console.error('Producer recovery directory:', result.recoveryWork);
+  return result.exitCode;
+ } finally {
+  const now=fs.lstatSync(scratch);
+  if(now.dev!==identity.dev || now.ino!==identity.ino || !now.isDirectory())
+   throw new Error('Temporary quality directory identity changed: '+scratch);
+  if(retire) {
+   fs.rmSync(scratch,{recursive:true});
+   console.log('Temporary quality reports retired.');
+  } else console.error('Quality recovery required. Inspect and retire owned resources:',scratch);
+ }
+}
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href) {
  try {
   const [engine,...args]=process.argv.slice(2);
   if(args.length===2&&args[0]==='--verify') console.log(json(verifyQuality(args[1])));
   else if((args.length===2||args.length===4)&&args[0]==='--consumer'&&(args.length===2||args[2]==='--output')) {
-   const result=await runQuality(engine,args[1],args[3]);console.log(present(result));process.exitCode=result.exitCode;
+   if(args.length===2) process.exitCode=await developmentQuality(engine,args[1]);
+   else {
+    const result=await runQuality(engine,args[1],args[3]);
+    console.log(present(result));process.exitCode=result.exitCode;
+   }
   } else throw new Error('Usage: quality --consumer PATH [--output FRESH_DIRECTORY] | quality --verify DIRECTORY');
  } catch(error) {console.error('Quality ERROR: '+error.message);process.exitCode=2;}
 }

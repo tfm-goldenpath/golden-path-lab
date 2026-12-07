@@ -47,6 +47,7 @@ test('actual projected runtime executes source, service, policy and package oper
   cpSync(resolve(implementation,name),target,{recursive:true,filter:p=>!p.includes('/node_modules')&&!p.includes('/__pycache__')});
  }
  for(const name of ['tests','scripts/lib','scripts/demo.sh','scripts/package-evidence.py','demo','evidence']) assert.equal(existsSync(join(root,name)),false,name);
+ assert.match(pass(run('python3',[join(d,'src/evidence-lifecycle.py'),'--help'],d)),/supervise/);
  // Explicitly synthetic source metadata for a unit test; real integration uses
  // the original candidate commit through product-boundary.py's sparse checkout.
  pass(run('git',['init','-q'],d));pass(run('git',['add','.'],d));
@@ -179,11 +180,11 @@ cleanup() { printf 'cleanup:%s:%s:%s:%s\\n' "$root" "$state_dir" "$private" "$ev
 test('legacy demo local reaches canonical preflight and forwards mode, phase, environment and status',t=>{
  const {d,root,old,entry}=legacyLabFixture(t);
  for(const cwd of [d,root,old,join(old,'scripts'),'/tmp']) {
-  const r=spawnSync('bash',[cwd===join(old,'scripts')?'demo.sh':entry,'local','reference'],{cwd,encoding:'utf8',env:{...process.env,BASH_ENV:'',GP_TEST_VALUE:'value with spaces'}});
+  const r=spawnSync('bash',[cwd===join(old,'scripts')?'demo.sh':entry,'local','reference'],{cwd,encoding:'utf8',env:{...process.env,BASH_ENV:'',LAB_RETENTION:'campaign',GP_TEST_VALUE:'value with spaces'}});
   assert.equal(r.status,37,r.stderr);assert.equal(r.stdout,`preflight:${root}:${root}:local:reference:value with spaces\n`);
   for(const args of [['bad-mode'],['local','bad-phase']]) assert.equal(run('bash',[entry,...args],cwd).status,2);
  }
- const r=spawnSync('bash',[entry,'local'],{cwd:d,encoding:'utf8',env:{...process.env,BASH_ENV:'',GP_TEST_VALUE:'default'}});
+ const r=spawnSync('bash',[entry,'local'],{cwd:d,encoding:'utf8',env:{...process.env,BASH_ENV:'',LAB_RETENTION:'campaign',GP_TEST_VALUE:'default'}});
  assert.equal(r.status,37,r.stderr);assert.match(r.stdout,/:local:run:default/);
 });
 for(const historical of [false,true]) test(`legacy demo cleanup validates saved roots without deleting resources; historical=${historical}`,t=>{

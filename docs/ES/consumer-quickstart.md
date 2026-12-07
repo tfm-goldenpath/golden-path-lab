@@ -156,7 +156,7 @@ inline y métricas inválidas/desconocidas no permiten PASS. Un denominador cero
 es 100%: es no aplicable, y un umbral agregado no evaluable produce ERROR. Se comparan
 los conteos originales; solo se redondea la presentación.
 
-El comando imprime su directorio nuevo `implementation/evidence/raw/quality-*/`.
+Con `--output` explícito, el llamante conserva el directorio nuevo de informes.
 Consulte `summary.txt`, `result.json`, `tests.log`, `coverage.ndjson` original,
 `quality-gate.json`, `effective-config.json`, `inputs.json`, `scope.json`, versiones
 y recibos de comando/ejecución. `checksums.json` recoge hashes; `--verify` comprueba
@@ -190,26 +190,7 @@ tras retirar el productor. Véase el [seguimiento de validación](../EN/maintain
 
 ## Evidencia y retirada
 
-La entrega imprime `implementation/evidence/raw/delivery-XXXXXXXX/` del motor.
-Consulte `finalization.json`, `result.json` y `delivery-steps.json`: rechazo de
-política, error operativo y etapa no alcanzada son distintos. Se retienen snapshots,
-configuración y declaraciones autenticadas. El formato del archivo conserva
-`delivery-v1` / `legitimate-delivery-package/v1`; el resumen distingue la ejecución
-mediante `executionProfile: consumer-v1`. Verifique todos los hashes:
-
-```bash
-python3 "$ENGINE/src/verify_package.py" \
-  "$ENGINE/implementation/evidence/packages/delivery-XXXXXXXX.tar.gz"
-# Solo si una interrupción exige retirar recursos:
-bash "$ENGINE/bin/deliver" cleanup \
-  "$ENGINE/implementation/evidence/raw/delivery-XXXXXXXX"
-```
-
-La salida normal retira recursos propios mediante recibos de identidad inmutable.
-Cleanup rechaza recursos ajenos y conserva evidencia, archivo y fallo originales.
-La recuperación privada queda en `implementation/.tmp/` del motor: no comparta
-estado bruto, claves ni credenciales; se excluyen del paquete público. Consulte
-[semántica de evidencia](legitimate-delivery.md#interpretar-conservar-y-retirar).
+Para desarrollar, ejecute la entrega desde el consumidor confirmado. Use `--evidence-mode candidate` para conservar los originales de una validación final. Consulte [modos y retirada](legitimate-delivery.md#interpretar-conservar-y-retirar).
 
 Claves locales no demuestran OIDC GitHub, preparación para producción, inventario
 SBOM completo ni conformidad DORA plena. Firma alojada, publicación pública de
