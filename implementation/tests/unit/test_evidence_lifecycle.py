@@ -32,11 +32,32 @@ class EvidenceLifecycleTests(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.parent = Path(self.tmp.name)
 
-    def invoke(self, mode='development', functional=0, cleanup=0, child=CHILD):
-        result = subprocess.run([sys.executable, str(SCRIPT), 'supervise', '--parent', str(self.parent),
+    def invoke(self, mode='development', functional=0, cleanup=0, child=CHILD, launcher=None):
+        result = subprocess.run([*(launcher or [sys.executable, str(SCRIPT)]), 'supervise', '--parent', str(self.parent),
                                  '--kind', 'delivery', '--mode', mode, '--', sys.executable,
-                                 '-c', child, str(functional), str(cleanup)], capture_output=True, text=True)
+                                 '-c', child, str(functional), str(cleanup)], capture_output=True, text=True, timeout=10)
         return result, json.loads(result.stdout.splitlines()[-1])
+
+    def limited_launcher(self, entries=32, growth=16):
+        # Reduced constants only in this synthetic process, never production
+        # configuration. Exercise the real CLI and supervision contracts.
+        code = ('import importlib.util,sys;'
+                's=importlib.util.spec_from_file_location("l",sys.argv[1]);'
+                'm=importlib.util.module_from_spec(s);s.loader.exec_module(m);'
+                f'm.MAX_ENTRIES={entries};m.MAX_RECOVERY_ENTRIES={growth};'
+                'sys.exit(m.main(sys.argv[2:]))')
+        return [sys.executable, '-c', code, str(SCRIPT)]
+
+    def recover(self, state, *, child=CHILD, functional=0, cleanup=0, launcher=None):
+        result = subprocess.run([*(launcher or [sys.executable, str(SCRIPT)]), 'recover', str(state), '--',
+                                 sys.executable, '-c', child, str(functional), str(cleanup)],
+                                capture_output=True, text=True, timeout=10)
+        self.assertTrue(result.stdout.strip(), result.stderr)
+        return result, json.loads(result.stdout.splitlines()[-1])
+
+    def overflowing_child(self, count):
+        return CHILD.replace("(s/'functional.json').write_text",
+                             f"for i in range({count}):(s/('entry-'+str(i))).touch()\n(s/'functional.json').write_text")
 
     def expired_fixture(self, mode='development', safe=True):
         # A synthetic receipt created by a finished process; no real control result.
@@ -185,6 +206,158 @@ time.sleep(30)
         self.assertNotEqual(recovery.returncode, 0)
         self.assertIn('recovery growth limit', summary['error'])
         self.assertTrue(summary['retained'])
+
+    def test_saturated_entry_prefix_allows_cleanup_then_retires_entire_owned_tree(self):
+        launcher = self.limited_launcher()
+        foreign = self.parent / 'foreign'
+        foreign.mkdir()
+        (foreign / 'sentinel').write_text('must survive')
+        resource = self.parent / 'owned-resource'
+        resource.touch()
+        child = self.overflowing_child(160).replace("(s/'.resources-retired').touch()",
+                     "(s/'external').symlink_to(" + repr(str(foreign)) + ",target_is_directory=True)\n(s/'.resources-retired').touch()")
+        result, first = self.invoke(functional=17, cleanup=23, child=child, launcher=launcher)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('entry limit', first['error'])
+        state = Path(first['recoveryDirectory'])
+        # This child only closes its synthetic external resource and records
+        # cleanup. The supervisor must remove all 160 raw entries itself.
+        cleanup = CHILD.replace("(s/'functional.json').write_text",
+                    'pathlib.Path(' + repr(str(resource)) + ").unlink()\n(s/'functional.json').write_text")
+        result, recovered = self.recover(state, child=cleanup, functional=17, launcher=launcher)
+        self.assertEqual(result.returncode, 17, result.stderr + result.stdout)
+        self.assertEqual(recovered['functionalExitStatus'], 17)
+        self.assertEqual(recovered['cleanupStatus'], 0)
+        self.assertEqual(recovered['retentionStatus'], 1)
+        self.assertIn('quota compliance is unconfirmed', recovered['error'])
+        self.assertFalse(recovered['retained'])
+        self.assertFalse(state.exists())
+        self.assertFalse(resource.exists())
+        self.assertEqual((foreign / 'sentinel').read_text(), 'must survive')
+        self.assertFalse(list(self.parent.rglob('*.tar.gz')))
+
+    def test_saturated_entry_recovery_keeps_pending_resources_then_can_retry(self):
+        launcher = self.limited_launcher()
+        _, first = self.invoke(cleanup=23, child=self.overflowing_child(160), launcher=launcher)
+        state = Path(first['recoveryDirectory'])
+        result, failed = self.recover(state, cleanup=23, launcher=launcher)
+        self.assertEqual(result.returncode, 23)
+        self.assertTrue(failed['retained'])
+        self.assertEqual(failed['cleanupStatus'], 23)
+        self.assertIn('retirement blocked', failed['error'])
+        self.assertTrue(state.exists())
+        result, recovered = self.recover(state, launcher=launcher)
+        self.assertEqual(result.returncode, 1)
+        self.assertFalse(recovered['retained'])
+        self.assertFalse(state.exists())
+
+    def test_saturated_candidate_recovery_preserves_initial_failure_and_originals(self):
+        launcher = self.limited_launcher()
+        _, first = self.invoke(mode='candidate', cleanup=23, child=self.overflowing_child(160), launcher=launcher)
+        state = Path(first['recoveryDirectory'])
+        original = (state / 'lifecycle-summary.json').read_bytes()
+        result, recovered = self.recover(state, launcher=launcher)
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(recovered['retained'])
+        self.assertEqual(recovered['retentionStatus'], 1)
+        self.assertEqual((state / 'lifecycle-summary.json').read_bytes(), original)
+        self.assertEqual(len(list(state.glob('entry-*'))), 160)
+        self.assertEqual(L.regular_json(next(state.glob('lifecycle-recovery-*.json'))), recovered)
+
+    def test_entry_recovery_with_complete_census_preserves_quota_error(self):
+        launcher = self.limited_launcher()
+        _, first = self.invoke(child=self.overflowing_child(24), launcher=launcher)
+        state = Path(first['recoveryDirectory'])
+        result, recovered = self.recover(state, launcher=launcher)
+        self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+        self.assertEqual(recovered['retentionStatus'], 0)
+        self.assertFalse(recovered['retained'])
+        self.assertFalse(state.exists())
+
+    def test_recovery_rejects_excess_new_entries_with_complete_baseline(self):
+        launcher = self.limited_launcher(entries=128, growth=16)
+        _, first = self.invoke(cleanup=23, launcher=launcher)
+        state = Path(first['recoveryDirectory'])
+        result, recovered = self.recover(state, child=self.overflowing_child(20), launcher=launcher)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertTrue(recovered['retained'])
+        self.assertIn('recovery entry growth limit', recovered['error'])
+
+    def test_saturated_recovery_interrupts_new_files_outside_prefix_and_remains_recoverable(self):
+        launcher = self.limited_launcher()
+        _, first = self.invoke(cleanup=23, child=self.overflowing_child(160), launcher=launcher)
+        state = Path(first['recoveryDirectory'])
+        # evidence/raw saturates the census before data is reached. The capacity
+        # barrier must detect new inodes there and stop this sleeping producer.
+        child = '''
+import os,pathlib,time
+data=pathlib.Path(os.environ['GP_RUN_ROOT'])/'data'
+for i in range(32):(data/('new-'+str(i))).touch()
+time.sleep(30)
+'''
+        started = time.monotonic()
+        result, failed = self.recover(state, child=child, launcher=launcher)
+        self.assertLess(time.monotonic()-started, 5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Filesystem recovery pressure limit exceeded (entries)', failed['error'])
+        self.assertIn('external activity may contribute', failed['error'])
+        self.assertTrue(failed['retained'])
+        self.assertTrue((Path(L.inspect(state)['rootDirectory']) / 'data/new-31').exists())
+        result, recovered = self.recover(state, launcher=launcher)
+        self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
+        self.assertFalse(recovered['retained'])
+        self.assertFalse(state.exists())
+
+    def test_saturated_recovery_capacity_guard_covers_blocks_without_normal_run_dependency(self):
+        receipt = self.expired_fixture()
+        with patch.object(L.os, 'statvfs', side_effect=AssertionError('normal quota must not use statvfs')):
+            L.check_limits(receipt)
+            complete = L.recovery_baseline(receipt)
+            self.assertTrue(complete['complete'])
+            L.check_limits(receipt, complete)
+        state = Path(receipt['stateDirectory'])
+        for i in range(160): (state / str(i)).touch()
+        initial = {'bytes': 128*1024**2, 'entries': 1000}
+        pressured = dict(initial, bytes=initial['bytes']-L.MAX_RECOVERY_GROWTH-1)
+        with patch.object(L, 'MAX_ENTRIES', 32), patch.object(L, 'MAX_RECOVERY_ENTRIES', 16), \
+             patch.object(L, 'available_capacity', side_effect=[initial, pressured]):
+            baseline = L.recovery_baseline(receipt)
+            with self.assertRaisesRegex(ValueError, r'Filesystem recovery pressure limit exceeded \(bytes\)'):
+                L.check_limits(receipt, baseline)
+
+    def test_recovery_census_is_bounded_and_permission_io_identity_errors_remain_visible(self):
+        receipt = self.expired_fixture()
+        state = Path(receipt['stateDirectory'])
+        for i in range(160): (state / str(i)).touch()
+        with patch.object(L, 'MAX_ENTRIES', 32), patch.object(L, 'MAX_RECOVERY_ENTRIES', 16):
+            baseline = L.recovery_baseline(receipt)
+            self.assertFalse(baseline['complete'])
+            self.assertEqual(baseline['entries'], 49)
+            self.assertTrue(baseline['exceeded'])
+        for error in (PermissionError('synthetic permission failure'), OSError(5, 'synthetic IO failure')):
+            with self.subTest(error=error), patch.object(L.os, 'scandir', side_effect=error):
+                with self.assertRaises(type(error)): L.recovery_baseline(receipt)
+        changed = dict(receipt, rootIdentity={'device': 0, 'inode': 0})
+        with self.assertRaisesRegex(ValueError, 'changed before recovery'):
+            L.recovery_baseline(changed)
+
+    def test_expired_sweep_separately_retires_over_entry_tree_only_with_resource_proof(self):
+        safe = self.expired_fixture()
+        unsafe = self.expired_fixture(safe=False)
+        foreign = self.parent / 'foreign'
+        foreign.mkdir()
+        (foreign / 'sentinel').touch()
+        for receipt in (safe, unsafe):
+            state = Path(receipt['stateDirectory'])
+            for i in range(160): (state / str(i)).touch()
+            (state / 'foreign').symlink_to(foreign, target_is_directory=True)
+        with patch.object(L, 'MAX_ENTRIES', 32), patch.object(L, 'MAX_RECOVERY_ENTRIES', 16):
+            outcomes = L.sweep(self.parent, 'delivery', current=L.now()+L.dt.timedelta(hours=25))
+        self.assertEqual({x['runId']: x['status'] for x in outcomes},
+                         {safe['runId']: 'retired', unsafe['runId']: 'blocked'})
+        self.assertFalse(Path(safe['rootDirectory']).exists())
+        self.assertTrue(Path(unsafe['rootDirectory']).exists())
+        self.assertTrue((foreign / 'sentinel').exists())
 
     def test_successful_recovery_preserves_original_functional_failure(self):
         result, first = self.invoke(functional=17, cleanup=23)

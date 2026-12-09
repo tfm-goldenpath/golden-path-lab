@@ -25,6 +25,9 @@ test('pinned Conftest attributes all blocking messages even with zero successful
   assert.equal(evaluated.status,0,evaluated.stderr);
   assert.equal(read(join(f.d,'analysis.json')).status,'BLOCKED');
   assert.throws(()=>authorize(f.d,image),/Negative image/);
+  const original=read(join(f.d,'analysis.json'));
+  f.put('analysis.json',{...original,status:'PASS',exitCode:0,diagnostics:[]});
+  assert.throws(()=>authorize(f.d,image),/rejection|acceptance/i);
 });
 test('incomplete or inconsistent evaluations never supply a policy decision', t => {
   const f=setup(t);
