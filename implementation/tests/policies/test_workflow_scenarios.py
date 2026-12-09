@@ -206,6 +206,43 @@ class WorkflowTests(unittest.TestCase):
             with self.assertRaises(ValueError): S.retire(owned, identity)
             self.assertTrue((parent/'original').is_dir())
 
+    def test_retirement_stays_on_owned_descriptor_when_root_name_is_replaced(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            parent = Path(temporary); owned = parent/'owned'; owned.mkdir()
+            trial = owned/'trial'; trial.mkdir(); (trial/'report').write_text('owned')
+            info = owned.stat(); identity = (info.st_dev, info.st_ino)
+            original = parent/'original'
+            remove = shutil.rmtree
+            replaced = False
+            def replace_before_traversal(*args, **kwargs):
+                nonlocal replaced
+                if not replaced:
+                    replaced = True
+                    owned.rename(original)
+                    owned.mkdir()
+                    (owned/'foreign').write_text('must survive')
+                return remove(*args, **kwargs)
+            with patch.object(S.shutil, 'rmtree', side_effect=replace_before_traversal):
+                with self.assertRaisesRegex(ValueError, 'identity changed'):
+                    S.retire(owned, identity)
+            self.assertEqual((owned/'foreign').read_text(), 'must survive')
+            self.assertTrue(original.is_dir())
+            self.assertFalse((original/'trial').exists())
+
+    def test_signal_during_temporary_allocation_cannot_lose_its_ownership(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            allocate = tempfile.mkdtemp
+            def interrupted_allocation(*args, **kwargs):
+                result = allocate(*args, **kwargs)
+                os.kill(os.getpid(), signal.SIGTERM)
+                return result
+            parent = Path(temporary)
+            with patch.object(S.tempfile, 'mkdtemp', side_effect=interrupted_allocation):
+                code, summary = self.invoke(parent)
+            self.assertEqual(code, 143)
+            self.assertEqual(summary['retentionStatus'], 'RETIRED')
+            self.assertEqual(list(parent.iterdir()), [])
+
     def test_handled_signals_stop_the_evaluator_before_retiring_output(self):
         # A labelled synthetic executable stalls at the real subprocess boundary.
         for sig, retain in ((signal.SIGINT, False), (signal.SIGTERM, False), (signal.SIGTERM, True)):

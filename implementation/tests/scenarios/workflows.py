@@ -191,24 +191,42 @@ def verify(output):
     return result
 
 
-def retire(directory, identity):
+def retire(directory, identity, directory_fd=None):
     """Only remove the exact directory allocated by this invocation."""
-    info = directory.lstat()
-    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
-            or (info.st_dev, info.st_ino) != identity or not shutil.rmtree.avoids_symlink_attacks):
-        raise ValueError('Temporary workflow directory identity changed; retirement refused')
-    parent = os.open(directory.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    def check(info):
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                or (info.st_dev, info.st_ino) != identity or not shutil.rmtree.avoids_symlink_attacks):
+            raise ValueError('Temporary workflow directory identity changed; retirement refused')
+    check(directory.lstat())
+    close_directory = directory_fd is None
+    if close_directory:
+        directory_fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        shutil.rmtree(directory.name, dir_fd=parent)
+        check(os.fstat(directory_fd))
+        parent = os.open(directory.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            # Traverse the pinned owned inode, never a later occupant of its name.
+            with os.scandir(directory_fd) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        shutil.rmtree(entry.name, dir_fd=directory_fd)
+                    else:
+                        os.unlink(entry.name, dir_fd=directory_fd)
+            check(os.stat(directory.name, dir_fd=parent, follow_symlinks=False))
+            # Only the empty entry remains; no recursive operation resolves it again.
+            os.rmdir(directory.name, dir_fd=parent)
+        finally:
+            os.close(parent)
     finally:
-        os.close(parent)
+        if close_directory:
+            os.close(directory_fd)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, help='Retain a fresh output directory; the caller owns its retirement')
     args = parser.parse_args(argv)
-    temporary = output = identity = result = None
+    temporary = output = identity = result = directory_fd = None
     owned_output = False
     summary = {'kind': 'workflow-static-summary', 'status': 'FAIL', 'functionalExitStatus': 1,
                'verificationStatus': 'NOT_EXECUTED', 'retentionStatus': 'NOT_CREATED'}
@@ -227,10 +245,18 @@ def main(argv=None):
             if output.exists() or output.is_symlink():
                 raise FileExistsError('Workflow output already exists: ' + str(output))
         else:
-            temporary = Path(tempfile.mkdtemp(prefix='gp-workflows-')).resolve(strict=True)
-            info = temporary.lstat()
-            identity = (info.st_dev, info.st_ino)
-            output = temporary / 'trial'
+            # Defer handled signals until path, identity and fd ownership are
+            # assigned; otherwise a signal between mkdtemp and assignment leaks it.
+            blocked = signal.pthread_sigmask(signal.SIG_BLOCK, handlers)
+            try:
+                temporary = Path(tempfile.mkdtemp(prefix='gp-workflows-'))
+                temporary = temporary.resolve(strict=True)
+                directory_fd = os.open(temporary, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                info = os.fstat(directory_fd)
+                identity = (info.st_dev, info.st_ino)
+                output = temporary / 'trial'
+            finally:
+                signal.pthread_sigmask(signal.SIG_SETMASK, blocked)
         result = run(output, created=created)
         code = 0 if result['status'] == 'PASS' else 1
         summary['functionalExitStatus'] = code
@@ -271,7 +297,7 @@ def main(argv=None):
                     code = code or 1
             if temporary is not None:
                 try:
-                    retire(temporary, identity)
+                    retire(temporary, identity, directory_fd=directory_fd)
                     summary['retentionStatus'] = 'RETIRED'
                 except (OSError, ValueError) as error:
                     summary.update(retentionStatus='ERROR', recoveryDirectory=str(temporary), cleanupError=str(error))
@@ -283,6 +309,8 @@ def main(argv=None):
             summary['exitStatus'] = code
             print(json.dumps(summary), flush=True)
         finally:
+            if directory_fd is not None:
+                os.close(directory_fd)
             for sig, previous in handlers.items():
                 signal.signal(sig, previous)
     return code
