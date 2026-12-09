@@ -1,5 +1,7 @@
 """Synthetic reports/SQLite/containers; no genuine scanner or integration claim."""
 import importlib.util
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -90,6 +92,72 @@ class Reports(unittest.TestCase):
         self.file = self.root/'TEST-synthetic.xml'
         self.good = '<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase name="synthetic" classname="Fixture"/></testsuite>'
         self.file.write_text(self.good)
+
+    def diagnose(self, logs=b'', reports=()):
+        with (self.root/'unit-tests.log').open('w+b') as stream:
+            stream.write(logs)
+            stream.flush()
+            return R.process_diagnostic(reports, 2, stream.fileno())
+
+    def test_surefire_assertions_require_complete_fresh_consistent_reports(self):
+        failed = self.good.replace('failures="0"', 'failures="1"').replace(
+            '/>', '><failure type="org.opentest4j.AssertionFailedError">PRIVATE</failure></testcase>')
+        reports = [(2, self.good.encode()), (3, failed.encode())]
+        result = self.diagnose(reports=reports)
+        self.assertEqual((result['phase'], result['category']), ('tests', 'assertion-failure'))
+        self.assertEqual(result['diagnostic'], {'tests': 2, 'assertionsFailed': 1})
+        self.assertNotIn('PRIVATE', json.dumps(result))
+        for bad in [b'<testsuite', b'<!DOCTYPE testsuite><testsuite/>',
+                    failed.replace('failures="1"', 'failures="0"').encode(),
+                    failed.encode('utf-16')]:
+            with self.subTest(bad=bad[:12]):
+                result = self.diagnose(reports=[*reports, (3, bad)])
+                self.assertEqual(result['category'], 'unknown')
+                self.assertEqual(result['diagnostic']['surefire'], 'invalid')
+        self.assertEqual(self.diagnose(reports=[(1, failed.encode())])['category'], 'unknown')
+        unknown = failed.replace('org.opentest4j.AssertionFailedError', 'custom.Private')
+        self.assertEqual(self.diagnose(reports=[(2, unknown.encode())])['category'], 'unknown')
+        self.assertEqual(self.diagnose()['diagnostic']['surefire'], 'missing')
+
+    def test_bounded_log_projects_only_fixed_maven_or_vm_diagnostics(self):
+        private = b'Authorization: Bearer SECRET\n::error::PRIVATE\n-----BEGIN PRIVATE KEY-----\n'
+        cases = [
+            (b'[ERROR] COMPILATION ERROR :', 'compilation-failure', 'execution'),
+            (b'[ERROR] Failed to execute goal on project trial: Could not resolve dependencies for project SECRET',
+             'dependency-resolution', 'download'),
+            (b'[ERROR] Could not transfer artifact SECRET from/to https://user:SECRET@host/?token=PRIVATE',
+             'dependency-resolution', 'download'),
+            (b'# A fatal error has been detected by the Java Runtime Environment:', 'jvm-termination', 'execution'),
+            (b'fictional compiler failure attributed to Maven Central', 'unknown', 'execution'),
+            (b'[ERROR] COMPILATION ERROR :\n[ERROR] Could not transfer artifact SECRET',
+             'unknown', 'execution'),
+        ]
+        for message, category, phase in cases:
+            with self.subTest(category=category):
+                result = self.diagnose(private + message + b'\n')
+                self.assertEqual((result['category'], result['phase']), (category, phase))
+                serialized = json.dumps(result)
+                for marker in ('SECRET', 'PRIVATE', '::error::', 'https://', 'Authorization'):
+                    self.assertNotIn(marker, serialized)
+
+    def test_log_window_excludes_older_signals_and_special_files(self):
+        signal = b'[ERROR] COMPILATION ERROR :\n'
+        for padding in [b'x' * 8192, b'x\n' * 41]:
+            result = self.diagnose(signal + padding)
+            self.assertTrue(result['diagnostic']['truncated'])
+            self.assertEqual(result['category'], 'unknown')
+            self.assertLess(len(json.dumps(result)), 4096)
+        result = self.diagnose(b'x'*8192 + b'\n' + signal)
+        self.assertEqual(result['category'], 'compilation-failure')
+        self.assertTrue(result['diagnostic']['truncated'])
+        read_fd, write_fd = os.pipe()
+        try:
+            with patch.object(R.os, 'pread', side_effect=AssertionError('read special file')):
+                result = R.process_diagnostic([], 0, read_fd)
+                self.assertEqual(result['diagnostic']['log'], 'unavailable')
+        finally:
+            os.close(write_fd)
+            os.close(read_fd)
 
     def test_valid_report_and_process_status(self):
         self.assertEqual(R.validate(self.root, 0, 0)['tests'], 1)
@@ -272,6 +340,7 @@ class CollectionBoundary(unittest.TestCase):
         with self.assertRaises(Exception): self.run_mock()
         self.assert_no_external()
         self.assertTrue(self.retired)
+        self.assertEqual(json.loads((self.out/'java-test-errors.json').read_text())[0]['type'], 'ValueError')
 
     def test_timeout_and_exit_receipt_enospc_still_retire(self):
         self.exit = subprocess.TimeoutExpired('synthetic docker start', 900)
@@ -451,6 +520,245 @@ class CollectionBoundary(unittest.TestCase):
         self.assertIn('retirement failure', str(caught.exception.__notes__))
         self.assertTrue(self.work.exists())
         self.assert_no_external()
+
+class RunnerDiagnostics(unittest.TestCase):
+    """Real runner/collection/retirement with synthetic container responses."""
+    setUp = CollectionBoundary.setUp
+    docker = CollectionBoundary.docker
+    execute = CollectionBoundary.execute
+    retire = CollectionBoundary.retire
+
+    def invoke(self):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.object(J, 'capacity'), patch.object(J, 'docker', side_effect=self.docker), \
+             patch.object(J.subprocess, 'run', side_effect=self.execute), \
+             patch.object(J, 'cleanup', side_effect=self.retire), \
+             contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = J.main([str(ROOT/'templates/java-http/service'), str(self.out)])
+        summaries = [json.loads(line.removeprefix('Java test summary ')) for line in stderr.getvalue().splitlines()
+                     if line.startswith('Java test summary ')]
+        self.assertEqual(len(summaries), 1)
+        self.assertEqual(code, summaries[0]['commandExitCode'])
+        return code, summaries[0], stdout.getvalue(), stderr.getvalue()
+
+    def failing_process(self):
+        self.exit = 1
+        self.state['ExitCode'] = 1
+
+    def test_assertion_diagnostic_precedes_work_retirement_and_final_summary_is_truthful(self):
+        self.failing_process()
+        self.good = '<testsuite tests="1" failures="1" errors="0" skipped="0"><testcase name="synthetic" classname="Fixture"><failure type="org.opentest4j.AssertionFailedError">SYNTHETIC_SECRET ::error::unsafe</failure></testcase></testsuite>'
+        original = J.retire_work
+        def remove(*args):
+            self.assertTrue(self.retired)
+            self.assertTrue(self.work.exists())
+            self.assertIn('Java test diagnostic ', sys.stderr.getvalue())
+            self.assertNotIn('SYNTHETIC_SECRET', sys.stderr.getvalue())
+            return original(*args)
+        with patch.object(J, 'retire_work', side_effect=remove):
+            code, summary, stdout, stderr = self.invoke()
+        self.assertEqual(code, 1)
+        self.assertEqual((summary['phase'], summary['category']), ('tests', 'assertion-failure'))
+        self.assertEqual(summary['processExitCode'], 1)
+        self.assertEqual(summary['diagnostic'], {'tests': 1, 'assertionsFailed': 1})
+        self.assertEqual((summary['cleanup'], summary['temporaries'], summary['collection']), ('complete', 'retired', 'complete'))
+        self.assertFalse(self.work.exists())
+        self.assertNotIn('Traceback', stderr)
+        self.assertNotIn('SYNTHETIC_SECRET', stdout+stderr)
+
+    def test_compilation_dependency_and_jvm_messages_use_only_safe_categories(self):
+        self.failing_process()
+        for category, message in (
+            ('compilation-failure', '[ERROR] COMPILATION ERROR :'),
+            ('dependency-resolution', '[ERROR] Could not transfer artifact synthetic:secret:1 from https://token@invalid/'),
+            ('jvm-termination', '# A fatal error has been detected by the Java Runtime Environment:')):
+            with self.subTest(category=category):
+                self.out = self.root/category
+                def produce():
+                    with (self.out/'unit-tests.log').open('ab') as log:
+                        log.write(('SYNTHETIC_SECRET\n::error::unsafe\n'*1000+message+'\n').encode())
+                self.produce = produce
+                code, summary, stdout, stderr = self.invoke()
+                self.assertEqual(code, 1)
+                self.assertEqual(summary['category'], category)
+                self.assertTrue(summary['diagnostic']['truncated'])
+                self.assertLess(len(stderr), 4096)
+                self.assertNotIn('SYNTHETIC_SECRET', stdout+stderr)
+                self.assertNotIn('https://token@', stdout+stderr)
+                self.assertFalse(self.work.exists())
+
+    def test_timeout_interruption_and_oom_only_report_known_exit_codes(self):
+        for category, exception, state, expected in (
+            ('timeout', subprocess.TimeoutExpired('SYNTHETIC_SECRET', 900), {}, None),
+            ('interrupted', InterruptedError('SYNTHETIC_SECRET'), {}, None),
+            ('out-of-memory', 0, {'OOMKilled': True, 'ExitCode': 137}, 137)):
+            with self.subTest(category=category):
+                self.out = self.root/category
+                self.exit = exception
+                self.state = {'ExitCode':0, 'OOMKilled':False, 'Running':False, 'Error':'', **state}
+                code, summary, stdout, stderr = self.invoke()
+                self.assertEqual(code, 1)
+                self.assertEqual(summary['category'], category)
+                self.assertEqual(summary['processExitCode'], expected)
+                self.assertEqual(summary['cleanup'], 'complete')
+                self.assertNotIn('SYNTHETIC_SECRET', stdout+stderr)
+
+    def test_client_failure_or_unfinished_state_is_not_a_maven_rejection(self):
+        for state, expected in (({}, 0), ({'Running': True}, None), ({'Error': 'SYNTHETIC_SECRET'}, None)):
+            with self.subTest(state=state):
+                self.out = self.root/('client-'+str(len(list(self.root.iterdir()))))
+                self.exit = 9
+                self.state = {'ExitCode':0, 'OOMKilled':False, 'Running':False, 'Error':'', **state}
+                with patch.object(J.reports, 'process_diagnostic') as classify:
+                    code, summary, stdout, stderr = self.invoke()
+                    classify.assert_not_called()
+                self.assertEqual(code, 1)
+                self.assertEqual(summary['processExitCode'], expected)
+                self.assertNotEqual(summary['category'], 'assertion-failure')
+                self.assertNotIn('SYNTHETIC_SECRET', stdout+stderr)
+
+    def test_missing_and_invalid_reports_are_verification_failures(self):
+        for category, content in (('missing-report', None), ('invalid-report', '<testsuite'), ('invalid-report', '<unrelated/>')):
+            with self.subTest(category=category, content=content):
+                self.out = self.root/('report-'+str(len(list(self.root.iterdir()))))
+                def produce():
+                    path = self.report/'TEST-synthetic.xml'
+                    if content is None:path.unlink()
+                    else:path.write_text(content)
+                self.produce = produce
+                code, summary, _, _ = self.invoke()
+                self.assertEqual(code, 1)
+                self.assertEqual((summary['phase'], summary['category']), ('verification', category))
+                self.assertEqual(summary['processExitCode'], 0)
+                self.assertEqual(summary['temporaries'], 'retired')
+
+    def test_log_link_or_special_file_is_never_read(self):
+        for kind in ('symlink', 'fifo'):
+            with self.subTest(kind=kind):
+                self.out = self.root/kind
+                def produce():
+                    log = self.out/'unit-tests.log'; log.unlink()
+                    if kind == 'symlink':log.symlink_to(self.sentinel)
+                    else:os.mkfifo(log)
+                self.produce = produce
+                code, summary, stdout, stderr = self.invoke()
+                self.assertEqual(code, 1)
+                self.assertEqual(summary['category'], 'unsafe-output')
+                self.assertNotIn('HARMLESS EXTERNAL SENTINEL', stdout+stderr)
+                self.assertFalse(self.work.exists())
+
+    def test_log_creation_race_never_overwrites_or_follows_existing_output(self):
+        original_docker = self.docker
+        for kind in ('regular', 'symlink', 'fifo'):
+            with self.subTest(kind=kind):
+                self.out = self.root/('log-create-'+kind)
+                def docker(*args):
+                    result = original_docker(*args)
+                    if args[0] == 'create':
+                        log = self.out/'unit-tests.log'
+                        if kind == 'regular':log.write_bytes(b'OWNED SYNTHETIC ORIGINAL')
+                        elif kind == 'symlink':log.symlink_to(self.sentinel)
+                        else:os.mkfifo(log)
+                    return result
+                before = self.sentinel.read_bytes()
+                with patch.object(self, 'docker', side_effect=docker):
+                    code, summary, stdout, stderr = self.invoke()
+                self.assertEqual((code, summary['category']), (1, 'unsafe-output'))
+                self.assertIsNone(summary['processExitCode'])
+                self.assertEqual(self.sentinel.read_bytes(), before)
+                if kind == 'regular':self.assertEqual((self.out/'unit-tests.log').read_bytes(), b'OWNED SYNTHETIC ORIGINAL')
+                self.assertNotIn('HARMLESS EXTERNAL SENTINEL', stdout+stderr)
+
+    def test_diagnostic_failure_keeps_primary_and_still_retires(self):
+        self.failing_process()
+        with patch.object(J.reports, 'process_diagnostic', side_effect=RuntimeError('SYNTHETIC_SECRET')):
+            code, summary, stdout, stderr = self.invoke()
+        self.assertEqual((code, summary['category'], summary['processExitCode']), (1, 'unknown', 1))
+        self.assertEqual(summary['temporaries'], 'retired')
+        self.assertNotIn('SYNTHETIC_SECRET', stdout+stderr)
+        self.assertFalse(self.work.exists())
+
+    def test_initial_formatter_failure_preserves_primary_and_cleanup(self):
+        self.failing_process()
+        with patch.object(J, 'failure_diagnostic', side_effect=RuntimeError('SYNTHETIC_SECRET')):
+            code, summary, stdout, stderr = self.invoke()
+        self.assertEqual((code, summary['category']), (1, 'unknown'))
+        self.assertEqual(summary['temporaries'], 'retired')
+        self.assertNotIn('SYNTHETIC_SECRET', stdout+stderr)
+        self.out = self.root/'api-primary'
+        with patch.object(J, 'failure_diagnostic', side_effect=RuntimeError('SYNTHETIC_SECRET')), \
+             contextlib.redirect_stderr(io.StringIO()), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, 'exit status 1'):
+                CollectionBoundary.run_mock(self)
+        self.assertTrue(self.retired)
+        self.assertFalse(self.work.exists())
+
+    def test_failed_collection_never_exposes_partial_diagnostics(self):
+        self.failing_process()
+        self.produce = lambda: (self.report/'unsafe').symlink_to(self.sentinel)
+        with patch.object(J.reports, 'process_diagnostic') as classify:
+            code, summary, stdout, stderr = self.invoke()
+            classify.assert_not_called()
+        self.assertEqual(code, 1)
+        self.assertEqual(summary['category'], 'unknown')
+        self.assertEqual((summary['collection'], summary['temporaries']), ('failed', 'recovery-pending'))
+        self.assertTrue(self.work.exists())
+
+    def test_work_cleanup_failure_cannot_publish_success(self):
+        with patch.object(J, 'retire_work', side_effect=OSError('SYNTHETIC_SECRET')):
+            code, summary, stdout, stderr = self.invoke()
+        self.assertEqual((code, summary['category']), (1, 'cleanup-failure'))
+        self.assertEqual((summary['cleanup'], summary['temporaries']), ('pending', 'recovery-pending'))
+        self.assertFalse((self.out/'java-tests.json').exists())
+        self.assertNotIn('SYNTHETIC_SECRET', stdout+stderr)
+
+    def test_existing_error_receipt_is_not_overwritten_or_followed(self):
+        self.out.mkdir()
+        (self.out/'java-test-errors.json').symlink_to(self.sentinel)
+        self.failing_process()
+        original = self.sentinel.read_bytes()
+        code, summary, _, _ = self.invoke()
+        self.assertEqual(code, 1)
+        self.assertEqual(self.sentinel.read_bytes(), original)
+        self.assertEqual(summary['temporaries'], 'retired')
+
+    def test_preflight_capacity_categories_safe_identity_and_native_annotation(self):
+        for error, category in ((J.JavaCapacityError('SYNTHETIC_SECRET'), 'insufficient-capacity'),
+                                (PermissionError('SYNTHETIC_SECRET'), 'capacity-unavailable')):
+            with self.subTest(category=category):
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with patch.object(J, 'capacity', side_effect=error), patch.dict(os.environ, {
+                    'GITHUB_ACTIONS':'true', 'GITHUB_SHA':'a'*40, 'GITHUB_RUN_ID':'123', 'GITHUB_RUN_ATTEMPT':'2'}), \
+                     contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    code = J.main([str(ROOT/'templates/java-http/service'), str(self.out)])
+                summary = json.loads(stderr.getvalue().removeprefix('Java test summary '))
+                self.assertEqual((code, summary['category']), (1, category))
+                self.assertIsNone(summary['processExitCode'])
+                self.assertEqual((summary['cleanup'], summary['temporaries']), ('not-required', 'not-created'))
+                self.assertEqual(summary['revision'], 'a'*40)
+                self.assertEqual((summary['ciRunId'], summary['ciRunAttempt']), ('123', '2'))
+                self.assertEqual(len(stdout.getvalue().splitlines()), 1)
+                self.assertTrue(stdout.getvalue().startswith('::error title=Java test summary::'))
+                self.assertNotIn('SYNTHETIC_SECRET', stdout.getvalue()+stderr.getvalue())
+
+    def test_success_is_brief_and_untrusted_ci_identity_is_omitted(self):
+        with patch.dict(os.environ, {'GITHUB_SHA':'::error::unsafe', 'GITHUB_RUN_ID':'1\n::error::bad', 'GITHUB_RUN_ATTEMPT':'9'*21}):
+            code, summary, _, stderr = self.invoke()
+        self.assertEqual(code, 0)
+        self.assertEqual(len(stderr.splitlines()), 1)
+        self.assertEqual(summary['category'], 'success')
+        self.assertEqual(summary['temporaries'], 'retired')
+        self.assertNotIn('revision', summary)
+        self.assertNotIn('ciRunId', summary)
+        self.assertNotIn('ciRunAttempt', summary)
+
+    def test_api_negative_is_not_an_actions_error_annotation(self):
+        self.failing_process()
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with patch.dict(os.environ, {'GITHUB_ACTIONS':'true'}), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            with self.assertRaises(ValueError):CollectionBoundary.run_mock(self)
+        self.assertIn('Java test summary ', stderr.getvalue())
+        self.assertNotIn('::error', stdout.getvalue())
 
 def real_link_negative(output):
     """Real pinned-container fixture; deliberately creates a harmless dangling link.
