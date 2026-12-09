@@ -790,7 +790,7 @@ def real_link_negative(output):
             raise AssertionError('Unsafe generated link was accepted')
         errors = json.loads((attempt/'java-test-errors.json').read_text())
         if len(errors) != 1 or errors[0]['stage'] != 'collection' or errors[0]['type'] != 'ValueError' or not errors[0]['message'].startswith('Unsafe Java generated entry'):
-            raise AssertionError('Failure is not attributable to generated-link rejection: '+str(errors))
+            raise AssertionError('Failure is not attributable to generated-link rejection')
         if (attempt/'java-test-exit.txt').read_text().strip() != '0':
             raise AssertionError('Maven did not complete successfully before collection rejection')
         cid = (attempt/'java-test-container.id').read_text().strip()
@@ -817,8 +817,264 @@ def real_link_negative(output):
         J.shutil.rmtree(work)  # fd-safe shutil.rmtree does not follow fixture links.
 
 
+def retire_created_output(output, identity, directory_fd=None):
+    """Use the existing fd-bound retirement for an explicitly owned CI fixture."""
+    spec = importlib.util.spec_from_file_location('workflow_retirement',
+        ROOT/'implementation/tests/scenarios/workflows.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.retire(output, identity, directory_fd)
+
+
+def create_real_output(output):
+    """Allocate a new fixture; no entry point adopts a pre-existing directory."""
+    output = Path(os.path.abspath(output))
+    if output.resolve() != output:
+        raise ValueError('Noncanonical Java CI fixture')
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    descriptor = os.open(output, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    info = os.fstat(descriptor)
+    return output, descriptor, (info.st_dev, info.st_ino)
+
+
+def retire_real_output(output, identity, descriptor, evidence):
+    if evidence.exists():
+        J.cleanup_work(evidence)
+    retire_created_output(output, identity, descriptor)
+
+
+def run_real_command(argv, observation, timeout=None, **kwargs):
+    """Keep make/runner clients in one owned group until it is confirmed closed."""
+    import signal
+    process = subprocess.Popen(argv, start_new_session=True, **kwargs)
+    observation['retired'] = False
+    owner = None
+    try:
+        try:
+            owner = J.lifecycle.identity(process.pid)
+        except (FileNotFoundError, ProcessLookupError):
+            owner = {'pid':process.pid, 'startTicks':None,
+                     'bootId':Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
+        return subprocess.CompletedProcess(argv, process.wait(timeout=timeout))
+    finally:
+        try:
+            if owner is None:
+                J.lifecycle.group_signal(process, signal.SIGKILL)
+                process.wait(timeout=5)
+            else:
+                J.lifecycle.retire_group(owner)
+                process.wait(timeout=5)
+                observation['retired'] = True
+        except BaseException:
+            pass  # The caller retains recovery and reports incomplete retirement.
+
+
+def real_service(output):
+    """Run the unchanged real positive command, then retire its explicit output."""
+    import signal
+    output, descriptor, identity = create_real_output(output)
+    status, primary, producer = 1, None, {}
+    def interrupted(signum, _frame):
+        raise InterruptedError('Real Java fixture interrupted')
+    handlers = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        process = run_real_command(['make', '-C', str(ROOT/'implementation'), 'test-java',
+            'JAVA_TEST_OUTPUT='+str(output)], producer)
+        status = process.returncode if process.returncode >= 0 else 128-process.returncode
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        for sig in handlers:
+            signal.signal(sig, signal.SIG_IGN)
+        try:
+            if producer and not producer.get('retired'):
+                raise ValueError('Java client retirement remains unconfirmed')
+            retire_real_output(output, identity, descriptor, output)
+            print('Java service test reports retired after producer cleanup.')
+        except BaseException:
+            print('::error title=Java test cleanup::Owned recovery material remains pending; no reports were published.')
+            if primary is not None:
+                primary.add_note('Java service fixture cleanup remains pending')
+            status = status or 1
+        finally:
+            os.close(descriptor)
+            for sig, previous in handlers.items():
+                signal.signal(sig, previous)
+    return status
+
+
+class RealServiceLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        import io
+        temporary = tempfile.TemporaryDirectory(prefix='gp-ci-output-test-')
+        self.addCleanup(temporary.cleanup)
+        self.parent = Path(temporary.name)
+        self.output = self.parent/'java-service-tests'
+        console = patch('sys.stdout', new=io.StringIO())
+        console.start()
+        self.addCleanup(console.stop)
+
+    def test_success_and_failure_preserve_command_code_and_retire_output(self):
+        for status in (0, 2):
+            with self.subTest(status=status):
+                def run(argv, observation, **kwargs):
+                    self.assertEqual(argv[:4], ['make', '-C', str(ROOT/'implementation'), 'test-java'])
+                    self.assertEqual(argv[4], 'JAVA_TEST_OUTPUT='+str(self.output))
+                    self.assertNotIn('stdout', kwargs)
+                    self.assertNotIn('stderr', kwargs)
+                    observation['retired'] = True
+                    (self.output/'original.txt').write_text('synthetic report')
+                    return subprocess.CompletedProcess(argv, status)
+                def cleanup(path):
+                    self.assertTrue((path/'original.txt').is_file())
+                with patch(__name__+'.run_real_command', side_effect=run), patch.object(J, 'cleanup_work', side_effect=cleanup):
+                    self.assertEqual(real_service(self.output), status)
+                self.assertFalse(self.output.exists())
+
+    def test_preexisting_directory_is_never_adopted(self):
+        self.output.mkdir()
+        sentinel = self.output/'sentinel'
+        sentinel.write_text('must remain')
+        with patch(__name__+'.run_real_command') as command, patch.object(J, 'cleanup_work') as cleanup:
+            with self.assertRaises(FileExistsError):
+                real_service(self.output)
+        command.assert_not_called()
+        cleanup.assert_not_called()
+        self.assertEqual(sentinel.read_text(), 'must remain')
+
+    def test_cleanup_failure_preserves_primary_code_and_recovery(self):
+        for status in (0, 2):
+            with self.subTest(status=status):
+                output = self.parent/('java-'+str(status))
+                with patch(__name__+'.run_real_command', return_value=subprocess.CompletedProcess([], status)), \
+                     patch.object(J, 'cleanup_work', side_effect=RuntimeError('synthetic pending recovery')):
+                    self.assertEqual(real_service(output), status or 1)
+                self.assertTrue(output.exists())
+
+    def test_interruption_preserves_primary_and_retires_output(self):
+        with patch(__name__+'.run_real_command', side_effect=InterruptedError('synthetic interruption')), \
+             patch.object(J, 'cleanup_work'):
+            with self.assertRaisesRegex(InterruptedError, 'synthetic interruption'):
+                real_service(self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_unconfirmed_client_retirement_never_discards_recovery(self):
+        def run(argv, observation):
+            observation['retired'] = False
+            return subprocess.CompletedProcess(argv, 2)
+        with patch(__name__+'.run_real_command', side_effect=run), patch.object(J, 'cleanup_work') as cleanup:
+            self.assertEqual(real_service(self.output), 2)
+        cleanup.assert_not_called()
+        self.assertTrue(self.output.exists())
+
+    def test_owned_client_descendant_is_retired_before_return(self):
+        pidfile = self.parent/'descendant.json'
+        script = ('import json,pathlib,subprocess,sys; '
+                  'child=subprocess.Popen([sys.executable,"-c","import time;time.sleep(60)"]); '
+                  'pathlib.Path(sys.argv[1]).write_text(str(child.pid))')
+        observed = {}
+        result = run_real_command([sys.executable, '-c', script, str(pidfile)], observed)
+        self.assertEqual(result.returncode, 0)
+        self.assertTrue(observed['retired'])
+        try:
+            self.assertFalse(J.lifecycle.live(J.lifecycle.identity(int(pidfile.read_text()))))
+        except (FileNotFoundError, ProcessLookupError):
+            pass
+
+
+def real_assertion_negative(output):
+    """Real pinned Maven/JUnit failure, with only a checked summary made public."""
+    import signal
+    output, descriptor, identity = create_real_output(output)
+    attempt = output/'attempt'
+    summary, primary, producer = None, None, {}
+    def interrupted(signum, _frame):
+        raise InterruptedError('Controlled Java fixture interrupted')
+    handlers = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGTERM, signal.SIGINT)}
+    try:
+        service = output/'service'
+        J.shutil.copytree(ROOT/'templates/java-http/service', service)
+        (service/'src/test/java/trial/DiagnosticAssertionTest.java').write_text(
+            'package trial;\nclass DiagnosticAssertionTest {\n'
+            ' @org.junit.jupiter.api.Test void controlledAssertion() {\n'
+            '  org.junit.jupiter.api.Assertions.assertEquals(1, 2);\n'
+            ' }\n}\n')
+        # No persistent runner-log copy and no build-controlled output echoed to
+        # Actions. The runner's bounded, structured line is the only input used.
+        with tempfile.TemporaryFile(dir=output) as captured:
+            process = run_real_command([sys.executable, str(ROOT/'src/java-tests.py'),
+                str(service), str(attempt)], producer, timeout=1000,
+                stdout=captured, stderr=subprocess.STDOUT)
+            captured.seek(0)
+            data = captured.read(65537)
+        if len(data) > 65536:
+            raise AssertionError('Java assertion fixture console output exceeded its bound')
+        prefix = b'Java test summary '
+        summaries = [line[len(prefix):] for line in data.splitlines() if line.startswith(prefix)]
+        if len(summaries) != 1:
+            raise AssertionError('Expected exactly one structured Java diagnostic')
+        try:
+            summary = json.loads(summaries[0])
+        except (ValueError, UnicodeError):
+            raise AssertionError('Malformed Java diagnostic') from None
+        expected = {'category': 'assertion-failure', 'phase': 'tests', 'commandExitCode': 1,
+                    'cleanup': 'complete', 'temporaries': 'retired', 'collection': 'complete'}
+        if (not isinstance(summary, dict) or process.returncode != 1
+                or any(summary.get(key) != value for key, value in expected.items())
+                or type(summary.get('commandExitCode')) is not int
+                or type(summary.get('processExitCode')) is not int or summary['processExitCode'] == 0
+                or summary.get('diagnostic') != {'tests': 3, 'assertionsFailed': 1}):
+            raise AssertionError('Real Java failure did not satisfy the assertion diagnostic contract')
+        if (attempt/'java-tests.json').exists():
+            raise AssertionError('Failed Java tests issued a successful receipt')
+        if int((attempt/'java-test-exit.txt').read_text()) != summary['processExitCode']:
+            raise AssertionError('Diagnostic process status differs from the original exit receipt')
+        recovery = J.lifecycle.regular_json(attempt/'java-test-work.json')
+        work = Path(recovery['path'])
+        if work.exists() or work.is_symlink():
+            raise AssertionError('Java assertion working directory was not retired')
+        cid = (attempt/'java-test-container.id').read_text().strip()
+        if J.docker('ps', '-aq', '--no-trunc', '--filter', 'id='+cid):
+            raise AssertionError('Java assertion producer was not retired')
+    except BaseException as error:
+        primary = error
+        raise
+    finally:
+        for sig in handlers:
+            signal.signal(sig, signal.SIG_IGN)
+        try:
+            if producer and not producer.get('retired'):
+                raise ValueError('Java client retirement remains unconfirmed')
+            retire_real_output(output, identity, descriptor, attempt)
+        except BaseException:
+            print('Java assertion fixture cleanup pending; owned recovery material retained.', file=sys.stderr)
+            if primary is None:
+                raise
+            primary.add_note('Java assertion fixture cleanup remains pending')
+        finally:
+            os.close(descriptor)
+            for sig, previous in handlers.items():
+                signal.signal(sig, previous)
+    # Only verified integers and fixed engine text reach native Actions metadata.
+    notice = {'case':'controlled-assertion', 'phase':'tests', 'category':'assertion-failure',
+              'processExitCode':summary['processExitCode'], 'commandExitCode':1,
+              'tests':3, 'assertionsFailed':1, 'cleanup':'complete', 'temporaries':'retired',
+              'collection':'complete', 'fixture':'retired'}
+    print('::notice title=Java assertion diagnostic regression::'+json.dumps(notice))
+
+
 if __name__ == '__main__':
     if len(sys.argv) == 3 and sys.argv[1] == '--real-link-negative':
         real_link_negative(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == '--real-assertion-negative':
+        real_assertion_negative(sys.argv[2])
+    elif len(sys.argv) == 3 and sys.argv[1] == '--real-service':
+        try:
+            status = real_service(sys.argv[2])
+        except BaseException:
+            print('Real Java service validation could not complete safely.', file=sys.stderr)
+            status = 1
+        sys.exit(status)
     else:
         unittest.main()

@@ -82,6 +82,10 @@ retirement cannot be confirmed, no generated output is collected and work/owners
 receipts remain for recovery. Cleanup requires exact ID, owner and pinned image;
 a label alone cannot authorize deletion. Repeated cleanup confirms absence.
 
+A failed standalone run prints one `Java test summary` JSON record. Read `phase`, `category` and `reason` first. `processExitCode` is the observed container process status and may be null. `commandExitCode` is the Python command status. Make can report 2 when the command exits 1. `cleanup` and `temporaries` describe the owned producer and private work directory. A fresh report destination you supplied remains yours to retire.
+
+Surefire assertion counts come from fresh, consistently collected XML. For compilation, dependency resolution and abnormal JVM termination, the runner looks for recognized messages in at most the last 4 KiB and 40 lines of its own log. The public diagnostic contains fixed descriptions and counts. If the available data cannot identify a cause, the category stays `unknown`. Actions keeps the console summary and a native failure annotation after retiring the temporary reports.
+
 ```bash
 TEST_OUTPUT=/absolute/fresh-java-test-evidence
 python3 "$ENGINE/src/java-tests.py" "$CONSUMER/service" "$TEST_OUTPUT"
@@ -118,7 +122,7 @@ Run the development delivery from committed consumer inputs. Use `--evidence-mod
 For an interrupted standalone Java test:
 
 ```bash
-python3 "$ENGINE/src/java-tests.py" cleanup "$TEST_OUTPUT"
+python3 "$ENGINE/src/java-tests.py" cleanup-work "$TEST_OUTPUT"
 ```
 
 Common failures: committed source drift/missing inputs (`consumer-inputs.json`,
