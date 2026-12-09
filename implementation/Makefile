@@ -47,6 +47,8 @@ setup-validation:
 	npm ci --prefix tooling --ignore-scripts --no-audit --no-fund
 
 .PHONY: test-workflows
+# Default output is verified and retired. An explicit fresh destination belongs
+# to the caller (CI and historical protocols retire/preserve it themselves).
 test-workflows:
 	python3 tests/scenarios/workflows.py $(if $(WORKFLOW_EVIDENCE),--output "$(WORKFLOW_EVIDENCE)")
 
