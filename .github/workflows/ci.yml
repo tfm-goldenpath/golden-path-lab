@@ -103,10 +103,13 @@ jobs:
           exit "$status"
       - name: Run bounded Java service tests
         if: steps.scope.outputs.scope != 'docs'
-        run: make test-java JAVA_TEST_OUTPUT="$GP_CI_DIR/java-service-tests"
+        run: python3 tests/unit/test_java_consumer.py --real-service "$GP_CI_DIR/java-service-tests"
+      - name: Verify the real Java assertion failure diagnostic
+        if: steps.scope.outputs.scope != 'docs'
+        run: python3 tests/unit/test_java_consumer.py --real-assertion-negative "$GP_CI_DIR/java-assertion-negative"
       - name: Reject a harmless generated link in the real Java container
         if: steps.scope.outputs.scope != 'docs'
-        run: python3 tests/unit/test_java_consumer.py --real-link-negative "$GP_CI_DIR/java-service-tests/generated-link-negative"
+        run: python3 tests/unit/test_java_consumer.py --real-link-negative "$GP_CI_DIR/java-generated-link-negative"
       - name: Validate opt-in Node quality in an independent local starter
         if: steps.scope.outputs.scope != 'docs'
         run: node tests/integration/consumer-quality.mjs "$GP_CI_DIR/node-quality-validation"
