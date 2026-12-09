@@ -40,14 +40,27 @@ class EvidenceLifecycleTests(unittest.TestCase):
                                  '-c', child, str(functional), str(cleanup)], capture_output=True, text=True, timeout=10)
         return result, json.loads(result.stdout.splitlines()[-1])
 
-    def limited_launcher(self, entries=32, growth=16):
+    def limited_launcher(self, entries=32, growth=16, *, capacity='stable'):
         # Reduced constants only in this synthetic process, never production
-        # configuration. Exercise the real CLI and supervision contracts.
-        code = ('import importlib.util,sys;'
-                's=importlib.util.spec_from_file_location("l",sys.argv[1]);'
-                'm=importlib.util.module_from_spec(s);s.loader.exec_module(m);'
-                f'm.MAX_ENTRIES={entries};m.MAX_RECOVERY_ENTRIES={growth};'
-                'sys.exit(m.main(sys.argv[2:]))')
+        # configuration. Keep real CLI/process/fd operations, but isolate the
+        # modeled statvfs counters from unrelated jobs on the shared CI disk.
+        # The pressure case charges actual owned data entries to those counters;
+        # the production available_capacity/check_limits functions still run.
+        self.assertIn(capacity, ('stable', 'owned-data'))
+        code = f'''
+import importlib.util,sys,types
+from pathlib import Path
+s=importlib.util.spec_from_file_location("l",sys.argv[1])
+m=importlib.util.module_from_spec(s);s.loader.exec_module(m)
+m.MAX_ENTRIES={entries};m.MAX_RECOVERY_ENTRIES={growth}
+def capacity(root):
+    allocated = 0
+    if {capacity!r} == 'owned-data':
+        allocated = sum(1 for _ in (Path(root)/'data').iterdir())
+    return types.SimpleNamespace(f_bavail=1024**3, f_frsize=4096, f_favail=1000000-allocated)
+m.os.statvfs=capacity
+sys.exit(m.main(sys.argv[2:]))
+'''
         return [sys.executable, '-c', code, str(SCRIPT)]
 
     def recover(self, state, *, child=CHILD, functional=0, cleanup=0, launcher=None):
@@ -58,8 +71,14 @@ class EvidenceLifecycleTests(unittest.TestCase):
         return result, json.loads(result.stdout.splitlines()[-1])
 
     def overflowing_child(self, count):
-        return CHILD.replace("(s/'functional.json').write_text",
-                             f"for i in range({count}):(s/('entry-'+str(i))).touch()\n(s/'functional.json').write_text")
+        # Prepare the small owned fixture before the supervisor runs. Publish
+        # the complete tree atomically after recording finalization, so quota
+        # interruption cannot leave an accidental partial/unsaturated setup.
+        staged = Path(tempfile.mkdtemp(prefix='entry-input-', dir=self.parent))
+        for i in range(count):(staged/('entry-'+str(i))).touch()
+        return CHILD.replace('sys.exit(',
+                             f"os.rename({str(staged)!r},s/'fixture-entries')\n"
+                             "import time;time.sleep(0.5)\nsys.exit(")
 
     def expired_fixture(self, mode='development', safe=True):
         # A synthetic receipt created by a finished process; no real control result.
@@ -242,6 +261,8 @@ time.sleep(30)
         launcher = self.limited_launcher()
         _, first = self.invoke(cleanup=23, child=self.overflowing_child(160), launcher=launcher)
         state = Path(first['recoveryDirectory'])
+        self.assertEqual(len(list((state/'fixture-entries').iterdir())), 160)
+        self.assertEqual(L.regular_json(state/'finalization.json')['cleanupStatus'], 23)
         result, failed = self.recover(state, cleanup=23, launcher=launcher)
         self.assertEqual(result.returncode, 23)
         self.assertTrue(failed['retained'])
@@ -263,7 +284,7 @@ time.sleep(30)
         self.assertTrue(recovered['retained'])
         self.assertEqual(recovered['retentionStatus'], 1)
         self.assertEqual((state / 'lifecycle-summary.json').read_bytes(), original)
-        self.assertEqual(len(list(state.glob('entry-*'))), 160)
+        self.assertEqual(len(list((state/'fixture-entries').glob('entry-*'))), 160)
         self.assertEqual(L.regular_json(next(state.glob('lifecycle-recovery-*.json'))), recovered)
 
     def test_entry_recovery_with_complete_census_preserves_quota_error(self):
@@ -286,11 +307,11 @@ time.sleep(30)
         self.assertIn('recovery entry growth limit', recovered['error'])
 
     def test_saturated_recovery_interrupts_new_files_outside_prefix_and_remains_recoverable(self):
-        launcher = self.limited_launcher()
+        launcher = self.limited_launcher(capacity='owned-data')
         _, first = self.invoke(cleanup=23, child=self.overflowing_child(160), launcher=launcher)
         state = Path(first['recoveryDirectory'])
-        # evidence/raw saturates the census before data is reached. The capacity
-        # barrier must detect new inodes there and stop this sleeping producer.
+        # The full raw fixture saturates the census. Charge real new data files
+        # to isolated statvfs counters; the real guard must stop the producer.
         child = '''
 import os,pathlib,time
 data=pathlib.Path(os.environ['GP_RUN_ROOT'])/'data'
@@ -304,7 +325,9 @@ time.sleep(30)
         self.assertIn('Filesystem recovery pressure limit exceeded (entries)', failed['error'])
         self.assertIn('external activity may contribute', failed['error'])
         self.assertTrue(failed['retained'])
-        self.assertTrue((Path(L.inspect(state)['rootDirectory']) / 'data/new-31').exists())
+        created = list((Path(L.inspect(state)['rootDirectory'])/'data').glob('new-*'))
+        self.assertGreater(len(created), 16)
+        self.assertLessEqual(len(created), 32)
         result, recovered = self.recover(state, launcher=launcher)
         self.assertEqual(result.returncode, 1, result.stderr + result.stdout)
         self.assertFalse(recovered['retained'])
@@ -366,7 +389,7 @@ time.sleep(30)
         self.assertIn('Lifecycle root identity changed', result.stderr)
         self.assertFalse(invoked.exists())
         self.assertTrue(sentinel.exists())
-        self.assertEqual(len(list((moved / 'evidence/raw' / receipt['runId']).glob('entry-*'))), 160)
+        self.assertEqual(len(list((moved / 'evidence/raw' / receipt['runId'] / 'fixture-entries').glob('entry-*'))), 160)
 
     def test_explicit_and_sweep_retirement_refuse_root_replacement_before_open(self):
         for operation in ('recover', 'sweep'):
