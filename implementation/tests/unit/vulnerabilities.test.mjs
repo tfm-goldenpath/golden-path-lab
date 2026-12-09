@@ -11,6 +11,40 @@ import {syntheticAnalysis,image} from './support/vulnerability-fixture.mjs';
 const root=resolve(import.meta.dirname,'../..');
 function setup(t,name='F03-repaired',options) {const d=mkdtempSync(join(tmpdir(),'vulnerability-unit-'));t.after(()=>rmSync(d,{recursive:true,force:true}));return {d,...syntheticAnalysis(d,name,options)};}
 function shell(d,code,env={}) {return spawnSync('bash',['-c',`set -Eeuo pipefail\nsource scripts/lib/context.sh\nsource scripts/lib/delivery.sh\nsource tests/scenarios/vulnerabilities.sh\nengine_root="$PWD/../src"; state_dir="$GP_STATE"; image="$GP_IMAGE"; mode=local; root="$PWD"; port_pid=''\n${code}`],{cwd:root,encoding:'utf8',env:{...process.env,BASH_ENV:'',GP_STATE:d,GP_IMAGE:image,...env},timeout:20000});}
+test('pinned Conftest attributes all blocking messages even with zero successful rules', t => {
+  const f=setup(t);
+  const report=read(join(f.d,'vulnerabilities.json'));
+  report.Results[0].Vulnerabilities=Array.from({length:7},(_,i)=>({
+    VulnerabilityID:'SYNTHETIC-'+i,PkgName:'fixture',Severity:'HIGH',FixedVersion:'2'
+  }));
+  f.put('vulnerabilities.json',report);
+  const evaluated=shell(f.d,'delivery_evaluate_vulnerabilities');
+  const [row]=read(join(f.d,'vulnerability-policy.json'));
+  assert.equal(row.successes,0);
+  assert.equal(row.failures.length,7);
+  assert.equal(evaluated.status,0,evaluated.stderr);
+  assert.equal(read(join(f.d,'analysis.json')).status,'BLOCKED');
+  assert.throws(()=>authorize(f.d,image),/Negative image/);
+});
+test('incomplete or inconsistent evaluations never supply a policy decision', t => {
+  const f=setup(t);
+  const row=read(join(f.d,'vulnerability-policy.json'))[0];
+  const clean={...row,successes:4};
+  for (const patch of [{successes:0},{successes:2},{successes:-1},{successes:4.5},
+    {namespace:'other'},{filename:'other.json'},{failures:null},{warnings:[{msg:'unexpected'}]},
+    {errors:[{}]},{exceptions:[{}]}]) {
+    f.put('vulnerability-policy.json',[{...clean,...patch}]);
+    assert.throws(()=>decision(f.d,0));
+  }
+  f.put('vulnerability-policy.json',[clean]);
+  assert.throws(()=>decision(f.d,1));
+  assert.equal(decision(f.d,0).status,'PASS');
+  const raw=read(join(f.d,'vulnerabilities.json'));
+  for (const results of [[],[{}],[{...raw.Results[0],Vulnerabilities:[{Severity:'unknown'}]}]]) {
+    f.put('vulnerabilities.json',{...raw,Results:results});
+    assert.throws(()=>decision(f.d,0));
+  }
+});
 for(const name of ['F03-vulnerable','F03-repaired','F04','L02']) test(`actual evaluator and scenario assertion: ${name}`,t=>{
  const f=setup(t,name);const r=shell(f.d,`delivery_evaluate_vulnerabilities\nscenario_vulnerability_assert ${name}`); assert.equal(r.status,0,r.stderr);assert.equal(read(join(f.d,'target-attribution.json')).case,name);
 });
