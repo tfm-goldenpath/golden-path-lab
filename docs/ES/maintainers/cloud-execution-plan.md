@@ -311,12 +311,11 @@ revisión evaluada y los resultados. Sus comprobaciones locales de planificació
 no generaron archivos de ejecución. El flujo de desarrollo de M1 registra el
 commit, los checks y el diagnóstico en Actions y retira los informes temporales.
 
-El evaluador de vulnerabilidades existente exige un contador positivo de éxitos de
-Conftest. La versión fijada puede informar de cero éxitos para un informe válido
-con varios hallazgos bloqueantes. En ese caso la entrega registra un error
-operativo y se detiene antes de la firma y la admisión. La PR #86 registra la
-ejecución de desarrollo y su diagnóstico. Hay que revisar esa clasificación por
-separado antes de usar esa ejecución para aceptar un candidato.
+La versión fijada de Conftest puede informar de cero éxitos cuando emite varias
+denegaciones. M1 comprueba la entrada, los contadores del evaluador, la imagen y
+el SBOM originales y todos los hallazgos bloqueantes antes de clasificar el rechazo.
+Una evaluación incompleta sigue siendo un error operativo. La [revisión del stack](https://github.com/tfm-goldenpath/golden-path-lab/pull/86)
+identifica las revisiones ejecutadas en los ensayos reales negativo y positivo.
 
 ## Iniciar o continuar en una tarea cloud nueva
 

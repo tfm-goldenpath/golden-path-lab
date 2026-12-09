@@ -289,11 +289,11 @@ PR #83 records the tested revision and results. Its local planning checks produc
 no execution archive. The M1 development workflow reports its revision, checks and
 diagnostics in Actions and retires its temporary reports.
 
-The existing vulnerability evaluator requires a positive Conftest success count.
-The pinned evaluator can report zero successes for a valid report with several
-blocking findings. Delivery then records an operational error and stops before
-signing and admission. PR #86 records the development run and its diagnostic.
-Review classification separately before relying on that run for candidate acceptance.
+The pinned Conftest evaluator can report zero successes when it emits several
+denials. M1 validates the input, evaluator accounting, original image and SBOM,
+and the complete set of blocking report findings before classifying a rejection.
+An incomplete evaluation remains an operational error. See the [stack review](https://github.com/tfm-goldenpath/golden-path-lab/pull/86)
+for the exact revisions of the real negative and positive delivery attempts.
 
 ## Start or continue in a new cloud task
 

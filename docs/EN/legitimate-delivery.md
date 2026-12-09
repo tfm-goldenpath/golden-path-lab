@@ -77,6 +77,7 @@ SBOM, provenance and results remain separate evidence contracts.
 | `bash bin/deliver quality --consumer PATH` | Development | Runs the configured gate, verifies the reports and retires temporary output. Missing configuration reports `NOT_EXECUTED`. |
 | `quality --consumer PATH --output FRESH_DIR` | Explicit functional output | Caller verifies with `quality --verify FRESH_DIR` and retires the reports after use. |
 | `python3 src/java-tests.py SERVICE FRESH_DIR` or `make -C implementation test-java JAVA_TEST_OUTPUT=FRESH_DIR` | Explicit functional output | The caller owns the test reports. See [standalone Java recovery](java-consumer-quickstart.md#standalone-test-recovery). |
+| `make -C implementation test` or `test-workflows` | Development | Verified workflow reports are retired. With an explicit fresh `WORKFLOW_EVIDENCE` or `--output` the caller owns the reports. |
 | `make -C implementation smoke-env`, `demo`, `reference` | Local development | Execution and retirement summary. These targets take `LAB_RETENTION=campaign` for their historical protocol. |
 | Campaigns, pairs, manual, defense, vulnerabilities, multi-phase hosted lane | Separate protocols | May retain or publish material. Outside ephemeral development and local delivery finalization. |
 
@@ -96,6 +97,8 @@ bash implementation/scripts/smoke-environment.sh --recover "$RUN_DIRECTORY"
 Cleanup checks run identity and rejects active, foreign or replaced resources. Diagnostics can contain private material. Candidate mode retains its originals for explicit verification. The seven-day eligibility limit for finalization does not remove a candidate. The operator retires its originals explicitly after verification, once the required copy is secure. Pre-M1 receipts keep their original cleanup protocol.
 
 ## Finalize an identified local candidate
+
+Finalization checks the live run under its lock, including verified resource retirement, collection and producer shutdown. Offline verification checks the packaged retirement records. A functional failure with completed retirement remains eligible. An unresolved cleanup failure requires recovery first.
 
 Select the reviewed engine commit and a fresh candidate. For independent Node or Java, record the consumer commit as `SOURCE_SHA`, check its full engine pin, and add `--consumer "$CONSUMER"` to the delivery command. For fixed quotes-node both commits identify the engine checkout.
 
