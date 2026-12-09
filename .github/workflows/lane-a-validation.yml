@@ -50,12 +50,11 @@ jobs:
             note=implementation/.tmp/ci-development-${{ github.run_id }}-${{ github.run_attempt }}.txt
             (set -o noclobber; : > "$note") || exit 1
             bash bin/deliver local --evidence-mode development 2>&1 | awk -v note="$note" '
-              { print; last=substr($0,1,400) }
-              /^== / { stage=substr($0,1,200) }
-              /ERROR:|Error:|fatal:|[Pp]ermission denied|failed to|[Nn]o space left/ { reason=substr($0,1,400) }
+              { print }
               /^Development analysis / { analysis=substr($0,1,7000) }
               /^Development checks / { checks=substr($0,1,1500) }
-              END { print stage > note; print reason >> note; print analysis >> note; print checks >> note; print last >> note }
+              /^\{"schema": "evidence-lifecycle-summary\/v1"/ { lifecycle=$0 }
+              END { print analysis > note; print checks >> note; print substr(lifecycle,1,8192) >> note }
             '
             DELIVERY
       - name: Report development outcome
@@ -70,6 +69,9 @@ jobs:
             [[ "$OUTCOME" == success ]] || level=error
             while IFS= read -r line; do
               line=${line//$'\r'/}
+              if [[ "$line" == '{'* ]]; then
+                line=$(jq -ce '{runId,mode,exitStatus,functionalExitStatus,cleanupStatus,retentionStatus,retained,operation}' <<< "$line") || line='Lifecycle summary unreadable'
+              fi
               [[ -z "$line" ]] || printf '::%s title=Development delivery::%s\n' "$level" "${line//%/%25}"
             done < "$note"
             rm -- "$note"
