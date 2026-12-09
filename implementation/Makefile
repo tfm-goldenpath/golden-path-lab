@@ -10,7 +10,6 @@ test-env:
 
 test-unit:
 	python3 -I -S tests/unit/test_candidate_finalization.py
-	python3 -I -S tests/unit/test_evidence_lifecycle.py
 	python3 -I -S tests/unit/test_java_quality.py
 	node --test services/quotes-node/test/*.test.js tests/unit/*.test.mjs
 

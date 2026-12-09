@@ -128,6 +128,12 @@ for (const custom of [false,true]) test(`synthetic database snapshot storage pre
  writeFileSync(join(snapshot,'db/trivy.db'),'drift');
  const check=shell(f.d,'delivery_database_prepare');assert.notEqual(check.status,0);
 });
+test('a relabelled clean receipt cannot authorize a different delivered image',t=>{
+  const f=setup(t), other=image.replace(/a{64}/,'b'.repeat(64));
+  const saved=read(join(f.d,'analysis.json'));
+  f.put('analysis.json',{...saved,image:other});
+  assert.throws(()=>authorize(f.d,other),/delivered image/);
+});
 test('stale image-specific evidence cannot authorize another image',t=>{const f=setup(t);assert.throws(()=>authorize(f.d,image.replace(/a{64}/,'b'.repeat(64))),/another image/);f.put('vulnerability-policy.json',[]);assert.throws(()=>authorize(f.d,image),/changed/);});
 for(const fault of ['', 'verify', 'authorize', 'admission', 'probe', 'rollout']) test(`actual positive scenario with fresh evidence; failure=${fault}`,t=>{
  const parent=mkdtempSync(join(tmpdir(),'vulnerability-accept-'));t.after(()=>rmSync(parent,{recursive:true,force:true}));
