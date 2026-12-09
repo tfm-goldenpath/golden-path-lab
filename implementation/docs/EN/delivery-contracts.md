@@ -208,7 +208,7 @@ retain `ArtifactType=cyclonedx`. The report's Reference, RepoDigests and ImageID
 must agree with the original SBOM and delivered digest; file hashes bind the
 analysis receipt to both inputs. HIGH/CRITICAL remain blocking regardless of
 correction availability. The receipt and image-specific hashes are rechecked
-before successful results issuance, including across hosted prepare/finish.
+before successful results issuance, including across hosted prepare/finish. Conftest may report zero successes for multiple denials. Classification requires the expected input, namespace, exit status, complete rule accounting and the exact blocking findings in the original report. Authorization rechecks the clean decision and image association against those bytes.
 A snapshot's DB and metadata hashes are checked before/after scans; preserve its
 bytes outside Git to reproduce the recorded analysis. This establishes bounded
 scanner evidence, not universal vulnerability absence or SBOM completeness.

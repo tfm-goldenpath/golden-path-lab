@@ -346,7 +346,7 @@ F13 previo a emisión y su clasificador compartido de readiness/admisión no cam
 ## Familia estática de workflows
 
 `tests/scenarios/workflows.py` prepara F01/F02 inertes, fija resultados esperados
-y conserva evidencia. `scripts/workflow-evaluation.py` invoca Conftest y clasifica
+y verifica los informes temporales antes de retirarlos. Un directorio nuevo de salida explícito queda a cargo del llamante. `scripts/workflow-evaluation.py` invoca Conftest y clasifica
 decisiones/errores; `policies/conftest/workflow.rego` define aceptación.
 `make test-workflows`, incluido en `make test` y CI ordinario, no requiere contexto
 de entrega ni clúster y no se añade a `demo.sh`. Sigue vigente el control de

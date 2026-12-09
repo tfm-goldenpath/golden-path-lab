@@ -200,7 +200,7 @@ Se genera CycloneDX antes del análisis; Trivy analiza ese archivo con una base
 congelada. El informe original conserva `ArtifactType=cyclonedx`. Reference,
 RepoDigests e ImageID deben coincidir con el SBOM y el digest entregado. Los hashes
 de ambos archivos se verifican antes de autorizar resultados; también en
-prepare/finish hosted. HIGH/CRITICAL bloquean con o sin corrección. Se verifican
+prepare/finish hosted. Conftest puede informar de cero éxitos ante varias denegaciones. La clasificación exige entrada, namespace, código de salida, contadores y correspondencia completa con los hallazgos bloqueantes del informe original. La autorización vuelve a comprobar la decisión limpia y la imagen contra esos bytes. HIGH/CRITICAL bloquean con o sin corrección. Se verifican
 hashes de base/metadatos antes y después; conservar sus bytes fuera de Git para
 reproducir el ensayo. [F03/F04/L02](cases/F03-F04-L02/runbook.md) reutilizan este
 camino; los negativos no reciben resultados exitosos ni despliegue protegido.

@@ -329,7 +329,7 @@ F13 and its shared readiness/admission classifier remain unchanged.
 ## Static workflow family
 
 `tests/scenarios/workflows.py` owns inert F01/F02 preparation, exact expected
-outcomes and evidence retention. `scripts/workflow-evaluation.py` invokes Conftest
+outcomes and verification of temporary reports. An explicit fresh output directory transfers retention to the caller. `scripts/workflow-evaluation.py` invokes Conftest
 and classifies structured decisions/errors; `policies/conftest/workflow.rego`
 owns acceptance. `make test-workflows` is the static entry point, included in
 `make test` and ordinary CI. It needs no delivery run context or cluster and does
