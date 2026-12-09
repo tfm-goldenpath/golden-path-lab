@@ -196,6 +196,18 @@ delivery_evaluate_vulnerabilities() {
 delivery_analyze() {
   delivery_scan
   delivery_evaluate_vulnerabilities
+  if [[ ${evidence_mode:-} == development ]]; then
+    # Native check output survives ephemeral retirement. Only print bounded,
+    # public package identifiers from the original, validated blocking report.
+    jq -cn --slurpfile analysis "$state_dir/analysis.json" --slurpfile raw "$state_dir/vulnerabilities.json" '
+      def token: if type=="string" and test("^[A-Za-z0-9._+@:/~,-]{1,120}$") then . else null end;
+      $analysis[0] as $a | {status:$a.status, count:($a.diagnostics|length),
+        findings:[limit(12; $raw[0].Results[]?.Vulnerabilities[]? |
+          select(.Severity=="HIGH" or .Severity=="CRITICAL") |
+          {id:(.VulnerabilityID|token),package:(.PkgName|token),severity:.Severity,
+           installed:(.InstalledVersion|token),fixed:(.FixedVersion|token)})]} |
+      "Development analysis " + tojson' -r
+  fi
   node "${engine_root:-${root:-$PWD}/../src}/vulnerability-evidence.mjs" authorize "$state_dir" "$image" > "$state_dir/analysis-authorization.json"
 }
 

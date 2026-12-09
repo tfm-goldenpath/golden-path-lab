@@ -214,6 +214,13 @@ function deliveryRecord(command, [directory, step, status]) {
     source:{repository:state.sourceRepository,commit:state.sourceCommit,snapshot:state.sourceSnapshot},configurationSha256:state.configurationSha256,
     image:state.digest?state.imageRepository+'@'+state.digest:null,stages:steps,
     scope:(state.profile==='consumer-v1'?(state.consumerBinding?.profile==='java-http-consumer/v1'?'One legitimate local independent Java consumer delivery':'One legitimate local independent Node consumer delivery'):'One legitimate local quotes-node delivery')+'; no scenario, replacement, measurement or hosted claim'});
+  if (process.env.GP_RUN_MODE==='development') {
+    const hashOrNull=(value,length)=>typeof value==='string' && value.length===length && /^[a-f0-9]+$/.test(value) ? value : null;
+    const completed=DELIVERY_STEPS.filter(name=>steps[name].status==='PASS');
+    console.log('Development checks '+JSON.stringify({status:outcome,source:hashOrNull(state.sourceCommit,40),
+      engine:hashOrNull(state.profile==='consumer-v1'?state.consumerBinding?.engineCommit:state.sourceCommit,40),
+      config:hashOrNull(state.configurationSha256,64),completed,stopped:running}));
+  }
 }
 function main([command, ...args]) {
   switch (command) {

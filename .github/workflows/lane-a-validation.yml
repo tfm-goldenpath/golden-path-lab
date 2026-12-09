@@ -53,7 +53,9 @@ jobs:
               { print; last=substr($0,1,400) }
               /^== / { stage=substr($0,1,200) }
               /ERROR:|Error:|fatal:|[Pp]ermission denied|failed to|[Nn]o space left/ { reason=substr($0,1,400) }
-              END { print stage > note; print reason >> note; print last >> note }
+              /^Development analysis / { analysis=substr($0,1,7000) }
+              /^Development checks / { checks=substr($0,1,1500) }
+              END { print stage > note; print reason >> note; print analysis >> note; print checks >> note; print last >> note }
             '
             DELIVERY
       - name: Report development outcome
@@ -64,12 +66,12 @@ jobs:
           note=implementation/.tmp/ci-development-${{ github.run_id }}-${{ github.run_attempt }}.txt
           echo "Development delivery on $GITHUB_SHA · $OUTCOME" >> "$GITHUB_STEP_SUMMARY"
           if [[ -f "$note" && ! -L "$note" ]]; then
-            if [[ "$OUTCOME" == failure ]]; then
-              while IFS= read -r line; do
-                line=${line//$'\r'/}
-                [[ -z "$line" ]] || printf '::error title=Development delivery::%s\n' "${line//%/%25}"
-              done < "$note"
-            fi
+            level=notice
+            [[ "$OUTCOME" == success ]] || level=error
+            while IFS= read -r line; do
+              line=${line//$'\r'/}
+              [[ -z "$line" ]] || printf '::%s title=Development delivery::%s\n' "$level" "${line//%/%25}"
+            done < "$note"
             rm -- "$note"
           elif [[ "$OUTCOME" == failure ]]; then
             echo '::error title=Development delivery::The container action failed before producing a delivery summary.'
