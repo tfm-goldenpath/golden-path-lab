@@ -180,7 +180,7 @@ and committed-input integrity checks remain strict after producer retirement.
 The updated starter CI checks out the configured full engine SHA, verifies its
 origin/HEAD/committed bytes through the same command and executes tests once.
 FAIL and ERROR fail the job; the summary contains metrics, thresholds and reasons,
-and evidence uploads run even on rejection. Without the config, CI retains
+and verification also runs on rejection. The hosted runner retires its reports. Without the config, CI retains
 ordinary npm tests and labels coverage NOT_EXECUTED. Existing consumer workflows
 must adopt the updated integration explicitly. A failing job is distinct from an
 organization choosing a required merge check; no protection rules are changed.

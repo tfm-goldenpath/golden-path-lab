@@ -191,9 +191,41 @@ class ValidationTests(unittest.TestCase):
         # Reuse the lab's pinned parser; the devcontainer has no PyYAML.
         parsed = subprocess.run(['conftest', 'parse', str(SCRIPTS.parents[1] / '.github/workflows/lane-a-validation.yml')], capture_output=True, text=True, check=True)
         workflow = json.loads(parsed.stdout)
-        self.assertEqual(workflow.get('on', workflow.get('true')), {'workflow_dispatch': None})
+        trigger = workflow.get('on', workflow.get('true'))
+        self.assertEqual(set(trigger), {'workflow_dispatch'})
+        inputs = trigger['workflow_dispatch']['inputs']
+        self.assertEqual(set(inputs), {'purpose'})
+        self.assertEqual(inputs['purpose']['type'], 'choice')
+        self.assertEqual(inputs['purpose']['default'], 'campaign')
+        self.assertEqual(inputs['purpose']['options'], ['campaign', 'development'])
+        self.assertEqual(set(workflow['jobs']), {'development', 'validation'})
+        development = workflow['jobs']['development']
+        self.assertEqual(development['if'], "inputs.purpose == 'development'")
+        self.assertNotIn('strategy', development)
+        self.assertEqual(development['timeout-minutes'], 90)
+        self.assertEqual(len(development['steps']), 5)
+        self.assertNotIn('permissions', development)
+        selected = development['steps'][0]
+        self.assertEqual(selected['uses'], 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1')
+        self.assertEqual(selected['with'], {'fetch-depth': 1, 'persist-credentials': False})
+        install = development['steps'][1]['run']
+        self.assertIn('mktemp -d "$RUNNER_TEMP/gp-development-launcher.XXXXXXXX"', install)
+        self.assertIn('lane-a-validation.py launcher --suite demo --output "$output"', install)
+        verify = development['steps'][2]['run']
+        self.assertIn("package-lock.json').packages['node_modules/@devcontainers/cli'].version", verify)
+        self.assertIn('test "$(devcontainer --version)" = "$expected"', verify)
+        temporary = development['steps'][3]
+        self.assertEqual(temporary['uses'], 'devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca')
+        self.assertIn('bash bin/deliver local --evidence-mode development', temporary['with']['runCmd'])
+        self.assertEqual(development['steps'][4]['if'], 'always()')
+        self.assertEqual({k:v for k,v in temporary['with'].items() if k != 'runCmd'}, {
+            'configFile': '.devcontainer/implementation/devcontainer.json',
+            'push': 'never', 'inheritEnv': False,
+        })
+        self.assertFalse(any('upload-artifact' in step.get('uses', '') for step in development['steps']))
         self.assertEqual(workflow['permissions'], {'contents': 'read'})
         job = workflow['jobs']['validation']
+        self.assertEqual(job['if'], "inputs.purpose != 'development'")
         self.assertFalse(job['strategy']['fail-fast'])
         self.assertEqual(job['strategy']['matrix']['suite'], list(V.SUITES))
         steps = job['steps']

@@ -2,6 +2,14 @@ name: Lane A integration validation
 
 on:
   workflow_dispatch:
+    inputs:
+      purpose:
+        description: Validation to run
+        type: choice
+        default: campaign
+        options:
+          - campaign
+          - development
 
 permissions:
   contents: read
@@ -11,7 +19,67 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  development:
+    if: inputs.purpose == 'development'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Install the locked host launcher outside the checkout
+        run: |
+          output=$(mktemp -d "$RUNNER_TEMP/gp-development-launcher.XXXXXXXX")
+          python3 implementation/scripts/lane-a-validation.py launcher --suite demo --output "$output"
+      - name: Verify the locked host launcher version
+        run: |
+          expected=$(node -p "require('./implementation/tooling/package-lock.json').packages['node_modules/@devcontainers/cli'].version")
+          test "$(devcontainer --version)" = "$expected"
+      - name: Validate one temporary local delivery
+        id: delivery
+        uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca
+        with:
+          configFile: .devcontainer/implementation/devcontainer.json
+          push: never
+          inheritEnv: false
+          runCmd: |
+            bash -o pipefail <<'DELIVERY'
+            mkdir -p implementation/.tmp
+            note=implementation/.tmp/ci-development-${{ github.run_id }}-${{ github.run_attempt }}.txt
+            (set -o noclobber; : > "$note") || exit 1
+            bash bin/deliver local --evidence-mode development 2>&1 | awk -v note="$note" '
+              { print }
+              /^Development analysis / { analysis=substr($0,1,7000) }
+              /^Development checks / { checks=substr($0,1,1500) }
+              /^\{"schema": "evidence-lifecycle-summary\/v1"/ { lifecycle=$0 }
+              END { print analysis > note; print checks >> note; print substr(lifecycle,1,8192) >> note }
+            '
+            DELIVERY
+      - name: Report development outcome
+        if: always()
+        env:
+          OUTCOME: ${{ steps.delivery.outcome }}
+        run: |
+          note=implementation/.tmp/ci-development-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          echo "Development delivery on $GITHUB_SHA · $OUTCOME" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -f "$note" && ! -L "$note" ]]; then
+            level=notice
+            [[ "$OUTCOME" == success ]] || level=error
+            while IFS= read -r line; do
+              line=${line//$'\r'/}
+              if [[ "$line" == '{'* ]]; then
+                line=$(jq -ce '{runId,mode,exitStatus,functionalExitStatus,cleanupStatus,retentionStatus,retained,operation}' <<< "$line") || line='Lifecycle summary unreadable'
+              fi
+              [[ -z "$line" ]] || printf '::%s title=Development delivery::%s\n' "$level" "${line//%/%25}"
+            done < "$note"
+            rm -- "$note"
+          elif [[ "$OUTCOME" == failure ]]; then
+            echo '::error title=Development delivery::The container action failed before producing a delivery summary.'
+          fi
   validation:
+    if: inputs.purpose != 'development'
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     strategy:

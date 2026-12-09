@@ -72,6 +72,10 @@ de la evidencia que se sube. Sin retiro confirmado no se recopilan salidas y se
 conservan trabajo/recibos. Cleanup exige ID exacto, propietario e imagen fijada;
 una etiqueta sola no autoriza borrar. La repetición confirma ausencia.
 
+Cuando falla la prueba independiente, el runner imprime un registro JSON `Java test summary`. Consulta primero `phase`, `category` y `reason`. `processExitCode` es el código observado del proceso del contenedor y puede ser nulo. `commandExitCode` es el del comando Python. Make puede devolver 2 cuando Python devuelve 1. `cleanup` y `temporaries` describen el productor propio y su directorio privado de trabajo. Si indicaste un destino nuevo para los informes, te corresponde retirarlo.
+
+Los recuentos de aserciones proceden de informes Surefire recientes y coherentes recogidos tras retirar el productor. Para identificar compilación, resolución de dependencias o terminación anormal de la JVM, el runner busca mensajes reconocidos en los últimos 4 KiB y 40 líneas como máximo de su propio log. El diagnóstico público contiene descripciones fijas y recuentos. Si los datos disponibles no permiten identificar la causa, la categoría sigue siendo `unknown`. Actions conserva el resumen en la consola y una anotación nativa del fallo tras retirar los informes temporales.
+
 ```bash
 TEST_OUTPUT=/absolute/fresh-java-test-evidence
 python3 "$ENGINE/src/java-tests.py" "$CONSUMER/service" "$TEST_OUTPUT"
@@ -104,7 +108,7 @@ Para desarrollar, ejecute la entrega desde el consumidor confirmado. Use `--evid
 Para una prueba Java independiente interrumpida:
 
 ```bash
-python3 "$ENGINE/src/java-tests.py" cleanup "$TEST_OUTPUT"
+python3 "$ENGINE/src/java-tests.py" cleanup-work "$TEST_OUTPUT"
 ```
 
 Diagnóstico: fuentes (`consumer-inputs.json`, `run.log`); pruebas/descargas Maven
@@ -195,7 +199,7 @@ los artefactos cuando retirada/colección falla. Use `python3
 registrada; exige ID, propietario e imagen exactos. No elimine trabajo vivo.
 
 CI usa Ubuntu con Node/Docker y motor por SHA; calidad activa o pruebas ordinarias
-una vez, con resumen/artefactos incluso al rechazar. Sin Docker-in-Docker
+una vez, con resumen y verificación incluso al rechazar. El runner alojado retira sus informes. Sin Docker-in-Docker
 privilegiado, secretos de publicación ni cambios de admisión. El
 [registro único](../EN/maintainers/consumer-quality-validation.md) distingue fixtures
 locales/CI del motor de ejecución alojada en un repositorio consumidor real.

@@ -171,7 +171,7 @@ Conserve aparte el hash del propio manifiesto al transferir evidencia.
 El CI actualizado descarga el motor por su SHA completo configurado y comprueba
 origin, HEAD y bytes comprometidos con el mismo comando. Ejecuta las pruebas una
 vez. FAIL y ERROR hacen fallar el job; el resumen muestra métricas, umbrales y
-motivos, y los artefactos se conservan también ante rechazo. Sin configuración,
+motivos, y los informes se verifican también ante rechazo. El runner alojado retira los temporales. Sin configuración,
 continúan las pruebas npm habituales y cobertura figura como NOT_EXECUTED. Los
 workflows de consumidores existentes deben adoptar esta integración expresamente.
 Fallar un job y exigirlo para merge son decisiones distintas: no se cambian reglas

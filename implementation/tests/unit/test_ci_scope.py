@@ -1,0 +1,57 @@
+"""Temporary Git histories for the required CI check's dispatch."""
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+script = Path(__file__).resolve().parents[2] / 'scripts/ci-scope.py'
+spec = importlib.util.spec_from_file_location('ci_scope', script)
+scope = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(scope)
+
+
+class ScopeTests(unittest.TestCase):
+    def test_unknown_mixed_and_missing_baselines_require_full_validation(self):
+        for paths in ([], None, ['docs/guide.md', 'src/code.py'], ['docs/tool.py'],
+                      ['.github/workflows/ci.yml'], ['unknown.md'], ['docs/EN/new-runtime-input.md']):
+            self.assertEqual(scope.profile(paths), 'full')
+        self.assertIsNone(scope.changed('0' * 40, '1' * 40))
+        self.assertIsNone(scope.changed('--help', '1' * 40))
+
+    def test_renamed_code_cannot_hide_in_a_documentation_only_diff(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            orig = os.getcwd()
+            self.addCleanup(os.chdir, orig)
+            os.chdir(tmp)
+            def git(*args):
+                return subprocess.check_output(['git', '-c', 'user.name=Fixture', '-c',
+                                                'user.email=test@example.invalid', *args], text=True).strip()
+            def commit():
+                git('add', '-A')
+                git('commit', '-qm', 'fixture')
+                return git('rev-parse', 'HEAD')
+            git('init', '-q')
+            Path('source.py').write_text('input')
+            first = commit()
+            Path('docs/EN').mkdir(parents=True)
+            Path('docs/EN/consumer-quickstart.md').write_text('test')
+            second = commit()
+            self.assertEqual(scope.profile(scope.changed(first, second)), 'docs')
+            Path('source.py').rename('docs/EN/legitimate-delivery.md')
+            third = commit()
+            self.assertEqual(scope.profile(scope.changed(second, third)), 'full')
+            Path('docs/EN/consumer-quickstart.md').unlink()
+            self.assertEqual(scope.profile(scope.changed(third, commit())), 'docs')
+
+    def test_changed_guide_links_to_local_headings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root/'docs').mkdir()
+            (root/'docs/g.md').write_text('# Bounded run\n[valid](#bounded-run) [broken](bad.md)\n')
+            self.assertEqual(scope.check_links(root, ['docs/g.md']), ['docs/g.md: missing bad.md'])
+
+
+if __name__ == '__main__':
+    unittest.main()

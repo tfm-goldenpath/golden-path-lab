@@ -4,6 +4,12 @@
 
 M0 se fusionó en `42b7faa` (PR #83). El stack autorizado M1 implementa la conservación por capas. La matriz vigente de entradas y modos está en [modos y retirada](../legitimate-delivery.md#interpretar-conservar-y-retirar). La aceptación humana de M1 sigue pendiente. La inspección y el plan originales se conservan a continuación.
 
+El job requerido `tests` selecciona el perfil documental solo si la comparación exacta contiene exclusivamente guías. Código, configuración, cambios mixtos o una comparación desconocida ejecutan la suite completa. El CI ordinario verifica los informes, registra el SHA evaluado y no sube artefactos. GitHub retiene los logs según la configuración del repositorio. Para validar una única entrega local de desarrollo en el devcontainer fijado de Actions, selecciona el propósito explícito siguiente. La opción de campaña conserva el comportamiento histórico.
+
+```bash
+gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=development
+```
+
 ## Base inspeccionada y reconciliación
 
 El 7 de diciembre se actualizaron `main` y la lista de PRs fusionadas de GitHub:

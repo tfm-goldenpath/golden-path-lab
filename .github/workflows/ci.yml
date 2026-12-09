@@ -23,33 +23,111 @@ jobs:
       - name: Check out the source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 1
+          fetch-depth: 0
           persist-credentials: false
+      - name: Select validation for this revision
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          scope=$(python3 scripts/ci-scope.py "$BASE_SHA" "$GITHUB_SHA")
+          echo "scope=$scope" >> "$GITHUB_OUTPUT"
+          echo "Revision \`$GITHUB_SHA\` · profile \`$scope\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: Check documentation and repository ownership
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python3 tests/unit/test_ci_scope.py
+          python3 ../docs/EN/maintainers/check_inventory.py
+          python3 -m unittest discover -s ../docs/EN/maintainers -p 'test_inventory.py'
+          python3 -m unittest discover -s tests/defense_demo -p 'test_documentation.py'
+          python3 scripts/ci-scope.py "$BASE_SHA" "$GITHUB_SHA" --check-links
+      - name: Create exclusive temporary validation directory
+        id: scratch
+        if: steps.scope.outputs.scope != 'docs'
+        run: |
+          dir=$(mktemp -d "$RUNNER_TEMP/gp-ci.XXXXXXXX")
+          printf '%s.%s' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$dir/.ci-owner"
+          echo "GP_CI_DIR=$dir" >> "$GITHUB_ENV"
       - name: Read the pinned Node version
+        if: steps.scope.outputs.scope != 'docs'
         id: versions
         run: |
           source versions.env
           printf 'node=%s\n' "$NODE_VERSION" >> "$GITHUB_OUTPUT"
       - name: Set up Node
+        if: steps.scope.outputs.scope != 'docs'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ steps.versions.outputs.node }}
           # Keep cache effects out of privileged delivery and paired timings.
           package-manager-cache: false
       - name: Install tools with checksum verification
+        if: steps.scope.outputs.scope != 'docs'
         run: |
           npm ci --prefix tooling --ignore-scripts --no-audit --no-fund
           PREFIX="$HOME/.local" bash scripts/install-security-tools.sh
           printf '%s\n' "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Run service, policy and static workflow scenarios
+        if: steps.scope.outputs.scope != 'docs'
         run: |
           python3 scripts/check-tool-versions.py
-          make test WORKFLOW_EVIDENCE=evidence/raw/workflow-ci
+          set -o pipefail
+          snapshot_raw() {
+            if [[ -d evidence/raw ]]; then
+              find evidence/raw -mindepth 1 -printf '%P\0' | LC_ALL=C sort -z
+            fi
+          }
+          snapshot_raw > "$GP_CI_DIR/raw-before"
+          status=0
+          make test 2>&1 | tee "$GP_CI_DIR/shared-check.log" || status=$?
+          snapshot_raw > "$GP_CI_DIR/raw-after"
+          if ! cmp -s "$GP_CI_DIR/raw-before" "$GP_CI_DIR/raw-after"; then
+            echo '::error title=Development retention::Shared tests changed the historical raw tree'
+            status=1
+          fi
+          if [[ "$status" == 0 ]]; then exit 0; fi
+          # Keep check annotations available when full hosted logs have expired.
+          python3 - "$GP_CI_DIR/shared-check.log" <<'PYTHON'
+          import re, sys
+          count = 0
+          with open(sys.argv[1], errors='replace') as lines:
+              for line in lines:
+                  text = re.sub(r'\x1b\[[0-9;]*m', '', line).strip()
+                  if re.match(r'^(not ok |✖ |FAIL: |ERROR: |make: \*\*\*)', text):
+                      print('::error title=Shared check::' + text[:500].replace('%', '%25').replace('\r', '%0D'))
+                      count += 1
+                      if count == 12:
+                          break
+          PYTHON
+          exit "$status"
       - name: Run bounded Java service tests
-        run: make test-java JAVA_TEST_OUTPUT="$RUNNER_TEMP/java-service-tests"
+        if: steps.scope.outputs.scope != 'docs'
+        run: python3 tests/unit/test_java_consumer.py --real-service "$GP_CI_DIR/java-service-tests"
+      - name: Verify the real Java assertion failure diagnostic
+        if: steps.scope.outputs.scope != 'docs'
+        run: python3 tests/unit/test_java_consumer.py --real-assertion-negative "$GP_CI_DIR/java-assertion-negative"
       - name: Reject a harmless generated link in the real Java container
-        run: python3 tests/unit/test_java_consumer.py --real-link-negative "$RUNNER_TEMP/java-service-tests/generated-link-negative"
+        if: steps.scope.outputs.scope != 'docs'
+        run: python3 tests/unit/test_java_consumer.py --real-link-negative "$GP_CI_DIR/java-generated-link-negative"
       - name: Validate opt-in Node quality in an independent local starter
-        run: node tests/integration/consumer-quality.mjs "$RUNNER_TEMP/node-quality-validation"
+        if: steps.scope.outputs.scope != 'docs'
+        run: node tests/integration/consumer-quality.mjs "$GP_CI_DIR/node-quality-validation"
       - name: Validate opt-in Java quality in an independent committed starter
-        run: node tests/integration/java-quality.mjs "$RUNNER_TEMP/java-quality-validation"
+        if: steps.scope.outputs.scope != 'docs'
+        run: node tests/integration/java-quality.mjs "$GP_CI_DIR/java-quality-validation"
+      - name: Retire owned validation reports
+        if: always() && steps.scratch.outcome == 'success'
+        env:
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          test "$(dirname -- "$GP_CI_DIR")" = "$RUNNER_TEMP"
+          [[ $(basename -- "$GP_CI_DIR") =~ ^gp-ci\.[a-zA-Z0-9]{8}$ ]]
+          test ! -L "$GP_CI_DIR"
+          test ! -L "$GP_CI_DIR/.ci-owner"
+          test "$(cat "$GP_CI_DIR/.ci-owner")" = "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+          if [[ "$JOB_STATUS" != success ]]; then
+            echo "Failed or interrupted validation. Hosted runner teardown retires its processes and temporary filesystem." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          rm -r --one-file-system -- "$GP_CI_DIR"

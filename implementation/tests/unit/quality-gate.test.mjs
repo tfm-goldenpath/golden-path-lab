@@ -166,14 +166,14 @@ test('detached descendants are reaped before final collection',async t=>{
  f.save('test/child.test.js',`import {test} from 'node:test';import {spawn} from 'node:child_process';import {writeFileSync} from 'node:fs';test('detached child',()=>{const p=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{detached:true,stdio:'ignore'});writeFileSync(${JSON.stringify(pidFile)},String(p.pid));p.unref();});`);commit(f.consumer);
  const r=await f.run();assert.equal(r.status,'PASS',JSON.stringify(r));assert.throws(()=>process.kill(Number(fs.readFileSync(pidFile)),0),{code:'ESRCH'});
 });
-test('consumer workflow uses exact engine, shared command, optional legacy tests and always-retained evidence',()=>{
+test('consumer workflow uses exact engine, shared command, optional legacy tests and ephemeral verified reports',()=>{
  const workflow=fs.readFileSync(path.join(root,'templates/node-http/.github/workflows/ci.yml'),'utf8');
  assert.match(workflow,/ref: \$\{\{ steps.quality.outputs.commit \}\}/);
  assert.match(workflow,/\^\[a-f0-9\]\{40\}\$/);
  assert.match(workflow,/quality --consumer/);assert.match(workflow,/quality --verify/);
  assert.match(workflow,/enabled == 'false'[\s\S]*npm test/);
  assert.match(workflow,/always\(\) && steps.quality.outputs.enabled == 'true'/);
- assert.match(workflow,/GITHUB_STEP_SUMMARY/);assert.match(workflow,/retention-days: 14/);
+ assert.match(workflow,/GITHUB_STEP_SUMMARY/);assert.doesNotMatch(workflow,/upload-artifact|download-artifact/);
  assert.equal((workflow.match(/npm test/g)||[]).length,1);assert.doesNotMatch(workflow,/pull_request_target|id-token:|packages:|secrets\./);
  for(const action of workflow.matchAll(/uses: (\S+)/g)) assert.match(action[1],/@[a-f0-9]{40}$/);
  command('conftest',['test','--policy',path.join(root,'implementation/policies/conftest'),'--namespace','workflow',path.join(root,'templates/node-http/.github/workflows/ci.yml')],root);
@@ -207,13 +207,13 @@ test('Java absent configuration is supported but NOT_EXECUTED; strict invalid ac
  assert.equal(verifyQuality(r.output).result,'ERROR');
  fs.appendFileSync(path.join(r.output,'effective-config.json'),'tamper');assert.throws(()=>verifyQuality(r.output),/checksum/);
 });
-test('Java CI uses a host runner, exact engine and one selected test path with complete artifacts',()=>{
+test('Java CI uses a host runner, exact engine and one selected test path with ephemeral verified reports',()=>{
  const w=fs.readFileSync(path.join(root,'templates/java-http/.github/workflows/ci.yml'),'utf8');
  assert.doesNotMatch(w,/container:|privileged|pull_request_target|secrets\./);
  assert.match(w,/ref: \$\{\{ steps.quality.outputs.commit \}\}/);
  assert.match(w,/enabled == 'false'[\s\S]*java-tests.py/);
  assert.match(w,/enabled == 'true'[\s\S]*quality --consumer/);
- assert.match(w,/include-hidden-files: true/);assert.match(w,/quality --verify/);
+ assert.doesNotMatch(w,/upload-artifact|download-artifact/);assert.match(w,/quality --verify/);
  for(const a of w.matchAll(/uses: (\S+)/g)) assert.match(a[1],/@[a-f0-9]{40}$/);
  command('conftest',['test','--policy',path.join(root,'implementation/policies/conftest'),'--namespace','workflow',path.join(root,'templates/java-http/.github/workflows/ci.yml')],root);
 });
