@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, cpSync} from 'node:fs';
+import {mkdtempSync, rmSync, readFileSync, writeFileSync, mkdirSync, cpSync, existsSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join, resolve, dirname} from 'node:path';
 const root=resolve(import.meta.dirname,'../..');
@@ -29,8 +29,10 @@ context_init() {
   state_dir=; private=; cluster=; registry=; builder=; port_pid=
 }
 create_delivery_state() {
- state_dir="$root/evidence/raw/delivery-synthetic"; private="$root/.tmp/private-synthetic"
+ state_dir="$GP_RUN_STATE"; private="$GP_RUN_PRIVATE"
+ evidence_root="$GP_RUN_ROOT/evidence"; evidence_mode="$GP_RUN_MODE"
  mkdir -p "$state_dir" "$private"
+ printf '%s' "$state_dir" > "$root/state-path"
  echo '{"profile":"delivery-v1","mode":"local"}' > "$state_dir/state.json"
  node "$contract" delivery-init "$state_dir"
 }
@@ -71,9 +73,9 @@ workload_deploy() { perform deploy; }
 workload_rollout() { perform rollout; }
 workload_image() { perform deployedDigest; }
 workload_http() { perform http; }
-environment_cleanup() { echo cleanup >> "$root/events"; return "$P03_CLEANUP"; }
+environment_cleanup() { echo cleanup >> "$root/events"; [[ "$P03_CLEANUP" != 0 ]] || touch "$state_dir/.resources-retired"; return "$P03_CLEANUP"; }
 `;
-function orchestration(t, fail='', cleanup=0, packageStatus=0) {
+function orchestration(t, fail='', cleanup=0, packageStatus=0, evidenceMode='candidate') {
  const d=directory(t), implementation=join(d,'implementation');
  mkdirSync(join(implementation,'scripts/lib'),{recursive:true});
  cpSync(join(root,'../src'),join(d,'src'),{recursive:true});
@@ -83,18 +85,17 @@ function orchestration(t, fail='', cleanup=0, packageStatus=0) {
  writeFileSync(join(d,'src/lib/local-delivery.sh'),readFileSync(join(root,'../src/lib/local-delivery.sh'))+'\n'+stubs+(packageStatus?'\ndelivery_package() { return '+packageStatus+'; }\n':''));
  // Package with the real helper; no scenario/fixture/measurement/presentation tree exists.
  cpSync(join(root,'scripts/package-evidence.py'),join(implementation,'scripts/package-evidence.py'));
- const r=spawnSync('bash',['scripts/deliver.sh','local'],{cwd:implementation,encoding:'utf8',env:{...process.env,BASH_ENV:'',GP_STATE_DIR:'',P03_REAL:root,P03_FAIL:fail,P03_CLEANUP:String(cleanup)}});
- const state=join(implementation,'evidence/raw/delivery-synthetic');
- return {...r,implementation,state,events:readFileSync(join(implementation,'events'),'utf8'),result:JSON.parse(readFileSync(join(state,'result.json')))};
+ const r=spawnSync('bash',['scripts/deliver.sh','local','--evidence-mode',evidenceMode],{cwd:implementation,encoding:'utf8',env:{...process.env,BASH_ENV:'',GP_STATE_DIR:'',P03_REAL:root,P03_FAIL:fail,P03_CLEANUP:String(cleanup)}});
+ const state=readFileSync(join(implementation,'state-path'),'utf8');
+ return {...r,implementation,state,events:readFileSync(join(implementation,'events'),'utf8'),result:existsSync(join(state,'result.json'))?JSON.parse(readFileSync(join(state,'result.json'))):null};
 }
-test('isolated coordinator delivers without any laboratory tree and packages no scenarios',t=>{
+test('isolated candidate coordinator retains original decisions without packaging or laboratory execution',t=>{
  const r=orchestration(t);assert.equal(r.status,0,r.stderr);
  assert.equal(r.result.status,'PASS');
  assert.deepEqual(Object.keys(r.result.stages),DELIVERY_STEPS);
- const summary=JSON.parse(readFileSync(join(r.state,'execution-summary.json')));
- assert.equal(summary.schema,'legitimate-delivery-package/v1');
- assert.equal(summary.scenarios,undefined);assert.equal(summary.F07,undefined);
- assert.equal(summary.measurementClassification,undefined);
+ assert.equal(JSON.parse(readFileSync(join(r.state,'evidence-lifecycle.json'))).mode,'candidate');
+ assert.equal(existsSync(join(r.state,'execution-summary.json')),false);
+ assert.equal(existsSync(join(dirname(dirname(r.state)),'packages')),false);
  assert.doesNotMatch(r.events,/reference|scenario|measurement/);
 });
 for(const step of DELIVERY_STEPS) test(`substituted failure at ${step} prevents every subsequent protected stage`,t=>{
@@ -112,6 +113,31 @@ test('cleanup failure cannot produce global PASS after all stages pass',t=>{
 test('new entry rejects prior state instead of resuming a laboratory',()=>{
  const r=spawnSync('bash',['scripts/deliver.sh','local'],{cwd:root,encoding:'utf8',env:{...process.env,GP_STATE_DIR:'/previous/laboratory'}});
  assert.notEqual(r.status,0);assert.match(r.stderr,/resume is unsupported/);
+});
+test('unsupported mutable snapshot or measurement controls fail before lifecycle allocation',()=>{
+ for(const setting of [{GP_VULNERABILITY_SNAPSHOT_ROOT:'/tmp'},{DELIVERY_CACHE_FROM:'/tmp'}]) {
+  const r=spawnSync('bash',['scripts/deliver.sh','local'],{cwd:root,encoding:'utf8',env:{...process.env,...setting}});
+  assert.notEqual(r.status,0);assert.doesNotMatch(r.stdout,/evidence-lifecycle-summary/);
+  assert.match(r.stderr,/incompatible|cache controls/);
+ }
+});
+
+test('no-infrastructure lifecycle cleanup skips daemon storage accounting but keeps preflight',t=>{
+ const d=directory(t);
+ const created=spawnSync('python3',['-c',`import importlib.util,json;from pathlib import Path;s=importlib.util.spec_from_file_location('l',${JSON.stringify(join(root,'../src/evidence-lifecycle.py'))});m=importlib.util.module_from_spec(s);s.loader.exec_module(m);print(json.dumps(m.create(Path(${JSON.stringify(d)}),'delivery','development')))`],{encoding:'utf8'});
+ assert.equal(created.status,0,created.stderr);
+ const receipt=JSON.parse(created.stdout),state=receipt.stateDirectory;
+ writeFileSync(join(state,'state.json'),JSON.stringify({ownedContainers:{}}));
+ const r=spawnSync('bash',['-c',String.raw`
+set -euo pipefail
+source "$REAL/../src/lib/local-delivery.sh"
+state_dir="$STATE"; engine_root="$REAL/../src"
+docker() { echo called-docker >> "$STATE/docker-calls"; return 77; }
+environment_capacity after-cleanup
+if environment_capacity before-infrastructure; then exit 90; else [[ $? == 77 ]]; fi
+`],{encoding:'utf8',env:{...process.env,REAL:root,STATE:state}});
+ assert.equal(r.status,0,r.stderr);
+ assert.equal(readFileSync(join(state,'docker-calls'),'utf8').trim(),'called-docker');
 });
 test('function-only imports perform no commands or writes',t=>{
  const d=directory(t);
@@ -215,6 +241,28 @@ environment_cleanup
  assert.equal(readFileSync(join(d,'registry.log'),'utf8'),'first-diagnostic\n');
  }
 });
+test('a partially created unreceipted container retains recovery and is never deleted by name',t=>{
+ const d=directory(t);
+ writeFileSync(join(d,'state.json'),JSON.stringify({ownedContainers:{},infrastructureAttempted:'true'}));
+ const r=spawnSync('bash',['-c',String.raw`
+set -Eeuo pipefail
+source "$REAL/../src/lib/context.sh"
+source "$REAL/../src/lib/local-delivery.sh"
+state_dir="$PWD"; private="$PWD/private"; registry=tfm-zot-delivery-synthetic; cluster=tfm-delivery-synthetic; builder=tfm-build-delivery-synthetic; port_pid=
+docker() {
+ echo "$*" >> "$PWD/docker-commands"
+ case "$*" in
+  *'name=^/tfm-delivery-synthetic-control-plane$'*) printf 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n' ;;
+  'ps '*|'volume ls '*) return 0 ;;
+  *) return 92 ;;
+ esac
+}
+environment_cleanup
+`],{cwd:d,encoding:'utf8',env:{...process.env,REAL:root}});
+ assert.notEqual(r.status,0);assert.match(r.stderr,/unreceipted possible run resource/);
+ assert.doesNotMatch(readFileSync(join(d,'docker-commands'),'utf8'),/^rm /m);
+ assert.equal(existsSync(join(d,'.resources-retired')),false);
+});
 test('delivery packaging excludes credentials and preserves its first archive',t=>{
  const d=directory(t), raw=join(d,'delivery-synthetic'), output=join(d,'packages');mkdirSync(raw);
  writeFileSync(join(raw,'result.json'),JSON.stringify({schema:'legitimate-delivery-result/v1',status:'ERROR'}));
@@ -270,11 +318,25 @@ test('real source capture succeeds with all laboratory trees absent',t=>{
  assert.equal(captureDeliverySource(isolated).sha256,captureDeliverySource(root).sha256);
 });
 
-test('packaging failure preserves delivery observations but marks overall finalization ERROR',t=>{
- const r=orchestration(t,'',0,37);assert.equal(r.status,37);
+test('candidate lifecycle never calls legacy automatic packaging',t=>{
+ const r=orchestration(t,'',0,37);assert.equal(r.status,0,r.stderr);
  const final=JSON.parse(readFileSync(join(r.state,'finalization.json')));
- assert.equal(final.status,'ERROR');assert.equal(final.packagingExitStatus,37);
- assert.equal(JSON.parse(readFileSync(join(r.state,'package-failure.json'))).status,'ERROR');
+ assert.equal(final.status,'PASS');assert.equal(final.cleanupStatus,0);
+ assert.equal(existsSync(join(r.state,'package-failure.json')),false);
+});
+
+test('development coordinator executes the identical stage sequence then removes owned originals',t=>{
+ const r=orchestration(t,'',0,37,'development');
+ assert.equal(r.status,0,r.stderr);assert.equal(existsSync(r.state),false);
+ assert.deepEqual(r.events.split('\n').filter(x=>DELIVERY_STEPS.includes(x)),DELIVERY_STEPS);
+ assert.match(r.stdout,/"retained": false/);
+});
+
+test('development stage failure preserves the failing status and retires outputs after cleanup',t=>{
+ const r=orchestration(t,'manifestPolicy',0,37,'development');
+ assert.equal(r.status,1,r.stderr);assert.equal(existsSync(r.state),false);
+ assert.doesNotMatch(r.events,/^authorization$/m);
+ assert.match(r.stdout,/"functionalExitStatus": 1/);
 });
 
 for(const profile of ['delivery-v1','consumer-v1']) test(`result and compatible archive describe ${profile} execution accurately`,t=>{

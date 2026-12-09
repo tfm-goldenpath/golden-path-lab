@@ -2,11 +2,17 @@
 # Compatibility import; canonical shared implementation. Definitions only.
 source "${BASH_SOURCE[0]%${BASH_SOURCE[0]##*/}}../../../src/lib/delivery.sh"
 
-delivery_lab_tests() {
+delivery_lab_tests() (
+  # Test fixtures allocate their own runs. Do not lend them the parent's
+  # receipt, mutable snapshot or temporary Docker credentials.
+  if [[ ${lab_dev:-0} == 1 ]]; then
+    unset GP_RUN_STATE GP_RUN_PRIVATE GP_RUN_ROOT GP_RUN_MODE GP_RUN_SUPERVISOR_PID GP_RUN_RECOVERY
+    unset GP_VULNERABILITY_SNAPSHOT_ROOT TRIVY_CACHE_DIR DOCKER_CONFIG
+  fi
   node --test tests/unit/*.test.mjs > "$state_dir/laboratory-unit-tests.log" 2>&1
   python3 -m unittest discover -s tests/policies -p 'test_*.py' > "$state_dir/policy-contracts.log" 2>&1
   python3 tests/policies/run_rego.py > "$state_dir/policy-tests.log" 2>&1
-}
+)
 
 delivery_preflight() {
   record 'Tests and preflight checks'

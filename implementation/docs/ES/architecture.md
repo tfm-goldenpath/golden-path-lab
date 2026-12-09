@@ -1,5 +1,7 @@
 # Arquitectura modular del Golden Path
 
+Para el contrato de supervisión, modos, resultados y recuperación, consulte [modos y retirada](../../../docs/ES/legitimate-delivery.md#interpretar-conservar-y-retirar).
+
 [Documentación en español](README.md)
 
 [Guía principal en inglés](../EN/architecture.md). Este documento se conserva como apoyo en español; el código, los mensajes operativos y los identificadores de escenarios son comunes a ambos idiomas.

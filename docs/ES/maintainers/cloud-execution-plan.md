@@ -2,12 +2,7 @@
 
 [English](../../EN/maintainers/cloud-execution-plan.md) · [Decisiones actuales](../../../implementation/TODO.md#current-decisions-and-actions) · [Mapa del repositorio](../../EN/maintainers/repository-map.md)
 
-**M0: propuesta para revisión humana, 7 de diciembre de 2026.** La
-[versión inglesa](../../EN/maintainers/cloud-execution-plan.md) es el plan canónico
-de ejecución para el trabajo nuevo. Este documento describe la política y los
-cambios futuros; no implementa un modo de desarrollo, migra la admisión ni acepta
-una versión. M0 termina con su PR preparada para revisión. M1 comienza únicamente
-cuando el propietario acepta el plan y el alcance de su stack.
+M0 se fusionó en `42b7faa` (PR #83). El stack autorizado M1 implementa la conservación por capas. La matriz vigente de entradas y modos está en [modos y retirada](../legitimate-delivery.md#interpretar-conservar-y-retirar). La aceptación humana de M1 sigue pendiente. La inspección y el plan originales se conservan a continuación.
 
 ## Base inspeccionada y reconciliación
 

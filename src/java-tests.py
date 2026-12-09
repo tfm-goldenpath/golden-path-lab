@@ -2,6 +2,7 @@
 """Bounded Java test container. Fresh copies, no credentials/socket, exact ownership.
 
 Usage: java-tests.py SERVICE FRESH_EVIDENCE_DIRECTORY | cleanup EVIDENCE_DIRECTORY
+       java-tests.py cleanup-work EVIDENCE_DIRECTORY
 The coordinator owns delivery cleanup; standalone use also cleans on normal signals.
 """
 import hashlib
@@ -24,6 +25,9 @@ PIN = json.loads((ROOT/'java-toolchain.json').read_text())
 spec = importlib.util.spec_from_file_location('reports', ROOT/'java-test-reports.py')
 reports = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reports)
+spec = importlib.util.spec_from_file_location('java_evidence_lifecycle', ROOT/'evidence-lifecycle.py')
+lifecycle = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(lifecycle)
 
 
 def docker(*args):
@@ -62,6 +66,44 @@ def cleanup(output, cid=None, creation_attempted=True):
     docker('rm', '-f', cid)
     if docker('ps', '-aq', '--no-trunc', '--filter', 'id='+cid):
         raise ValueError('Java producer retirement not confirmed')
+
+
+def work_parent(output):
+    receipt = Path(output)/'evidence-lifecycle.json'
+    if receipt.exists() or receipt.is_symlink():
+        return Path(lifecycle.inspect(output)['privateDirectory'])
+    return Path(tempfile.gettempdir()).resolve(strict=True)
+
+
+def cleanup_work(output):
+    """Explicit delivery recovery; the internal container cleanup precedes collection."""
+    output = Path(output).resolve(strict=True)
+    cleanup(output)
+    receipt = output/'java-test-work.json'
+    if not receipt.exists() and not receipt.is_symlink():
+        return
+    recorded = lifecycle.regular_json(receipt)
+    work = Path(recorded['path'])
+    allowed = {work_parent(output), Path(tempfile.gettempdir()).resolve(strict=True)}
+    if work.parent not in allowed or not re.fullmatch(r'gp-java-test-[a-zA-Z0-9_-]+', work.name):
+        raise ValueError('Unowned Java test working directory')
+    # Existing /tmp receipts remain recoverable, but names alone never authorize
+    # removal. Directory identity, owner and canonical parent must all agree.
+    parent = lifecycle.canonical(work.parent)
+    fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        try:
+            info = os.stat(work.name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            return  # A previous successful retirement is idempotent.
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+                or (info.st_dev, info.st_ino) != (recorded['device'], recorded['inode'])):
+            raise ValueError('Java test working directory identity changed')
+        if not shutil.rmtree.avoids_symlink_attacks:
+            raise ValueError('Safe Java test work retirement is unavailable')
+        shutil.rmtree(work.name, dir_fd=fd)
+    finally:
+        os.close(fd)
 
 
 def capacity(output):
@@ -319,7 +361,7 @@ def run(service, output):
             'java-test-reports', 'java-build-artifacts.json', 'java-test-work.json', 'unit-tests.log')):
         raise ValueError('Fresh Java test evidence required')
     capacity(output)  # Before the builder image can be pulled.
-    work = Path(tempfile.mkdtemp(prefix='gp-java-test-'))
+    work = Path(tempfile.mkdtemp(prefix='gp-java-test-', dir=work_parent(output)))
     # Recovery work is never within the uploadable evidence directory.
     if work.is_relative_to(output) or output.is_relative_to(work):
         work.rmdir()
@@ -395,7 +437,9 @@ if __name__ == '__main__':
         raise InterruptedError('Java tests interrupted by signal '+str(signum))
     signal.signal(signal.SIGTERM, interrupted)
     signal.signal(signal.SIGINT, interrupted)
-    if sys.argv[1] == 'cleanup':
+    if sys.argv[1] == 'cleanup-work':
+        cleanup_work(sys.argv[2])
+    elif sys.argv[1] == 'cleanup':
         cleanup(sys.argv[2])
     else:
         run(sys.argv[1], sys.argv[2])

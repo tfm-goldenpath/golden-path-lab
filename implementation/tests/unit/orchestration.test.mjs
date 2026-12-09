@@ -147,6 +147,7 @@ function run(f, args, extra = {}) {
   const env = {
     ...process.env,
     GP_SOURCE_ROOT: shellPath(sourceRoot),
+    LAB_RETENTION: 'campaign', // This fixture exercises the retained multi-phase lab contract.
     GP_FIXTURE_ROOT: shellPath(f.root),
     GP_FIXTURE_STATE: shellPath(f.state),
     GP_FIXTURE_PRIVATE: shellPath(f.privateDir),

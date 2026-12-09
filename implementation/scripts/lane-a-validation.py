@@ -197,14 +197,14 @@ class Validation:
             self.versions()
             self.command('doctor', ['make', 'doctor'])
             self.command('shared-tests', ['make', 'test', 'WORKFLOW_EVIDENCE=' + str(self.output / 'workflows')])
-            self.command('smoke', ['make', 'smoke-env'])
+            self.command('smoke', ['make', 'smoke-env'], env=dict(self.env, LAB_RETENTION='campaign'))
             self.buildkit()
             self.root.joinpath('.tmp').mkdir(exist_ok=True)
             with tempfile.TemporaryDirectory(prefix='lane-a-', dir=self.root / '.tmp') as private:
                 if self.suite == 'demo':
                     self.command('l05-source', ['node', 'scripts/l05-source.mjs', str(self.root.parent), *PAIR, str(Path(private) / 'sources')])
                 self.capture = Path(private) / 'child-output'
-                env = dict(self.env, GITHUB_OUTPUT=str(self.capture))
+                env = dict(self.env, GITHUB_OUTPUT=str(self.capture), LAB_RETENTION='campaign')
                 if self.suite == 'demo':
                     env.update(GP_L05_FROM_COMMIT=PAIR[0], GP_L05_TO_COMMIT=PAIR[1])
                 try:

@@ -196,6 +196,18 @@ delivery_evaluate_vulnerabilities() {
 delivery_analyze() {
   delivery_scan
   delivery_evaluate_vulnerabilities
+  if [[ ${evidence_mode:-} == development ]]; then
+    # Native check output survives ephemeral retirement. Only print bounded,
+    # public package identifiers from the original, validated blocking report.
+    jq -cn --slurpfile analysis "$state_dir/analysis.json" --slurpfile raw "$state_dir/vulnerabilities.json" '
+      def token: if type=="string" and test("^[A-Za-z0-9._+@:/~,-]{1,120}$") then . else null end;
+      $analysis[0] as $a | {status:$a.status, count:($a.diagnostics|length),
+        findings:[limit(12; $raw[0].Results[]?.Vulnerabilities[]? |
+          select(.Severity=="HIGH" or .Severity=="CRITICAL") |
+          {id:(.VulnerabilityID|token),package:(.PkgName|token),severity:.Severity,
+           installed:(.InstalledVersion|token),fixed:(.FixedVersion|token)})]} |
+      "Development analysis " + tojson' -r
+  fi
   node "${engine_root:-${root:-$PWD}/../src}/vulnerability-evidence.mjs" authorize "$state_dir" "$image" > "$state_dir/analysis-authorization.json"
 }
 
@@ -215,6 +227,14 @@ delivery_capture_build_inputs() {
 # The caller owns both paths and retains the original bytes. Never overwrite a
 # destination. Identification/checking remains in delivery_database_prepare.
 delivery_snapshot_database() {
+  # A fresh lifecycle-owned download is already isolated from every other run.
+  # Move its bytes into the frozen location instead of retaining a duplicate DB.
+  if [[ -n "${run_root:-}" && "$1" == "$run_root/data/cache"* && -z "${GP_VULNERABILITY_DB:-}" ]]; then
+    [[ ! -e "$2" && ! -L "$2" && "$(realpath -e -- "$1")" == "$1" ]] || return 1
+    mv -- "$1" "$2" || return
+    printf '%s\n' "$2"
+    return
+  fi
   delivery_copy_database "$@"
 }
 

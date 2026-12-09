@@ -32,10 +32,14 @@ load_delivery_context() {
 create_delivery_state() {
   repository_root=$(git -C "$root" rev-parse --show-toplevel)
   [[ "$root" == "$repository_root/implementation" ]] || fail 'Unexpected implementation root.'
-  mkdir -p "$evidence_root/raw" "$evidence_root/packages" "$private_root"
-  state_dir=$(mktemp -d "$evidence_root/raw/delivery-XXXXXXXX")
-  private=$(mktemp -d "$private_root/private-XXXXXXXX")
-  chmod 700 "$private"
+  [[ "${GP_RUN_SUPERVISOR_PID:-}" == "$PPID" && -n "${GP_RUN_STATE:-}" ]] || fail 'New deliveries require the evidence lifecycle supervisor.'
+  local receipt
+  receipt=$(python3 "$engine_root/evidence-lifecycle.py" inspect "$GP_RUN_STATE")
+  state_dir=$(jq -er .stateDirectory <<< "$receipt"); private=$(jq -er .privateDirectory <<< "$receipt")
+  evidence_mode=$(jq -er .mode <<< "$receipt"); run_root=$(jq -er .rootDirectory <<< "$receipt")
+  [[ "$run_root" == "$root/.tmp/runs/$(basename "$run_root")" && "$evidence_mode" == "$GP_RUN_MODE" ]] || fail 'Unexpected supervised delivery roots.'
+  evidence_root="$run_root/evidence"; private_root="$run_root/private"
+  export TRIVY_CACHE_DIR="$run_root/data/cache" GP_VULNERABILITY_SNAPSHOT_ROOT="$run_root/data"
   id=$(basename "$state_dir" | tr '[:upper:]' '[:lower:]')
   cluster="tfm-$id"; registry="tfm-zot-$id"; builder="tfm-build-$id"
   jq -n --arg profile "$execution_profile" --arg mode "$mode" --arg private "$private" --arg cluster "$cluster" --arg registry "$registry" --arg builder "$builder" \
@@ -47,7 +51,17 @@ create_delivery_state() {
 load_delivery_state() {
   [[ "$1" == /* ]] || fail 'Cleanup requires an absolute delivery directory.'
   state_dir=$(realpath -e -- "$1")
-  recovery_roots "$state_dir"
+  evidence_mode=legacy
+  if [[ -e "$state_dir/evidence-lifecycle.json" || -L "$state_dir/evidence-lifecycle.json" ]]; then
+    [[ "${GP_RUN_SUPERVISOR_PID:-}" == "$PPID" && "${GP_RUN_RECOVERY:-}" == 1 ]] || fail 'Lifecycle cleanup requires the recovery lock.'
+    local receipt
+    receipt=$(python3 "$engine_root/evidence-lifecycle.py" inspect "$state_dir")
+    evidence_mode=$(jq -er .mode <<< "$receipt"); run_root=$(jq -er .rootDirectory <<< "$receipt")
+    [[ "$run_root" == "$root/.tmp/runs/$(basename "$run_root")" ]] || fail 'Unexpected delivery recovery root.'
+    evidence_root="$run_root/evidence"; private_root="$run_root/private"
+  else
+    recovery_roots "$state_dir"
+  fi
   [[ "$(dirname "$state_dir")" == "$evidence_root/raw" && "$(basename "$state_dir")" =~ ^delivery-[A-Za-z0-9]+$ && -f "$state_dir/state.json" && ! -L "$state_dir/state.json" ]] || fail 'Not an owned delivery directory.'
   [[ ( "$(get profile)" == delivery-v1 || "$(get profile)" == consumer-v1 ) && "$(get mode)" == local ]] || fail 'Not a local legitimate delivery.'
   id=$(basename "$state_dir" | tr '[:upper:]' '[:lower:]')
@@ -126,6 +140,7 @@ delivery_step() {
 delivery_result() { node "$contract" delivery-result "$state_dir" "$1" "$2"; }
 
 delivery_package() {
+  [[ "${evidence_mode:-legacy}" == legacy ]] || { echo 'Explicit candidate finalization is required; development never packages.' >&2; return 2; }
   local marker="$state_dir/.evidence-packaged" status
   [[ ! -L "$marker" ]] || return 1
   if [[ -f "$marker" ]]; then return 0; fi
@@ -134,6 +149,17 @@ delivery_package() {
   status=$(jq -er .status "$state_dir/result.json") || return
   python3 "$engine_root/package_evidence.py" "$state_dir" "$evidence_root/packages" "$status" delivery-v1 || return
   touch "$marker"
+}
+
+delivery_finalize() {
+  local functional=$1 cleanup=$2 retention=$3 code=$1
+  local finished
+  finished=$(python3 -c 'import datetime;print(datetime.datetime.now(datetime.timezone.utc).isoformat().replace("+00:00","Z"))') || return
+  [[ "$code" != 0 || "$cleanup" == 0 ]] || code=$cleanup
+  [[ "$code" != 0 || "$retention" == 0 ]] || code=$retention
+  jq -n --arg mode "$evidence_mode" --argjson exitStatus "$code" --argjson functionalExitStatus "$functional" \
+    --argjson cleanupStatus "$cleanup" --argjson retentionStatus "$retention" --arg finishedAt "$finished" \
+    '{schema:"legitimate-delivery-finalization/v1",mode:$mode,status:(if $exitStatus==0 then "PASS" else "ERROR" end),exitStatus:$exitStatus,functionalExitStatus:$functionalExitStatus,cleanupStatus:$cleanupStatus,retentionStatus:$retentionStatus,finishedAt:$finishedAt}' > "$state_dir/finalization.json"
 }
 
 # Explicit internal roots for the fixed local profile; no environment API yet.

@@ -13,6 +13,14 @@ SPEC.loader.exec_module(network)
 IDENTITY = {'networkId': 'a' * 64, 'bridge': 'br-' + 'a' * 12, 'subnet': '172.18.0.0/16',
             'namespace': 'net:[1]', 'bootId': 'synthetic-boot', 'containers': {}}
 
+class NamesTests(unittest.TestCase):
+    def test_exact_delivery_and_laboratory_run_names(self):
+        for name in ('tfm-delivery-abcde123', 'tfm-delivery-'+'a'*32, 'tfm-demo-run-'+'b'*32):
+            self.assertTrue(network.owned_cluster_name(name))
+        for name in ('tfm-delivery-'+'a'*31, 'tfm-delivery-'+'q'*32, 'other-run-123'):
+            self.assertFalse(network.owned_cluster_name(name))
+
+
 class FakeRecovery(network.Recovery):
     def __init__(self, output, probes=(2, 0, 0, 0)):
         super().__init__(output)

@@ -2,22 +2,11 @@
 
 ## Current decisions and actions
 
-As of 7 December 2026, fetched main is
-`03203f4a1b99ed15b7ca1811ee6915e0e3923494` (PR #80). Independent Node/Java consumers
-and both opt-in quality gates are merged; quality is not yet a signed-results or
-admission requirement. The current authorized branch is documentation-only
-`chore/cloud-execution-plan` (M0). Its [canonical plan](../docs/EN/maintainers/cloud-execution-plan.md)
-([ES](../docs/ES/maintainers/cloud-execution-plan.md)) proposes a bounded candidate,
-three-PR M1 stack, ephemeral development and final-candidate archival. M0 requires
-human review before M1 starts; the retention policy is not yet runtime behavior.
-This index separates owner decisions, engineering, unexecuted validation and deferred proposals.
-Merge/CI does not establish human acceptance, custody or untested execution.
-Dated checklists below retain their original conclusions; this index supplies
-current navigation, not replacement evidence.
+M0 merged in PR #83 at `42b7faa`. M1 is the active stack. Review the [operating modes](../docs/EN/legitimate-delivery.md#evidence-and-retirement) and the [cloud plan](../docs/EN/maintainers/cloud-execution-plan.md). Human acceptance remains pending. Earlier checklists describe their recorded revisions.
 
 | Item | Current status/type | Decision owner / role | Next action | Blocks | Canonical record |
 | --- | --- | --- | --- | --- | --- |
-| M0 cloud continuity and GP-RC1 plan | Documentation proposal; human acceptance pending | Owner reviews; agent prepares | Review version boundary, authorization semantics, retention/limits and M1 stack together; no M1 implementation in M0 | Starting the new stack | [Execution plan](../docs/EN/maintainers/cloud-execution-plan.md) |
+| M1 local retention, proportional CI and explicit candidate finalization | Dependent review stack | Maintainer implements, owner accepts | Verify each layer and outstanding integrations together | M2 | [Execution plan](../docs/EN/maintainers/cloud-execution-plan.md) |
 | Node/Java quality / PR #79–80 | Merged opt-in local/CI gates; authenticated quality deferred | Maintainer; owner reviews scope/thresholds | Reuse existing gates; decide separately whether quality belongs in authenticated results | Expanded authorization claim only | [Quality record](../docs/EN/maintainers/consumer-quality-validation.md) |
 | Independent SBOM/image spike / PR #81 | Open draft at `67a7f2f`; reported bounded observations, not in main | Owner/reviewer | Review existing spike before any new design; no experiment rerun or archive retrieval in M0 | Optional adoption, not GP-RC1 | [PR #81](https://github.com/tfm-goldenpath/golden-path-lab/pull/81) |
 | Bounded local separation / PR #74 | Merged at `e0f2f569`; broader acceptance/custody remain separate | Repository owner/reviewer | Use merged local engine; review this interface increment separately | Acceptance of this increment | [PR #74](https://github.com/tfm-goldenpath/golden-path-lab/pull/74), [validation](../docs/EN/maintainers/delivery-core-validation.md#p01b-implementation-boundary--4-november-2026) |
@@ -42,10 +31,7 @@ and deferred manual measurement/calibration scope are not reopened.
 
 ### Next implementation increment
 
-After M0 acceptance, start M1.1 `feat/development-evidence-mode`, followed by the
-dependent CI and finalization PRs in the [M1 stack](../docs/EN/maintainers/cloud-execution-plan.md#milestones-dependencies-and-small-stacks).
-Do not run a development lab that auto-archives before the new mode supports the
-approved policy. Existing historical packages and custody records remain untouched.
+Review the three dependent M1 changes together. After owner acceptance, open the bounded M2 spike specified in the [M1–M3 plan](../docs/EN/maintainers/cloud-execution-plan.md#milestones-dependencies-and-small-stacks).
 
 ### Completed quality increments and historical observations
 

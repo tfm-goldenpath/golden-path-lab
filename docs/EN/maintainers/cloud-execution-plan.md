@@ -2,10 +2,7 @@
 
 [Español](../../ES/maintainers/cloud-execution-plan.md) · [Current decisions](../../../implementation/TODO.md#current-decisions-and-actions) · [Repository map](repository-map.md)
 
-**M0: proposed for human review, 7 December 2026.** This is the canonical execution
-plan for new work. It documents policy and future changes; it does not implement a
-development mode, migrate admission or accept a release. M0 ends with its reviewable
-PR. Start M1 only after the owner accepts the plan and its stack scope.
+M0 merged at `42b7faa` (PR #83). The authorized M1 stack implements retention in layers. The current entry-point matrix is in [retention modes and cleanup](../legitimate-delivery.md#evidence-and-retirement). M1 human acceptance is pending. The dated inspection and original plan follow.
 
 ## Inspected baseline and reconciliation
 

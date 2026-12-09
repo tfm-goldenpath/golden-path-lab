@@ -1,5 +1,7 @@
 # Laboratory
 
+Before running a local target, check [retention modes and cleanup](../docs/EN/legitimate-delivery.md#evidence-and-retirement).
+
 [Product introduction](../README.md) · [Español](README.es.md)
 
 The executable research laboratory remains under `implementation/`. This directory

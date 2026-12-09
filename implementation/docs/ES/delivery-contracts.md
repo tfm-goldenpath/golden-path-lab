@@ -1,5 +1,7 @@
 # Contratos de la primera entrega integrada
 
+Para el contrato de supervisión, modos, resultados y recuperación, consulte [modos y retirada](../../../docs/ES/legitimate-delivery.md#interpretar-conservar-y-retirar).
+
 [Documentación en español](README.md)
 
 [Guía principal en inglés](../EN/delivery-contracts.md). Los contratos e identificadores son únicos; este documento aporta su explicación en español.
