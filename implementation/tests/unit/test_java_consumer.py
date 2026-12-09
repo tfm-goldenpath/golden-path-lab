@@ -837,9 +837,30 @@ def create_real_output(output):
     return output, descriptor, (info.st_dev, info.st_ino)
 
 
-def retire_real_output(output, identity, descriptor, evidence):
-    if evidence.exists():
+def check_created_output(output, identity, descriptor):
+    """Prove that the current name still selects the directory pinned at creation."""
+    import stat
+    named, opened = output.lstat(), os.fstat(descriptor)
+    if (output.resolve(strict=True) != output or any(
+            not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid()
+            or (info.st_dev, info.st_ino) != identity for info in (named, opened))):
+        raise ValueError('Java CI directory identity changed; recovery refused')
+
+
+def retire_real_output(output, identity, descriptor, evidence,
+                       evidence_identity=None, evidence_descriptor=None):
+    # Recovery reads resource receipts by path. Reject a replacement before any
+    # such reads, not only before the later descriptor-bound file retirement.
+    check_created_output(output, identity, descriptor)
+    if evidence == output:
         J.cleanup_work(evidence)
+    elif evidence_descriptor is not None:
+        if evidence.parent != output:
+            raise ValueError('Unexpected Java CI evidence directory')
+        check_created_output(evidence, evidence_identity, evidence_descriptor)
+        J.cleanup_work(evidence)
+    elif evidence.exists() or evidence.is_symlink():
+        raise ValueError('Java CI evidence ownership was not recorded')
     retire_created_output(output, identity, descriptor)
 
 
@@ -943,6 +964,62 @@ class RealServiceLifecycleTests(unittest.TestCase):
         cleanup.assert_not_called()
         self.assertEqual(sentinel.read_text(), 'must remain')
 
+    def test_replaced_output_is_rejected_before_resource_recovery(self):
+        original = self.parent/'original-output'
+        def run(argv, observation):
+            observation['retired'] = True
+            (self.output/'owned.txt').write_text('owned recovery material')
+            self.output.rename(original)
+            self.output.mkdir()
+            (self.output/'foreign.txt').write_text('foreign recovery material')
+            return subprocess.CompletedProcess(argv, 0)
+        with patch(__name__+'.run_real_command', side_effect=run), patch.object(J, 'cleanup_work') as cleanup:
+            self.assertEqual(real_service(self.output), 1)
+        cleanup.assert_not_called()
+        self.assertEqual((self.output/'foreign.txt').read_text(), 'foreign recovery material')
+        self.assertEqual((original/'owned.txt').read_text(), 'owned recovery material')
+
+    def test_replaced_attempt_is_rejected_before_resource_recovery(self):
+        def run(argv, observation, **kwargs):
+            observation['retired'] = True
+            attempt = Path(argv[-1])
+            self.assertTrue(attempt.is_dir(), 'Attempt must be allocated before the child starts')
+            (attempt/'owned.txt').write_text('owned recovery material')
+            attempt.rename(self.output/'original-attempt')
+            attempt.mkdir()
+            (attempt/'foreign.txt').write_text('foreign recovery material')
+            return subprocess.CompletedProcess(argv, 1)
+        with patch(__name__+'.run_real_command', side_effect=run), patch.object(J, 'cleanup_work') as cleanup, \
+             contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, 'identity changed'):
+                real_assertion_negative(self.output)
+        cleanup.assert_not_called()
+        self.assertEqual((self.output/'attempt/foreign.txt').read_text(), 'foreign recovery material')
+        self.assertEqual((self.output/'original-attempt/owned.txt').read_text(), 'owned recovery material')
+
+    def test_controlled_assertion_uses_preallocated_attempt_and_retires(self):
+        def run(argv, observation, *, stdout, **kwargs):
+            observation['retired'] = True
+            attempt = Path(argv[-1])
+            self.assertTrue(attempt.is_dir())
+            (attempt/'java-test-work.json').write_text(json.dumps({'path':str(self.parent/'retired-work')}))
+            (attempt/'java-test-exit.txt').write_text('7\n')
+            (attempt/'java-test-container.id').write_text('a'*64)
+            summary = {'category':'assertion-failure', 'phase':'tests', 'commandExitCode':1,
+                'processExitCode':7, 'cleanup':'complete', 'temporaries':'retired',
+                'collection':'complete', 'diagnostic':{'tests':3, 'assertionsFailed':1}}
+            stdout.write(b'Java test summary '+json.dumps(summary).encode()+b'\n')
+            return subprocess.CompletedProcess(argv, 1)
+        console = io.StringIO()
+        with patch(__name__+'.run_real_command', side_effect=run), patch.object(J, 'docker', return_value=''), \
+             patch.object(J, 'cleanup_work') as cleanup, contextlib.redirect_stdout(console):
+            real_assertion_negative(self.output)
+        cleanup.assert_called_once_with(self.output/'attempt')
+        self.assertFalse(self.output.exists())
+        notice = json.loads(console.getvalue().split('::', 2)[2])
+        self.assertEqual(notice['processExitCode'], 7)
+        self.assertEqual(notice['fixture'], 'retired')
+
     def test_cleanup_failure_preserves_primary_code_and_recovery(self):
         for status in (0, 2):
             with self.subTest(status=status):
@@ -988,11 +1065,14 @@ def real_assertion_negative(output):
     import signal
     output, descriptor, identity = create_real_output(output)
     attempt = output/'attempt'
+    attempt_descriptor, attempt_identity = None, None
     summary, primary, producer = None, None, {}
     def interrupted(signum, _frame):
         raise InterruptedError('Controlled Java fixture interrupted')
     handlers = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
+        check_created_output(output, identity, descriptor)
+        attempt, attempt_descriptor, attempt_identity = create_real_output(attempt)
         service = output/'service'
         J.shutil.copytree(ROOT/'templates/java-http/service', service)
         (service/'src/test/java/trial/DiagnosticAssertionTest.java').write_text(
@@ -1008,6 +1088,8 @@ def real_assertion_negative(output):
                 stdout=captured, stderr=subprocess.STDOUT)
             captured.seek(0)
             data = captured.read(65537)
+        check_created_output(output, identity, descriptor)
+        check_created_output(attempt, attempt_identity, attempt_descriptor)
         if len(data) > 65536:
             raise AssertionError('Java assertion fixture console output exceeded its bound')
         prefix = b'Java test summary '
@@ -1046,13 +1128,16 @@ def real_assertion_negative(output):
         try:
             if producer and not producer.get('retired'):
                 raise ValueError('Java client retirement remains unconfirmed')
-            retire_real_output(output, identity, descriptor, attempt)
+            retire_real_output(output, identity, descriptor, attempt,
+                               attempt_identity, attempt_descriptor)
         except BaseException:
             print('Java assertion fixture cleanup pending; owned recovery material retained.', file=sys.stderr)
             if primary is None:
                 raise
             primary.add_note('Java assertion fixture cleanup remains pending')
         finally:
+            if attempt_descriptor is not None:
+                os.close(attempt_descriptor)
             os.close(descriptor)
             for sig, previous in handlers.items():
                 signal.signal(sig, previous)
