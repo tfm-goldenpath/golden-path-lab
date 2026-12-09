@@ -304,12 +304,13 @@ def validate_rejection_original(files, stage, step, result):
         rows = required(name)
         if (not isinstance(rows, list) or not rows or any(
                 not isinstance(row, dict) or row.get('namespace') != namespace
-                or type(row.get('successes')) is not int or row['successes'] <= 0
+                or type(row.get('successes')) is not int or row['successes'] < (0 if namespace == 'trivy' else 1)
                 or any(row.get(key, []) != [] for key in ('exceptions', 'errors', 'warnings'))
                 or not isinstance(row.get('failures', []), list) for row in rows)
                 or not any(isinstance(item, dict) and isinstance(item.get('msg'), str) and item['msg']
                            for row in rows for item in row.get('failures', []))):
             fail('Invalid structured rejection original: ' + name)
+        return rows
     if step.get('exitStatus') != 1:
         fail('Mixed rejection stage exit')
     if stage in ('workflowPolicy', 'manifestPolicy'):
@@ -326,7 +327,18 @@ def validate_rejection_original(files, stage, step, result):
                 fail('Missing or changed vulnerability rejection original: ' + name)
         if analysis.get('database') != required('database-identity.json'):
             fail('Mixed vulnerability rejection database')
-        conftest('vulnerability-policy.json', 'trivy')
+        rows = conftest('vulnerability-policy.json', 'trivy')
+        report = required('vulnerabilities.json')
+        if len(rows) != 1 or not isinstance(report, dict) or not isinstance(report.get('ArtifactName'), str):
+            fail('Invalid vulnerability evaluator originals')
+        row = rows[0]
+        sbom_path = Path(report['ArtifactName'])
+        messages = [item.get('msg') for item in row['failures'] if isinstance(item, dict)]
+        if (sbom_path.name != 'sbom.cdx.json' or row.get('filename') != str(sbom_path.with_name('vulnerabilities.json'))
+                or row['successes'] != max(0, 4 - len(row['failures'])) or len(messages) != len(row['failures'])
+                or any(not isinstance(message, str) for message in messages)
+                or sorted(messages) != analysis['diagnostics']):
+            fail('Vulnerability decision differs from the original evaluator output')
         if files.get('vulnerability-policy-exit.txt', b'').strip() != b'1' or files.get('vulnerability-policy-stderr.log', b'missing').strip():
             fail('Missing or inconsistent vulnerability rejection evaluator originals')
     elif stage in ('admission', 'deploy'):

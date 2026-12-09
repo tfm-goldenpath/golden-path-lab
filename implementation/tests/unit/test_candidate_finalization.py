@@ -211,7 +211,8 @@ class CandidateTests(unittest.TestCase):
                                     'successes':1,'failures':[{'msg':'Synthetic original policy rejection'}]}])
                 elif stage=='vulnerabilityPolicy':
                     fixture=(ROOT/'implementation/tests/unit/support/vulnerability-fixture.mjs').as_uri()
-                    subprocess.run(['node','--input-type=module','-e',f'import {{syntheticAnalysis}} from {json.dumps(fixture)}; syntheticAnalysis(process.argv[1],"F03-vulnerable",{{image:process.argv[2]}});',str(self.run),self.image],check=True,capture_output=True)
+                    subprocess.run(['node','--input-type=module','-e',f'import {{syntheticAnalysis}} from {json.dumps(fixture)}; syntheticAnalysis(process.argv[1],"F03-vulnerable",{{image:process.argv[2],findings:Array.from({{length:7}},(_,i)=>({{VulnerabilityID:"SYNTHETIC-"+i,PkgName:"fixture",Severity:"HIGH"}}))}});',str(self.run),self.image],check=True,capture_output=True)
+                    self.assertEqual(json.loads((self.run/'vulnerability-policy.json').read_text())[0]['successes'],0)
                     self.put('vulnerability-policy-exit.txt',b'1\n')
                 else:
                     log='admission-readiness-probe.log' if stage=='admission' else 'admission.log'
