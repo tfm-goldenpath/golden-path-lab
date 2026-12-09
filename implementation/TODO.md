@@ -33,7 +33,7 @@ and deferred manual measurement/calibration scope are not reopened.
 
 Review the three dependent M1 changes together. After owner acceptance, open the bounded M2 spike specified in the [M1–M3 plan](../docs/EN/maintainers/cloud-execution-plan.md#milestones-dependencies-and-small-stacks).
 
-M1 implements ephemeral local execution, the required CI profiles and [explicit candidate finalization](../docs/EN/legitimate-delivery.md#finalize-an-identified-local-candidate). Review the three PRs in dependency order. A verified audit package may describe a failed candidate. Release readiness, remote custody and human acceptance are pending.
+M1 checks the original scan before attributing a vulnerability rejection, verifies and retires ordinary workflow test output, and requires completed collection and resource retirement before [candidate finalization](../docs/EN/legitimate-delivery.md#finalize-an-identified-local-candidate). Review PRs #84, #85 and #86 in order. The [stack report](https://github.com/tfm-goldenpath/golden-path-lab/pull/86) records exact CI and delivery revisions, including the rejected image. Release readiness, remote custody and human acceptance are pending.
 
 ### Completed quality increments and historical observations
 
