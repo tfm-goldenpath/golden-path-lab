@@ -93,6 +93,8 @@ bash implementation/scripts/demo.sh local cleanup --recover "$RUN_DIRECTORY"
 bash implementation/scripts/smoke-environment.sh --recover "$RUN_DIRECTORY"
 ```
 
+Si una ejecución supera la cuota de entradas, usa el mismo comando de recuperación. Inspecciona hasta 101.025 entradas y admite hasta 1.024 entradas nuevas y 64 MiB de crecimiento. Si la inspección no abarca el árbol, la recuperación también vigila los inodos y bloques libres del sistema de archivos. La actividad de otro proceso puede detenerla. Tras verificar la retirada de recursos, el modo desarrollo puede retirar el árbol propio y seguir informando de inventario incompleto. Un candidato con colección incompleta requiere una recuperación satisfactoria antes de finalizar. Tras SIGKILL o la pérdida del host, recupera cuando estén disponibles el checkout original y el host.
+
 La limpieza comprueba la identidad de la ejecución y rechaza recursos activos, ajenos o sustituidos. El diagnóstico puede contener datos privados. El modo candidato conserva sus originales para verificación explícita. Los siete días de elegibilidad para finalizar un candidato no eliminan sus originales. El operador los retira explícitamente tras la verificación, cuando la copia necesaria está asegurada. Los recibos anteriores a M1 conservan su propio procedimiento de retirada.
 
 ## Finalizar un candidato local identificado

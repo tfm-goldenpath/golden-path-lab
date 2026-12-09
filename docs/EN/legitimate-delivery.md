@@ -94,6 +94,8 @@ bash implementation/scripts/demo.sh local cleanup --recover "$RUN_DIRECTORY"
 bash implementation/scripts/smoke-environment.sh --recover "$RUN_DIRECTORY"
 ```
 
+If a run exceeds the entry limit, use the same recovery command. Recovery inspects up to 101,025 entries and allows up to 1,024 new entries and 64 MiB of growth. When that inspection cannot cover the tree, recovery also monitors free inodes and blocks on its filesystem. Activity by another process can stop recovery. After verified resource retirement, development can remove the owned tree while still reporting an incomplete inventory. A candidate with incomplete collection needs a successful recovery before finalization. After SIGKILL or host loss, recover when the original checkout and host are available.
+
 Cleanup checks run identity and rejects active, foreign or replaced resources. Diagnostics can contain private material. Candidate mode retains its originals for explicit verification. The seven-day eligibility limit for finalization does not remove a candidate. The operator retires its originals explicitly after verification, once the required copy is secure. Pre-M1 receipts keep their original cleanup protocol.
 
 ## Finalize an identified local candidate
