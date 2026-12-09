@@ -1,5 +1,7 @@
 """Synthetic temporary runs: no Docker, real delivery, or historical archives."""
 import importlib.util
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -340,6 +342,160 @@ time.sleep(30)
         changed = dict(receipt, rootIdentity={'device': 0, 'inode': 0})
         with self.assertRaisesRegex(ValueError, 'changed before recovery'):
             L.recovery_baseline(changed)
+
+    def test_recovery_refuses_physically_replaced_root_before_running_cleanup(self):
+        launcher = self.limited_launcher()
+        _, first = self.invoke(cleanup=23, child=self.overflowing_child(160), launcher=launcher)
+        state = Path(first['recoveryDirectory'])
+        receipt = L.inspect(state)
+        root = Path(receipt['rootDirectory'])
+        original = (state / 'evidence-lifecycle.json').read_bytes()
+        moved = self.parent / 'retained-original-root'
+        root.rename(moved)
+        root.mkdir(mode=0o700)
+        state.mkdir(parents=True)
+        Path(receipt['privateDirectory']).mkdir(parents=True)
+        (state / 'evidence-lifecycle.json').write_bytes(original)
+        sentinel = root / 'foreign-sentinel'
+        sentinel.touch()
+        invoked = self.parent / 'cleanup-must-not-run'
+        result = subprocess.run([*launcher, 'recover', str(state), '--', sys.executable, '-c',
+                                 'from pathlib import Path;Path(' + repr(str(invoked)) + ').touch()'],
+                                capture_output=True, text=True, timeout=5)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Lifecycle root identity changed', result.stderr)
+        self.assertFalse(invoked.exists())
+        self.assertTrue(sentinel.exists())
+        self.assertEqual(len(list((moved / 'evidence/raw' / receipt['runId']).glob('entry-*'))), 160)
+
+    def test_explicit_and_sweep_retirement_refuse_root_replacement_before_open(self):
+        for operation in ('recover', 'sweep'):
+            with self.subTest(operation=operation):
+                receipt = self.expired_fixture()
+                root = Path(receipt['rootDirectory'])
+                state = Path(receipt['stateDirectory'])
+                original = (state / 'evidence-lifecycle.json').read_bytes()
+                moved = self.parent / ('retained-' + root.name)
+                real_open = L.os.open
+                swapped = False
+                def replace_root(path, flags, *args, **kwargs):
+                    nonlocal swapped
+                    if (path == root.name and flags & os.O_DIRECTORY and not swapped
+                            and os.path.samestat(os.fstat(kwargs['dir_fd']), self.parent.stat())):
+                        swapped = True
+                        root.rename(moved)
+                        root.mkdir(mode=0o700)
+                        (root / 'foreign-sentinel').write_text('must survive')
+                    return real_open(path, flags, *args, **kwargs)
+                with patch.object(L.os, 'open', side_effect=replace_root), contextlib.redirect_stdout(io.StringIO()) as output:
+                    if operation == 'recover':
+                        code = L.main(['recover', str(state), '--', sys.executable, '-c', CHILD, '17', '0'])
+                        self.assertEqual(code, 17)
+                        self.assertIn('root identity changed', json.loads(output.getvalue())['error'])
+                    else:
+                        outcomes = L.sweep(self.parent, 'delivery', current=L.now()+L.dt.timedelta(hours=25))
+                        outcome = next(x for x in outcomes if x['runId'] == receipt['runId'])
+                        self.assertEqual(outcome['status'], 'blocked')
+                        self.assertIn('root identity changed', outcome['reason'])
+                self.assertTrue(swapped)
+                self.assertEqual((root / 'foreign-sentinel').read_text(), 'must survive')
+                self.assertEqual((moved / 'evidence/raw' / receipt['runId'] / 'evidence-lifecycle.json').read_bytes(), original)
+
+    def test_open_root_anchor_never_unlinks_a_replacement_tree(self):
+        receipt = self.expired_fixture()
+        root = Path(receipt['rootDirectory'])
+        state = Path(receipt['stateDirectory'])
+        (state / 'payload').write_text('owned')
+        moved = self.parent / 'retained-open-root'
+        real_unlink = L.os.unlink
+        swapped = False
+        def replace_root(path, *args, **kwargs):
+            nonlocal swapped
+            if path == 'payload' and not swapped:
+                swapped = True
+                root.rename(moved)
+                root.mkdir(mode=0o700)
+                (root / 'payload').write_text('foreign must survive')
+            return real_unlink(path, *args, **kwargs)
+        with patch.object(L.os, 'unlink', side_effect=replace_root):
+            with self.assertRaisesRegex(ValueError, 'identity changed'):L.retire(receipt)
+        self.assertTrue(swapped)
+        self.assertEqual((root / 'payload').read_text(), 'foreign must survive')
+        self.assertTrue((moved / 'evidence/raw' / receipt['runId'] / 'evidence-lifecycle.json').exists())
+
+    def test_partial_payload_failure_preserves_control_originals_and_allows_retry(self):
+        receipt = self.expired_fixture()
+        state = Path(receipt['stateDirectory'])
+        L.write_new(state / 'state.json', {'ownedResources': 'synthetic'})
+        L.write_new(state / 'result.json', {'status': 'ERROR', 'exitStatus': 17})
+        originals = {path.name: path.read_bytes() for path in state.iterdir()}
+        for i in range(3): (state / ('payload-' + str(i))).touch()
+        fd = L.lock(receipt['rootDirectory'])
+        real_unlink = L.os.unlink
+        deleted = 0
+        def partial_failure(path, *args, **kwargs):
+            nonlocal deleted
+            if path.startswith('payload-'):
+                deleted += 1
+                if deleted == 2:raise PermissionError('synthetic partial deletion failure')
+            return real_unlink(path, *args, **kwargs)
+        try:
+            with patch.object(L.os, 'unlink', side_effect=partial_failure):
+                with self.assertRaises(PermissionError):L.retire(receipt)
+            self.assertEqual(deleted, 2)
+            self.assertEqual(L.inspect(state), receipt)
+            self.assertEqual(os.stat(Path(receipt['rootDirectory']) / '.run.lock').st_ino, os.fstat(fd).st_ino)
+            for name, value in originals.items():self.assertEqual((state/name).read_bytes(), value)
+        finally:os.close(fd)
+        result, recovered = self.recover(state, functional=17)
+        self.assertEqual(result.returncode, 17)
+        self.assertFalse(recovered['retained'])
+
+    def test_final_rmdir_io_failure_restores_exact_controls_and_allows_retry(self):
+        receipt = self.expired_fixture()
+        root = Path(receipt['rootDirectory'])
+        state = Path(receipt['stateDirectory'])
+        L.write_new(state / 'state.json', {'ownedResources': 'synthetic'})
+        L.write_new(state / 'result.json', {'status': 'ERROR', 'exitStatus': 17})
+        originals = {path.name: path.read_bytes() for path in state.iterdir()}
+        fd = L.lock(root)
+        real_rmdir = L.os.rmdir
+        def final_failure(path, *args, **kwargs):
+            if path == root.name:raise OSError(5, 'synthetic final rmdir IO failure')
+            return real_rmdir(path, *args, **kwargs)
+        try:
+            with patch.object(L.os, 'rmdir', side_effect=final_failure):
+                with self.assertRaisesRegex(OSError, 'synthetic final rmdir'):L.retire(receipt)
+            self.assertEqual(L.inspect(state), receipt)
+            self.assertTrue((root / '.run.lock').is_file())
+            for name, value in originals.items():self.assertEqual((state/name).read_bytes(), value)
+            L.retirement_ready(receipt)
+        finally:os.close(fd)
+        result, recovered = self.recover(state, functional=17)
+        self.assertEqual(result.returncode, 17)
+        self.assertFalse(recovered['retained'])
+
+    def test_inactive_producer_scan_bounds_nonmatching_metadata_entries(self):
+        receipt = self.expired_fixture()
+        root = Path(receipt['rootDirectory'])
+        for i in range(32):(root / ('unrecognized-' + str(i))).touch()
+        original_scandir = L.os.scandir
+        observed = 0
+        @contextlib.contextmanager
+        def counted_scandir(path):
+            nonlocal observed
+            with original_scandir(path) as entries:
+                def counted():
+                    nonlocal observed
+                    for entry in entries:
+                        observed += 1
+                        yield entry
+                yield counted()
+        with patch.object(L, 'MAX_ROOT_ENTRIES', 16), patch.object(L.os, 'scandir', side_effect=counted_scandir):
+            with self.assertRaisesRegex(ValueError, 'metadata root inspection limit'):
+                L.inactive_producers(receipt)
+        self.assertEqual(observed, 17)
+        self.assertEqual(L.inspect(receipt['stateDirectory']), receipt)
 
     def test_expired_sweep_separately_retires_over_entry_tree_only_with_resource_proof(self):
         safe = self.expired_fixture()
