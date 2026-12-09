@@ -10,11 +10,9 @@ import ctypes
 import datetime as dt
 import fcntl
 import json
-import itertools
 import os
 from pathlib import Path
 import re
-import shutil
 import signal
 import stat
 import subprocess
@@ -30,6 +28,13 @@ MAX_ENTRIES = 100000
 MAX_RECOVERY_GROWTH = 64 * 1024**2
 MAX_RECOVERY_ENTRIES = 1024
 MAX_LOG_BYTES = 16 * 1024**2
+MAX_ROOT_ENTRIES = 128
+RETIRE_STATE_FILES = frozenset({
+    'evidence-lifecycle.json', 'finalization.json', '.resources-retired', '.diagnostics-retained',
+    'state.json', 'result.json', 'delivery-steps.json', 'delivery-config.json',
+    'lifecycle-summary.json', 'probe.id', 'node.id', 'image.id',
+    'java-test-container.id', 'java-test-work.json',
+})
 
 
 class RecoveryInspectionLimit(ValueError):
@@ -227,17 +232,161 @@ def retirement_ready(receipt):
     return final
 
 
+def same_entry(parent, name, expected):
+    current = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    if (current.st_dev, current.st_ino, stat.S_IFMT(current.st_mode)) != (
+            expected.st_dev, expected.st_ino, stat.S_IFMT(expected.st_mode)):
+        raise ValueError('Lifecycle entry identity changed during retirement')
+
+
+def restore_controls(root_fd, directories, controls, deleted, removed_dirs):
+    """Restore retained original bytes after an ordinary final-removal error.
+
+    This is not a crash journal. Persistent IO failure or host loss during the
+    last unlink/rmdir window still requires inspection; never invent receipts.
+    """
+    restored = {Path('.'): root_fd}
+    opened = []
+    try:
+        for path in sorted(directories, key=lambda p: len(p.parts)):
+            if path == Path('.'):continue
+            parent = restored[path.parent]
+            if path in removed_dirs:
+                os.mkdir(path.name, mode=0o700, dir_fd=parent)
+            else:
+                same_entry(parent, path.name, os.fstat(directories[path]))
+            descriptor = os.open(path.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+            opened.append(descriptor); restored[path] = descriptor
+        # Restore the lock before making the original state readable again.
+        for path in sorted(deleted, key=lambda p: (p != Path('.run.lock'), str(p))):
+            original, info = controls[path]
+            descriptor = os.open(path.name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                                 stat.S_IMODE(info.st_mode), dir_fd=restored[path.parent])
+            opened.append(descriptor)
+            if path == Path('.run.lock'):
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            position = 0
+            while position < info.st_size:
+                data = os.pread(original, min(65536, info.st_size-position), position)
+                if not data:raise OSError('Original recovery record could not be restored')
+                written = os.write(descriptor, data)
+                if not written:raise OSError('Recovery record restoration made no progress')
+                position += written
+            os.fsync(descriptor)
+    finally:
+        for descriptor in reversed(opened):os.close(descriptor)
+
+
 def retire(receipt):
-    # Revalidate immutable paths immediately before fd-based, symlink-resistant removal.
+    # Pin the validated inode, not merely its pathname. All removal below is
+    # relative to this descriptor and never recurses into a replacement root.
     checked = inspect(receipt['stateDirectory'])
-    if checked != receipt or not shutil.rmtree.avoids_symlink_attacks:
-        raise ValueError('Lifecycle changed or safe removal is unavailable')
-    retirement_ready(checked)
+    if checked != receipt:
+        raise ValueError('Lifecycle changed before retirement')
     root = Path(checked['rootDirectory'])
     parent = os.open(root.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    root_fd = None
+    directories, controls, frames = {}, {}, []
     try:
-        shutil.rmtree(root.name, dir_fd=parent)
+        root_fd = os.open(root.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
+        root_info = os.fstat(root_fd)
+        if checked['rootIdentity'] != {'device': root_info.st_dev, 'inode': root_info.st_ino}:
+            raise ValueError('Lifecycle root identity changed before retirement')
+        def root_bound():
+            same_entry(parent, root.name, root_info)
+        root_bound()
+        retirement_ready(checked)
+        state = Path('evidence/raw') / checked['runId']
+        private = Path('private') / Path(checked['privateDirectory']).name
+        reserved_dirs = {Path('.'), Path('evidence'), Path('evidence/raw'), state, Path('private'), private}
+        directories[Path('.')] = root_fd
+        control_bytes = 0
+        def reserve_file(path, descriptor, info):
+            nonlocal control_bytes
+            reserved = (path.parent == Path('.') and (path.name in ('.run.lock', 'producer.json', 'producers-retired.json')
+                        or re.fullmatch(r'recovery-producer-[a-f0-9]{32}\.json', path.name))) or (
+                        path.parent == state and (path.name in RETIRE_STATE_FILES
+                        or re.fullmatch(r'lifecycle-recovery-[a-f0-9]{32}\.json', path.name)))
+            if not reserved:return False
+            if len(controls) >= 96 or control_bytes + info.st_size > 16*1024**2:
+                raise ValueError('Recovery record retention limit exceeded')
+            fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=descriptor)
+            opened = os.fstat(fd)
+            if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1 or opened.st_uid != os.getuid()
+                    or opened.st_size > 1024**2 or (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino)):
+                os.close(fd)
+                raise ValueError('Unsafe recovery record during retirement')
+            controls[path] = (fd, opened)
+            control_bytes += opened.st_size
+            return True
+        def enter(path, descriptor, owner, name, info):
+            try:entries = os.scandir(descriptor)
+            except BaseException:
+                os.close(descriptor); raise
+            frames.append((path, descriptor, owner, name, info, entries))
+            if path in reserved_dirs and path != Path('.'):
+                directories[path] = os.dup(descriptor)
+        enter(Path('.'), os.dup(root_fd), parent, root.name, root_info)
+        # Each directory is streamed. Keep only the bounded ancestor stack and
+        # small recovery records; no list proportional to directory size.
+        while frames:
+            path, descriptor, owner, name, info, entries = frames[-1]
+            root_bound(); same_entry(owner, name, info)
+            try:entry = next(entries)
+            except StopIteration:
+                entries.close(); os.close(descriptor); frames.pop()
+                if path not in reserved_dirs:
+                    root_bound(); same_entry(owner, name, info)
+                    os.rmdir(name, dir_fd=owner)
+                continue
+            item = path / entry.name
+            child_info = os.stat(entry.name, dir_fd=descriptor, follow_symlinks=False)
+            if stat.S_ISDIR(child_info.st_mode):
+                if len(frames) >= 128:
+                    raise ValueError('Lifecycle directory depth limit exceeded during retirement')
+                child = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+                if not os.path.samestat(child_info, os.fstat(child)):
+                    os.close(child)
+                    raise ValueError('Lifecycle directory identity changed during retirement')
+                enter(item, child, descriptor, entry.name, child_info)
+            elif not reserve_file(item, descriptor, child_info):
+                root_bound(); same_entry(descriptor, entry.name, child_info)
+                os.unlink(entry.name, dir_fd=descriptor)
+        root_bound()
+        retirement_ready(checked)
+        if set(directories) != reserved_dirs or not all(state/name in controls for name in (
+                'evidence-lifecycle.json', 'finalization.json', '.resources-retired')):
+            raise ValueError('Recovery record layout changed during retirement')
+        deleted, removed_dirs = set(), set()
+        try:
+            # Originals and coordinator state survive all payload failures.
+            # Keep the existing lock inode through the final directory removal.
+            for path, (_, info) in sorted(controls.items(), key=lambda item: (item[0].name == 'evidence-lifecycle.json', str(item[0]))):
+                if path == Path('.run.lock'):continue
+                root_bound(); same_entry(directories[path.parent], path.name, info)
+                os.unlink(path.name, dir_fd=directories[path.parent]); deleted.add(path)
+            for path in sorted(directories, key=lambda p: len(p.parts), reverse=True):
+                if path == Path('.'):continue
+                root_bound(); same_entry(directories[path.parent], path.name, os.fstat(directories[path]))
+                os.rmdir(path.name, dir_fd=directories[path.parent]); removed_dirs.add(path)
+            if Path('.run.lock') in controls:
+                root_bound(); same_entry(root_fd, '.run.lock', controls[Path('.run.lock')][1])
+                os.unlink('.run.lock', dir_fd=root_fd); deleted.add(Path('.run.lock'))
+            root_bound()
+            os.rmdir(root.name, dir_fd=parent)
+        except (OSError, ValueError) as original_error:
+            try:restore_controls(root_fd, directories, controls, deleted, removed_dirs)
+            except (OSError, ValueError) as error:
+                raise OSError('Retirement failed (' + str(original_error)
+                              + '); exact recovery-record restoration failed; inspect owned root: ' + str(error))
+            raise
     finally:
+        for _, descriptor, _, _, _, entries in reversed(frames):
+            entries.close(); os.close(descriptor)
+        for descriptor, _ in controls.values():os.close(descriptor)
+        for path, descriptor in directories.items():
+            if path != Path('.'):os.close(descriptor)
+        if root_fd is not None:os.close(root_fd)
         os.close(parent)
 
 
@@ -369,11 +518,19 @@ def inactive_producers(receipt):
     if live(receipt['owner']):
         raise ValueError('The original run is still active; cleanup refused')
     root = Path(receipt['rootDirectory'])
-    records = [root / 'producer.json', *itertools.islice(root.glob('recovery-producer-*.json'), 66)]
-    if len(records) > 65:
-        raise ValueError('Recovery receipt inspection limit exceeded')
+    records = [root / 'producer.json']
+    # Only supervisor metadata belongs at this level. islice(glob(...)) bounds
+    # matches, not a huge directory of nonmatches before the first receipt.
+    with os.scandir(root) as entries:
+        for index, entry in enumerate(entries):
+            if index >= MAX_ROOT_ENTRIES:
+                raise ValueError('Lifecycle metadata root inspection limit exceeded')
+            if entry.name.startswith('recovery-producer-') and entry.name.endswith('.json'):
+                records.append(root / entry.name)
+                if len(records) > 65:
+                    raise ValueError('Recovery receipt inspection limit exceeded')
     for record in records:
-        if record.exists():
+        if record.exists() or record.is_symlink():
             producer = regular_json(record)
             if live(producer['owner']) or group_members(producer['processGroup']):
                 raise ValueError('An owned producer remains live; cleanup refused')
