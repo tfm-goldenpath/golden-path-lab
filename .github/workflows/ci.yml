@@ -73,11 +73,20 @@ jobs:
         run: |
           python3 scripts/check-tool-versions.py
           set -o pipefail
-          if make test WORKFLOW_EVIDENCE="$GP_CI_DIR/workflow-ci" 2>&1 | tee "$GP_CI_DIR/shared-check.log"; then
-            exit 0
-          else
-            status=$?
+          snapshot_raw() {
+            if [[ -d evidence/raw ]]; then
+              find evidence/raw -mindepth 1 -printf '%P\0' | LC_ALL=C sort -z
+            fi
+          }
+          snapshot_raw > "$GP_CI_DIR/raw-before"
+          status=0
+          make test 2>&1 | tee "$GP_CI_DIR/shared-check.log" || status=$?
+          snapshot_raw > "$GP_CI_DIR/raw-after"
+          if ! cmp -s "$GP_CI_DIR/raw-before" "$GP_CI_DIR/raw-after"; then
+            echo '::error title=Development retention::Shared tests changed the historical raw tree'
+            status=1
           fi
+          if [[ "$status" == 0 ]]; then exit 0; fi
           # Keep check annotations available when full hosted logs have expired.
           python3 - "$GP_CI_DIR/shared-check.log" <<'PYTHON'
           import re, sys
