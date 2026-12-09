@@ -98,6 +98,7 @@ resources, using the network or starting scenarios.
 | [`src/lib/attestations.sh`](../../../src/lib/attestations.sh) | Lane-specific trust, separate image/SBOM/provenance verification, fresh registry gate and results authorization. Authenticate before accepting fields. |
 | [`src/lib/workload.sh`](../../../src/lib/workload.sh), [`admission.sh`](../../../src/lib/admission.sh) | `workload_deploy`, rollout, effective image and HTTP observations; strict admission diagnostic classification. A healthy response is separate from admission. |
 | [`src/lib/local-environment.sh`](../../../src/lib/local-environment.sh), [`local-delivery.sh`](../../../src/lib/local-delivery.sh) | Neutral kind/zot/buildx, namespaces, `k`/restricted `actor`, policy/controller readiness and diagnostics; delivery `environment_*` adapter adds capacity, immutable ownership receipts and retirement. No import of `lab.sh`. |
+| [evidence-lifecycle.py](../../../src/evidence-lifecycle.py), [finalize-candidate.py](../../../src/finalize-candidate.py) | The supervisor owns the lock, isolated run directories, producer retirement and retention receipts. The explicit local finalizer uses those receipts and the shared package writer and verifier. |
 | [`src/` helpers](../../../src/) | `contracts.mjs` generates/checks content; bundle/GitHub helpers interpret authenticated content; source/build capture, schema checks, archive writer and verifier handle evidence. Field validation and inventory inspection do not authenticate signatures. |
 | [Laboratory adapters](../../scripts/lib/), [`demo.sh`](../../scripts/demo.sh) and [scenarios](../../tests/scenarios/) | Reuse the engine; retain lab source/fixture selection, reference behavior, scenario mutations/readiness, measurement/manual hooks and lab cleanup/packaging selection. Old script paths delegate to canonical helpers. |
 | [Service](../../services/quotes-node/), [policies](../../policies/), [schemas](../../schemas/) and [tooling](../../tooling/) | Explicit retained inputs under `implementation/`, alongside `versions.env` and `tools.lock.json`. The service does not import the delivery engine. Policies keep their distinct Conftest/Kyverno implementations. |
@@ -328,7 +329,7 @@ F13 and its shared readiness/admission classifier remain unchanged.
 ## Static workflow family
 
 `tests/scenarios/workflows.py` owns inert F01/F02 preparation, exact expected
-outcomes and evidence retention. `scripts/workflow-evaluation.py` invokes Conftest
+outcomes and verification of temporary reports. An explicit fresh output directory transfers retention to the caller. `scripts/workflow-evaluation.py` invokes Conftest
 and classifies structured decisions/errors; `policies/conftest/workflow.rego`
 owns acceptance. `make test-workflows` is the static entry point, included in
 `make test` and ordinary CI. It needs no delivery run context or cluster and does

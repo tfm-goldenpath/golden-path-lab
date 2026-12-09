@@ -10,6 +10,12 @@ import {target,remediation} from '../scenarios/vulnerability-evidence.mjs';
 import {syntheticAnalysis,image} from './support/vulnerability-fixture.mjs';
 const root=resolve(import.meta.dirname,'../..');
 function setup(t,name='F03-repaired',options) {const d=mkdtempSync(join(tmpdir(),'vulnerability-unit-'));t.after(()=>rmSync(d,{recursive:true,force:true}));return {d,...syntheticAnalysis(d,name,options)};}
+test('unrelated zero-success diagnostics remain operational errors and do not echo private details', t => {
+  const f=setup(t);
+  const [row]=read(join(f.d,'vulnerability-policy.json'));
+  f.put('vulnerability-policy.json',[{...row,successes:0,failures:[{msg:'private fixture detail'}]}]);
+  assert.throws(()=>decision(f.d,1),{message:'Unrelated or malformed denial'});
+});
 function shell(d,code,env={}) {return spawnSync('bash',['-c',`set -Eeuo pipefail\nsource scripts/lib/context.sh\nsource scripts/lib/delivery.sh\nsource tests/scenarios/vulnerabilities.sh\nengine_root="$PWD/../src"; state_dir="$GP_STATE"; image="$GP_IMAGE"; mode=local; root="$PWD"; port_pid=''\n${code}`],{cwd:root,encoding:'utf8',env:{...process.env,BASH_ENV:'',GP_STATE:d,GP_IMAGE:image,...env},timeout:20000});}
 test('pinned Conftest attributes all blocking messages even with zero successful rules', t => {
   const f=setup(t);

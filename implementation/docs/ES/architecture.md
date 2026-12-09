@@ -98,6 +98,7 @@ la red ni iniciar escenarios.
 | [`src/lib/attestations.sh`](../../../src/lib/attestations.sh) | Confianza por carril, verificación separada de imagen/SBOM/procedencia, consulta fresca y autorización de resultados. Autenticar antes de aceptar campos. |
 | [`src/lib/workload.sh`](../../../src/lib/workload.sh), [`admission.sh`](../../../src/lib/admission.sh) | `workload_deploy`, rollout, imagen efectiva y HTTP; clasificación estricta del diagnóstico de admisión. Salud y admisión son observaciones distintas. |
 | [`src/lib/local-environment.sh`](../../../src/lib/local-environment.sh), [`local-delivery.sh`](../../../src/lib/local-delivery.sh) | Primitivas neutrales kind/zot/buildx, namespaces, `k`/`actor` restringido, readiness y diagnóstico; el adaptador `environment_*` añade capacidad, recibos inmutables y retirada. No importa `lab.sh`. |
+| [evidence-lifecycle.py](../../../src/evidence-lifecycle.py), [finalize-candidate.py](../../../src/finalize-candidate.py) | El supervisor gestiona el bloqueo, los directorios por ejecución, el cierre de productores y los recibos de retirada. El finalizador local explícito utiliza esos recibos y el empaquetador y verificador compartidos. |
 | [Helpers de `src/`](../../../src/) | `contracts.mjs` genera/valida contenido; helpers bundle/GitHub interpretan contenido autenticado; captura de fuente/build, esquemas y escritura/verificación de archivos. Campos e inventario no autentican firmas. |
 | [Adaptadores del laboratorio](../../scripts/lib/), [`demo.sh`](../../scripts/demo.sh) y [escenarios](../../tests/scenarios/) | Reutilizan el motor; conservan selección de fuentes/fixtures, referencia, mutaciones/readiness, hooks de medición/manuales y selección de limpieza/empaquetado. Las rutas antiguas delegan en helpers canónicos. |
 | [Servicio](../../services/quotes-node/), [políticas](../../policies/), [esquemas](../../schemas/) y [tooling](../../tooling/) | Entradas bajo `implementation/`, junto a `versions.env` y `tools.lock.json`. El servicio no importa el motor. Conftest/Kyverno mantienen implementationes distintas. |
@@ -345,7 +346,7 @@ F13 previo a emisión y su clasificador compartido de readiness/admisión no cam
 ## Familia estática de workflows
 
 `tests/scenarios/workflows.py` prepara F01/F02 inertes, fija resultados esperados
-y conserva evidencia. `scripts/workflow-evaluation.py` invoca Conftest y clasifica
+y verifica los informes temporales antes de retirarlos. Un directorio nuevo de salida explícito queda a cargo del llamante. `scripts/workflow-evaluation.py` invoca Conftest y clasifica
 decisiones/errores; `policies/conftest/workflow.rego` define aceptación.
 `make test-workflows`, incluido en `make test` y CI ordinario, no requiere contexto
 de entrega ni clúster y no se añade a `demo.sh`. Sigue vigente el control de

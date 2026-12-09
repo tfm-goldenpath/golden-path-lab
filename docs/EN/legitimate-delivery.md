@@ -76,6 +76,8 @@ SBOM, provenance and results remain separate evidence contracts.
 | Same delivery with `--evidence-mode candidate` | Explicit candidate | Originals in the printed directory for finalization of that revision. Delivery alone creates no package. |
 | `bash bin/deliver quality --consumer PATH` | Development | Runs the configured gate, verifies the reports and retires temporary output. Missing configuration reports `NOT_EXECUTED`. |
 | `quality --consumer PATH --output FRESH_DIR` | Explicit functional output | Caller verifies with `quality --verify FRESH_DIR` and retires the reports after use. |
+| `python3 src/java-tests.py SERVICE FRESH_DIR` or `make -C implementation test-java JAVA_TEST_OUTPUT=FRESH_DIR` | Explicit functional output | The caller owns the test reports. See [standalone Java recovery](java-consumer-quickstart.md#standalone-test-recovery). |
+| `make -C implementation test` or `test-workflows` | Development | Verified workflow reports are retired. With an explicit fresh `WORKFLOW_EVIDENCE` or `--output` the caller owns the reports. |
 | `make -C implementation smoke-env`, `demo`, `reference` | Local development | Execution and retirement summary. These targets take `LAB_RETENTION=campaign` for their historical protocol. |
 | Campaigns, pairs, manual, defense, vulnerabilities, multi-phase hosted lane | Separate protocols | May retain or publish material. Outside ephemeral development and local delivery finalization. |
 
@@ -92,7 +94,43 @@ bash implementation/scripts/demo.sh local cleanup --recover "$RUN_DIRECTORY"
 bash implementation/scripts/smoke-environment.sh --recover "$RUN_DIRECTORY"
 ```
 
-Cleanup checks run identity and rejects active, foreign or replaced resources. Diagnostics can contain private material. Candidate mode retains its originals for explicit verification. Pre-M1 receipts keep their original cleanup protocol.
+If a run exceeds the entry limit, use the same recovery command. Recovery inspects up to 101,025 entries and allows up to 1,024 new entries and 64 MiB of growth. When that inspection cannot cover the tree, recovery also monitors free inodes and blocks on its filesystem. Activity by another process can stop recovery. After verified resource retirement, development can remove the owned tree while still reporting an incomplete inventory. A candidate with incomplete collection needs a successful recovery before finalization. The top-level directory is reserved for supervisor metadata. Recovery stops for inspection if it contains more than 128 entries. After SIGKILL or host loss, recover when the original checkout and host are available. Persistent storage failure while removing the final recovery records can require manual inspection.
+
+Cleanup checks run identity and rejects active, foreign or replaced resources. Diagnostics can contain private material. Candidate mode retains its originals for explicit verification. The seven-day eligibility limit for finalization does not remove a candidate. The operator retires its originals explicitly after verification, once the required copy is secure. Pre-M1 receipts keep their original cleanup protocol.
+
+## Finalize an identified local candidate
+
+Finalization checks the live run under its lock, including verified resource retirement, collection and producer shutdown. Offline verification checks the packaged retirement records. A functional failure with completed retirement remains eligible. An unresolved cleanup failure requires recovery first.
+
+Select the reviewed engine commit and a fresh candidate. For independent Node or Java, record the consumer commit as `SOURCE_SHA`, check its full engine pin, and add `--consumer "$CONSUMER"` to the delivery command. For fixed quotes-node both commits identify the engine checkout.
+
+```bash
+ENGINE_SHA=$(git rev-parse --verify 'HEAD^{commit}')
+SOURCE_SHA="$ENGINE_SHA"
+bash bin/deliver local --evidence-mode candidate
+```
+
+Set `RUN_DIRECTORY` to the absolute recovery directory printed by the completed run and `OUTPUT_DIRECTORY` to a new absolute directory outside the entire run tree. Compare `delivery-config.json` with the reviewed profile, commits and assigned paths. Record its approved SHA-256 separately. The assigned paths make this hash specific to the run.
+
+```bash
+CONFIG_SHA256=$(sha256sum "$RUN_DIRECTORY/delivery-config.json" | cut -d ' ' -f 1)
+pins=(--source-sha "$SOURCE_SHA" --engine-sha "$ENGINE_SHA" --configuration-sha256 "$CONFIG_SHA256")
+python3 src/finalize-candidate.py create --run "$RUN_DIRECTORY" --output "$OUTPUT_DIRECTORY" "${pins[@]}"
+```
+
+To reauthenticate the saved local bundles, append `--public-key /absolute/trusted-key.pem` to `create`. Supply a key from outside the entire run tree whose fingerprint was independently approved during validation. Cosign checks each available bundle against the image digest, predicate type and recorded statement. Without this trust anchor, authenticity is `NOT_EXECUTED`. Local key verification covers neither hosted OIDC nor a live admission decision.
+
+Creation acquires the lifecycle lock, checks producer retirement, packages the original records and performs a bounded restore. It accepts candidate receipts up to seven days old. Missing source bindings, absent originals, mixed identities and incomplete retirement stop finalization. A zero exit confirms local package verification. Read `candidateOutcome` and `lifecycleOutcome` for the functional and supervisory decisions, including earlier failures and recovery attempts. `releaseReadiness` remains `NOT_EVALUATED` and publication `NOT_EXECUTED`.
+
+Set `ARCHIVE` to the resulting tarball. Record the verified archive SHA-256 outside the output directory and use that independent value as `ARCHIVE_SHA256` for subsequent checks. For restoration choose a fresh absolute directory.
+
+```bash
+python3 src/finalize-candidate.py verify --archive "$ARCHIVE" --archive-sha256 "$ARCHIVE_SHA256" "${pins[@]}"
+python3 src/finalize-candidate.py restore --archive "$ARCHIVE" --archive-sha256 "$ARCHIVE_SHA256" \
+  --output "$FRESH_RESTORE_DIRECTORY" "${pins[@]}"
+```
+
+Both commands verify the expected identities, outer hash, internal inventory and restored bytes. They report the recorded authenticity result. The package supports audit of one local delivery. Source bytes, image layers, scanner databases, caches, private keys and credentials stay outside it. Exact reexecution requires independently available inputs. The bounds are 256 MiB, 2,000 files, a 3 GiB reserve and 10,000 free inodes plus output growth. Review logs before any separately authorized transfer. Retire only confirmed inactive, owned copies after checking destination bytes and recovery. If publication fails, preserve the only necessary recovery copy with its owner, size and expiry. Remote custody remains pending.
 
 ## Current scope
 
@@ -111,7 +149,7 @@ See [current decisions and next increment](../../implementation/TODO.md#current-
 
 `GP_SOURCE_REPOSITORY` supplies the expected HTTPS source repository (default:
 this repository). `GP_VULNERABILITY_DB` selects an existing real Trivy DB; otherwise
-the publisher DB is downloaded. New scanner working data belongs to the run. User-supplied external inputs remain under caller control.
+the publisher DB is downloaded. The run sets its own `TRIVY_CACHE_DIR` and rejects an external `GP_VULNERABILITY_SNAPSHOT_ROOT`. User-supplied database inputs remain under caller control.
 
 Engine/service/policy/tooling/evidence/private paths are **derived internal paths**,
 recorded in `delivery-config.json`; symlinked roots are rejected. See the

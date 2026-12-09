@@ -33,6 +33,8 @@ and deferred manual measurement/calibration scope are not reopened.
 
 Review the three dependent M1 changes together. After owner acceptance, open the bounded M2 spike specified in the [M1–M3 plan](../docs/EN/maintainers/cloud-execution-plan.md#milestones-dependencies-and-small-stacks).
 
+M1 checks the original scan before attributing a vulnerability rejection, verifies and retires ordinary workflow test output, and requires completed collection and resource retirement before [candidate finalization](../docs/EN/legitimate-delivery.md#finalize-an-identified-local-candidate). Review PRs #84, #85 and #86 in order. The [stack report](https://github.com/tfm-goldenpath/golden-path-lab/pull/86) records exact CI and delivery revisions, including the rejected image. Release readiness, remote custody and human acceptance are pending.
+
 ### Completed quality increments and historical observations
 
 PR **#79 is merged** at `d52190240d9f44ef908cd6d3237b2a69ed531157`, including the live-monitor temporary-deletion fix. Its Node observations remain attached to their original revisions.

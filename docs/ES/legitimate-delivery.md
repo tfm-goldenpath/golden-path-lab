@@ -75,6 +75,8 @@ siendo contratos separados.
 | La misma entrega con `--evidence-mode candidate` | Candidato explícito | Originales en el directorio indicado, para finalizar la revisión exacta. La entrega por sí sola no produce ningún paquete. |
 | `bash bin/deliver quality --consumer PATH` | Desarrollo | Ejecuta el gate configurado, verifica los informes y retira su salida temporal. Sin configuración informa `NOT_EXECUTED`. |
 | `quality --consumer PATH --output DIR_NUEVO` | Salida funcional explícita | El llamante verifica con `quality --verify DIR_NUEVO` y retira después los informes. |
+| `python3 src/java-tests.py SERVICE DIR_NUEVO` o `make -C implementation test-java JAVA_TEST_OUTPUT=DIR_NUEVO` | Salida funcional explícita | Los informes de prueba quedan a cargo del llamante. Véase [recuperación de la prueba Java](java-consumer-quickstart.md#recuperacion-de-la-prueba-independiente). |
+| `make -C implementation test` o `test-workflows` | Desarrollo | Se verifican y retiran los informes de workflows. Con un destino nuevo explícito en `WORKFLOW_EVIDENCE` o `--output`, el llamante conserva y retira los informes. |
 | `make -C implementation smoke-env`, `demo`, `reference` | Desarrollo local | Resumen de ejecución y retirada. Los tres targets aceptan `LAB_RETENTION=campaign` para su protocolo histórico. |
 | Campañas, pares, manual, defensa, vulnerabilidades, flujo alojado por fases | Protocolo propio | Pueden conservar o publicar material. Están fuera del desarrollo efímero y del finalizador de entrega local. |
 
@@ -91,7 +93,43 @@ bash implementation/scripts/demo.sh local cleanup --recover "$RUN_DIRECTORY"
 bash implementation/scripts/smoke-environment.sh --recover "$RUN_DIRECTORY"
 ```
 
-La limpieza comprueba la identidad de la ejecución y rechaza recursos activos, ajenos o sustituidos. El diagnóstico puede contener datos privados. El modo candidato conserva sus originales para verificación explícita. Los recibos anteriores a M1 conservan su propio procedimiento de retirada.
+Si una ejecución supera la cuota de entradas, usa el mismo comando de recuperación. Inspecciona hasta 101.025 entradas y admite hasta 1.024 entradas nuevas y 64 MiB de crecimiento. Si la inspección no abarca el árbol, la recuperación también vigila los inodos y bloques libres del sistema de archivos. La actividad de otro proceso puede detenerla. Tras verificar la retirada de recursos, el modo desarrollo puede retirar el árbol propio y seguir informando de inventario incompleto. Un candidato con colección incompleta requiere una recuperación satisfactoria antes de finalizar. El directorio superior está reservado para metadatos del supervisor. Si contiene más de 128 entradas, la recuperación se detiene para inspección. Tras SIGKILL o la pérdida del host, recupera cuando estén disponibles el checkout original y el host. Un fallo persistente de almacenamiento al retirar los últimos recibos puede requerir inspección manual.
+
+La limpieza comprueba la identidad de la ejecución y rechaza recursos activos, ajenos o sustituidos. El diagnóstico puede contener datos privados. El modo candidato conserva sus originales para verificación explícita. Los siete días de elegibilidad para finalizar un candidato no eliminan sus originales. El operador los retira explícitamente tras la verificación, cuando la copia necesaria está asegurada. Los recibos anteriores a M1 conservan su propio procedimiento de retirada.
+
+## Finalizar un candidato local identificado
+
+La finalización comprueba la ejecución bajo bloqueo, incluida la retirada verificada de recursos, la colección y el cierre de productores. La verificación offline usa los registros de retirada incluidos en el paquete. Un fallo funcional sigue siendo auditable tras completar la retirada. Un fallo de limpieza pendiente exige recuperación previa.
+
+Selecciona el commit revisado del motor y ejecuta un candidato nuevo. Para un consumidor Node o Java independiente, registra su commit como `SOURCE_SHA`, comprueba el pin completo del motor y añade `--consumer "$CONSUMER"` al comando de entrega. Para quotes-node fijo, ambos commits corresponden al checkout del motor.
+
+```bash
+ENGINE_SHA=$(git rev-parse --verify 'HEAD^{commit}')
+SOURCE_SHA="$ENGINE_SHA"
+bash bin/deliver local --evidence-mode candidate
+```
+
+Asigna a `RUN_DIRECTORY` la ruta absoluta de recuperación que imprime la ejecución terminada. Elige para `OUTPUT_DIRECTORY` una ruta absoluta nueva fuera de todo el árbol de la ejecución. Compara `delivery-config.json` con el perfil revisado, los commits y las rutas asignadas. Registra por separado el SHA-256 aprobado. Las rutas hacen que ese hash sea propio de esta ejecución.
+
+```bash
+CONFIG_SHA256=$(sha256sum "$RUN_DIRECTORY/delivery-config.json" | cut -d ' ' -f 1)
+pins=(--source-sha "$SOURCE_SHA" --engine-sha "$ENGINE_SHA" --configuration-sha256 "$CONFIG_SHA256")
+python3 src/finalize-candidate.py create --run "$RUN_DIRECTORY" --output "$OUTPUT_DIRECTORY" "${pins[@]}"
+```
+
+Para volver a autenticar los bundles locales, añade `--public-key /ruta/absoluta/clave-confiable.pem` a `create`. La clave debe estar fuera de todo el árbol de ejecución y su huella debe haberse aprobado de forma independiente durante la validación. Cosign comprueba cada bundle disponible contra el digest de imagen, el tipo de predicado y el statement registrado. Sin esa ancla, autenticidad queda en `NOT_EXECUTED`. La confianza local tiene un alcance distinto de OIDC alojado y de una decisión de admisión en vivo.
+
+La creación adquiere el bloqueo de la ejecución, confirma el cierre de productores, empaqueta los registros originales y prueba una restauración acotada. Admite recibos de candidato de hasta siete días. La ausencia de vínculos de fuente u originales, las identidades mezcladas y la retirada incompleta detienen la finalización. Una salida cero confirma la verificación local del paquete. Consulta `candidateOutcome` y `lifecycleOutcome` para conocer los resultados funcional y de supervisión, incluidos los fallos iniciales y los intentos de recuperación. `releaseReadiness` queda en `NOT_EVALUATED` y publicación en `NOT_EXECUTED`.
+
+Asigna a `ARCHIVE` el tarball generado. Guarda el SHA-256 verificado fuera de su directorio y usa ese valor independiente como `ARCHIVE_SHA256` para comprobaciones posteriores. Elige una ruta absoluta nueva para restaurar.
+
+```bash
+python3 src/finalize-candidate.py verify --archive "$ARCHIVE" --archive-sha256 "$ARCHIVE_SHA256" "${pins[@]}"
+python3 src/finalize-candidate.py restore --archive "$ARCHIVE" --archive-sha256 "$ARCHIVE_SHA256" \
+  --output "$FRESH_RESTORE_DIRECTORY" "${pins[@]}"
+```
+
+Ambos comandos comprueban identidades esperadas, hash exterior, inventario interno y bytes restaurados. Informan de la autenticidad registrada. El paquete permite auditar una entrega local. Quedan fuera los bytes de fuente, capas de imagen, bases del escáner, cachés, claves privadas y credenciales. Para repetir exactamente la entrega harían falta entradas disponibles por separado. Los límites son 256 MiB, 2.000 archivos, reserva de 3 GiB y 10.000 inodos libres más el crecimiento de salida. Revisa los logs antes de una transferencia autorizada por separado. Retira solo copias propias e inactivas tras verificar bytes de destino y recuperación. Si falla la publicación, conserva la única copia necesaria con responsable, tamaño y caducidad. La custodia remota sigue pendiente.
 
 ## Alcance actual
 
@@ -110,7 +148,7 @@ validan sus revisiones registradas, no un checkout posterior. Véanse
 
 `GP_SOURCE_REPOSITORY` indica el repositorio HTTPS esperado (por defecto este).
 `GP_VULNERABILITY_DB` selecciona una DB Trivy real existente; en otro caso se descarga
-la del publicador. Los datos de escaneo nuevos se ubican bajo la raíz de la ejecución. Las entradas externas que suministra el usuario siguen bajo su control.
+la del publicador. La ejecución fija su propio `TRIVY_CACHE_DIR` y rechaza un `GP_VULNERABILITY_SNAPSHOT_ROOT` externo. Las bases de datos aportadas por el usuario siguen bajo su control.
 
 Rutas de motor/servicio/políticas/tooling/evidencias/privados son **rutas internas
 derivadas**, registradas en `delivery-config.json`; se rechazan raíces con symlinks.
