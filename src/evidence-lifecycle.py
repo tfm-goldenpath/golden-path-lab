@@ -8,7 +8,6 @@ runner, not a sandbox for malicious code running as the same operating-system us
 import argparse
 import ctypes
 import datetime as dt
-import errno
 import fcntl
 import json
 import itertools
@@ -29,7 +28,12 @@ MAX_BYTES = 8 * 1024**3
 MAX_DATA_BYTES = 12 * 1024**3
 MAX_ENTRIES = 100000
 MAX_RECOVERY_GROWTH = 64 * 1024**2
+MAX_RECOVERY_ENTRIES = 1024
 MAX_LOG_BYTES = 16 * 1024**2
+
+
+class RecoveryInspectionLimit(ValueError):
+    """Resources can be retired independently of an incomplete quota census."""
 
 
 def now():
@@ -121,23 +125,57 @@ def create(parent, kind, mode):
     return receipt
 
 
-def sizes(root, *, log_baseline=None, capture_logs=None):
+def tree_entries(root):
+    """Stream entries without materializing an arbitrarily large directory."""
+    frames = []
+    def enter(path, descriptor):
+        try:
+            frames.append((path, descriptor, os.scandir(descriptor)))
+        except BaseException:
+            os.close(descriptor)
+            raise
+    enter(root, os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW))
+    try:
+        while frames:
+            current, descriptor, entries = frames[-1]
+            try:
+                entry = next(entries)
+            except StopIteration:
+                entries.close(); os.close(descriptor); frames.pop()
+                continue
+            try:
+                info = os.stat(entry.name, dir_fd=descriptor, follow_symlinks=False)
+            except FileNotFoundError:
+                continue
+            path = current / entry.name
+            yield path, info
+            if stat.S_ISDIR(info.st_mode):
+                if len(frames) >= 128:
+                    raise ValueError('Lifecycle directory depth limit exceeded')
+                try:
+                    child = os.open(entry.name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=descriptor)
+                except FileNotFoundError:
+                    continue
+                enter(path, child)
+    finally:
+        for _, descriptor, entries in reversed(frames):
+            entries.close(); os.close(descriptor)
+
+
+def sizes(root, *, log_baseline=None, capture_logs=None, census=None):
     """Never traverse directory links or special files; disappearing children are normal."""
     root = canonical(root)
     scratch = data = entries = 0
-    def traversal_error(error):
-        if error.errno != errno.ENOENT:
-            raise error
-    for current, dirs, files, directory_fd in os.fwalk(root, follow_symlinks=False, onerror=traversal_error):
-        for name in dirs + files:
-            path = Path(current) / name
-            try:
-                info = os.stat(name, dir_fd=directory_fd, follow_symlinks=False)
-            except FileNotFoundError:
-                continue
+    limit = MAX_ENTRIES if census is None else MAX_ENTRIES + MAX_RECOVERY_ENTRIES
+    stream = tree_entries(root)
+    try:
+        for path, info in stream:
             entries += 1
-            if entries > MAX_ENTRIES:
-                raise ValueError('Lifecycle entry limit exceeded')
+            if entries > limit:
+                if census is None:
+                    raise ValueError('Lifecycle entry limit exceeded')
+                census['complete'] = False
+                break
             if stat.S_ISREG(info.st_mode):
                 if path.suffix == '.log':
                     relative = str(path.relative_to(root))
@@ -155,6 +193,13 @@ def sizes(root, *, log_baseline=None, capture_logs=None):
                     scratch += info.st_size
             elif not (stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)):
                 raise ValueError('Special file in lifecycle output')
+        else:
+            if census is not None:
+                census['complete'] = True
+    finally:
+        stream.close()
+    if census is not None:
+        census['entries'] = entries
     return scratch, data
 
 
@@ -274,20 +319,48 @@ def retire_adopted():
 def recovery_baseline(receipt):
     # Called under the exclusive run lock, after dead-producer verification.
     # A previous quota failure must not make its own cleanup impossible.
-    logs = {}
-    scratch, data = sizes(receipt['rootDirectory'], capture_logs=logs)
-    return {'scratch': scratch, 'data': data, 'logs': logs,
-            'exceeded': scratch > receipt['maxBytes'] or data > receipt['maxDataBytes']
-                        or any(size > MAX_LOG_BYTES for size in logs.values())}
+    if inspect(receipt['stateDirectory']) != receipt:
+        raise ValueError('Lifecycle changed before recovery')
+    logs, census = {}, {}
+    scratch, data = sizes(receipt['rootDirectory'], capture_logs=logs, census=census)
+    baseline = {'scratch': scratch, 'data': data, 'logs': logs, **census,
+                'exceeded': scratch > receipt['maxBytes'] or data > receipt['maxDataBytes']
+                            or census['entries'] > MAX_ENTRIES or any(size > MAX_LOG_BYTES for size in logs.values())}
+    if not census['complete']:
+        # A saturated prefix cannot account for new files elsewhere in the tree.
+        # Bound net filesystem pressure too; other processes may contribute, so
+        # this is a conservative interruption, never attribution or quota proof.
+        baseline['filesystem'] = available_capacity(receipt['rootDirectory'])
+    return baseline
 
 
-def check_limits(receipt, baseline=None):
+def available_capacity(root):
+    capacity = os.statvfs(root)
+    return {'bytes': capacity.f_bavail * capacity.f_frsize, 'entries': capacity.f_favail}
+
+
+def check_limits(receipt, baseline=None, *, final=False):
     if inspect(receipt['stateDirectory']) != receipt:
         raise ValueError('Lifecycle receipt changed during execution')
-    scratch, data = sizes(receipt['rootDirectory'], log_baseline=baseline['logs'] if baseline else None)
+    if baseline is not None and not baseline['complete']:
+        capacity = available_capacity(receipt['rootDirectory'])
+        for key, limit in (('bytes', MAX_RECOVERY_GROWTH), ('entries', MAX_RECOVERY_ENTRIES)):
+            if baseline['filesystem'][key] - capacity[key] > limit:
+                raise ValueError('Filesystem recovery pressure limit exceeded (' + key
+                                 + '); external activity may contribute')
+    census = {} if baseline is not None else None
+    scratch, data = sizes(receipt['rootDirectory'], log_baseline=baseline['logs'] if baseline else None, census=census)
     if baseline is not None:
         if max(0, scratch-baseline['scratch']) + max(0, data-baseline['data']) > MAX_RECOVERY_GROWTH:
             raise ValueError('Lifecycle recovery growth limit exceeded')
+        if not census['complete']:
+            if final or baseline['complete']:
+                raise RecoveryInspectionLimit('Lifecycle recovery entry inspection limit exceeded; quota compliance is unconfirmed')
+            # A pre-existing saturated prefix must not prevent the owned cleanup
+            # command from running. It never establishes quota compliance.
+            return
+        if census['entries'] - baseline['entries'] > MAX_RECOVERY_ENTRIES:
+            raise ValueError('Lifecycle recovery entry growth limit exceeded')
     elif scratch > receipt['maxBytes'] or data > receipt['maxDataBytes']:
         raise ValueError('Lifecycle byte limit exceeded')
 
@@ -419,7 +492,7 @@ def run(receipt, command, lock_fd, recovery=False):
             write_new(retired, {'schema': 'evidence-producers-retired/v1', 'finishedAt': iso(now())})
         # A short producer may finish between monitoring samples. Its final bytes
         # and root identity must satisfy the same limits before any retirement.
-        check_limits(receipt, baseline)
+        check_limits(receipt, baseline, final=True)
         if failure:
             print('ERROR: ' + failure, file=sys.stderr)
             code = code or (128 + interrupted[0] if interrupted else 1)
@@ -447,13 +520,29 @@ def run(receipt, command, lock_fd, recovery=False):
             final = {}
         code = process.returncode or 1
         if code < 0:code = 128 - code
+        error_text = str(error)
+        if failure and failure not in error_text:
+            error_text = failure + '; ' + error_text
         summary = {'schema': 'evidence-lifecycle-summary/v1', 'runId': receipt['runId'],
                           'mode': receipt['mode'], 'exitStatus': code,
                           'functionalExitStatus': final.get('functionalExitStatus', final.get('exitStatus')),
                           'cleanupStatus': final.get('cleanupStatus'),
                           'retentionStatus': 1, 'retained': True,
-                          'recoveryDirectory': receipt['stateDirectory'], 'error': str(error),
+                          'recoveryDirectory': receipt['stateDirectory'], 'error': error_text,
                           'diagnosticExpiresAt': receipt['diagnosticExpiresAt']}
+        if (recovery and isinstance(error, RecoveryInspectionLimit) and not baseline['complete']
+                and receipt['mode'] == 'development'):
+            # Collection/quota failure is not permission to keep safe, owned
+            # garbage forever. After the child and descendants are closed, the
+            # shared retirement proof permits fd-based removal without an
+            # unbounded pre-deletion inventory. Preserve ERROR in the summary.
+            try:
+                inactive_producers(receipt)
+                retire(receipt)
+                summary['retained'] = False
+                summary.pop('recoveryDirectory', None)
+            except (OSError, ValueError, KeyError) as retirement_error:
+                summary['error'] += '; retirement blocked: ' + str(retirement_error)
         try:
             publish(summary)
         except (OSError, ValueError) as publication_error:
