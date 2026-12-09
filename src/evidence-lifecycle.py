@@ -62,7 +62,7 @@ def canonical(path):
 
 
 def regular_json(path, limit=1024**2):
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as stream:
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
         st = os.fstat(stream.fileno())
         if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_size > limit:
             raise ValueError('Unsafe or oversized lifecycle JSON')
@@ -172,12 +172,19 @@ def lock(root):
 
 
 def retirement_ready(receipt):
+    if inspect(receipt['stateDirectory']) != receipt:
+        raise ValueError('Lifecycle changed before resource-retirement verification')
     state = Path(receipt['stateDirectory'])
-    marker = (state / '.resources-retired').lstat()
-    if not stat.S_ISREG(marker.st_mode) or marker.st_nlink != 1:
-        raise ValueError('Missing safe resource-retirement receipt')
+    marker_path = state / '.resources-retired'
+    marker = marker_path.lstat()
+    with os.fdopen(os.open(marker_path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as stream:
+        opened = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1 or opened.st_uid != os.getuid()
+                or (opened.st_dev, opened.st_ino) != (marker.st_dev, marker.st_ino)
+                or opened.st_size != 0):
+            raise ValueError('Missing safe resource-retirement receipt')
     final = regular_json(state / 'finalization.json')
-    if final.get('cleanupStatus') != 0 or final.get('retentionStatus') != 0:
+    if any(type(final.get(key)) is not int or final[key] != 0 for key in ('cleanupStatus', 'retentionStatus')):
         raise ValueError('Collection or resource retirement is incomplete')
     return final
 

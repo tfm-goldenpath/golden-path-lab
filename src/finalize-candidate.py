@@ -50,7 +50,7 @@ BUNDLES = [('image', 'signature', 'https://sigstore.dev/cosign/sign/v1'),
 PUBLIC_FILES = {
     'result.json', 'delivery-steps.json', 'delivery-config.json', 'source-inputs.json',
     'consumer-binding.json', 'consumer-config.json', 'consumer-inputs.json', 'engine-inputs.json',
-    'finalization.json', 'lifecycle-summary.json', 'run.log', 'versions.txt', 'tools-lock.json',
+    'finalization.json', 'lifecycle-summary.json', '.resources-retired', 'run.log', 'versions.txt', 'tools-lock.json',
     'tool-versions.txt', 'unit-tests.log', 'java-tests.json', 'workflow-policy.json',
     'java-build-artifacts.json', 'java-test-exit.txt', 'java-test-errors.json', 'java-test-container.json', 'process-state.json',
     'manifest-policy.json', 'vulnerability-policy.json', 'vulnerability-policy-exit.txt',
@@ -219,6 +219,10 @@ def validate_material(files, expected):
     final = required('finalization.json')
     if final.get('schema') != 'legitimate-delivery-finalization/v1' or final.get('status') not in ('PASS', 'ERROR') or any(type(final.get(k)) is not int for k in ('exitStatus', 'cleanupStatus', 'retentionStatus')):
         fail('Missing completed finalization')
+    if files.get('.resources-retired') != b'':
+        fail('Missing safe resource-retirement original')
+    if final['cleanupStatus'] != 0 or final['retentionStatus'] != 0:
+        fail('Collection or resource retirement is incomplete')
     steps = required('delivery-steps.json')
     if list(steps) != STAGES or result.get('stages') != steps:
         fail('Incomplete or mixed stage inventory')
@@ -451,7 +455,10 @@ def receipt(run):
         fail('Missing candidate producer supervision')
     obj(read(Path(value['rootDirectory'])/'producer.json', 65536))
     _lifecycle.inactive_producers(value)
-    return {'schema': value['schema'], 'mode': 'candidate', 'runId': run.name, 'startedAt': value['startedAt']}
+    _lifecycle.retirement_ready(value)
+    marker = (run/'.resources-retired').lstat()
+    return {'schema': value['schema'], 'mode': 'candidate', 'runId': run.name, 'startedAt': value['startedAt'],
+            'retirementMarker': {'device': marker.st_dev, 'inode': marker.st_ino, 'mtimeNs': marker.st_mtime_ns}}
 
 
 def check_capacity(parent, growth):
@@ -554,6 +561,9 @@ def inspect_restored(root, expected):
         fail('Mixed restored candidate outcome')
     if manifest.get('run', {}).get('runId') != run.name or manifest.get('lifecycleOutcome') != lifecycle_outcome(files, run.name):
         fail('Mixed restored supervisor outcome')
+    marker = manifest['run'].get('retirementMarker', {})
+    if set(marker) != {'device', 'inode', 'mtimeNs'} or any(type(value) is not int or value < 0 for value in marker.values()):
+        fail('Missing original resource-retirement marker identity')
     return manifest
 
 

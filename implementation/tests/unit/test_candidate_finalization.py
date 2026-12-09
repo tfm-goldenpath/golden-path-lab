@@ -54,6 +54,7 @@ class CandidateTests(unittest.TestCase):
         (self.run_root/'producer.json').write_bytes(encoded({'owner':self.receipt['owner'],'processGroup':2147483647}))
         (self.run_root/'producers-retired.json').write_bytes(encoded({'schema':'evidence-producers-retired/v1','finishedAt':dt.datetime.now(dt.timezone.utc).isoformat()}))
         self.put('evidence-lifecycle.json', self.receipt)
+        (self.run/'.resources-retired').touch()
         self.put('delivery-config.json', self.config)
         self.put('source-inputs.json', {'sha256':self.snapshot,'files':self.inputs})
         self.put('run.log', b'Synthetic fixture: environment unavailable, delivery not completed.\n')
@@ -96,6 +97,53 @@ class CandidateTests(unittest.TestCase):
 
     def archive(self):
         return self.root/'output'/(self.run.name+'.tar.gz')
+
+    def test_pending_or_unsafe_resource_retirement_blocks_before_output(self):
+        marker=self.run/'.resources-retired'
+        marker.unlink()
+        with self.assertRaises((ValueError,OSError)):self.create()
+        self.assertFalse((self.root/'output').exists())
+        for kind in ('symlink','hardlink','directory','fifo','nonempty'):
+            target=self.root/'unrelated-marker';target.write_bytes(b'')
+            if kind=='symlink':marker.symlink_to(target)
+            elif kind=='hardlink':os.link(target,marker)
+            elif kind=='directory':marker.mkdir()
+            elif kind=='fifo':os.mkfifo(marker)
+            else:marker.write_text('unbound marker')
+            with self.subTest(kind=kind), self.assertRaises((ValueError,OSError)):self.create()
+            self.assertFalse((self.root/'output').exists())
+            self.assertEqual(target.read_bytes(),b'')
+            marker.rmdir() if kind=='directory' else marker.unlink()
+
+    def test_incomplete_cleanup_or_collection_blocks_live_and_offline_finalization(self):
+        for field in ('cleanupStatus','retentionStatus'):
+            final=json.loads((self.run/'finalization.json').read_text());final[field]=1;self.put('finalization.json',final)
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError,'incomplete'):
+                self.create()
+            self.assertFalse((self.root/'output').exists())
+            with self.assertRaisesRegex(ValueError,'incomplete'):C.validate_material(C.originals(self.run),self.expected)
+            final[field]=0;self.put('finalization.json',final)
+
+    def test_retirement_marker_is_required_offline_without_original_docker(self):
+        report=self.create();archive=self.archive()
+        shutil.rmtree(self.run_root)
+        destination=self.root/'offline-restored'
+        with patch.object(C._lifecycle,'retirement_ready',side_effect=AssertionError('offline must not inspect live resources')):
+            C.restore_bytes(archive,destination,report['archiveSha256'])
+            manifest=C.inspect_restored(destination,self.expected)
+            self.assertEqual(manifest['candidateOutcome'],'ERROR')
+        files={name:(destination/self.run.name/name).read_bytes() for name in manifest['originals']}
+        self.assertEqual(files.pop('.resources-retired'),b'')
+        with self.assertRaisesRegex(ValueError,'retirement'):C.validate_material(files,self.expected)
+
+    def test_replaced_retirement_marker_identity_blocks_completion(self):
+        actual=C.write_package
+        def mutate(*args):
+            actual(*args)
+            marker=self.run/'.resources-retired';marker.rename(self.root/'old-marker');marker.touch()
+        with patch.object(C,'write_package',mutate), self.assertRaisesRegex(ValueError,'Originals changed'):
+            self.create()
+        self.assertFalse((self.root/'output/verification.json').exists())
 
     def producer_result(self, exit_status, cleanup_status):
         self.put('state.json', {'profile':'delivery-v1','sourceRepository':self.config['source']['repository'],
@@ -285,7 +333,7 @@ class CandidateTests(unittest.TestCase):
         for name in ('run.log','result.json','delivery-config.json','source-inputs.json','finalization.json','lifecycle-summary.json'):
             with self.subTest(name=name):
                 file=self.run/name;data=file.read_bytes();file.unlink()
-                with self.assertRaises((ValueError,KeyError)): self.create()
+                with self.assertRaises((ValueError,KeyError,OSError)): self.create()
                 file.write_bytes(data)
 
     def test_producer_origin_and_retirement_must_be_confirmed(self):
