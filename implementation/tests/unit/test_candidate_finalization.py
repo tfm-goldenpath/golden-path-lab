@@ -192,7 +192,7 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(json.loads((dest/self.run.name/'finalization.json').read_text())['status'],'PASS')
         for name in ('lifecycle-recovery-'+'a'*32+'.json',):
             saved=(self.run/name).read_bytes();(self.run/name).unlink()
-            with self.assertRaisesRegex(ValueError,'False successful finalization'):C.validate_material(C.originals(self.run),self.expected)
+            with self.assertRaisesRegex(ValueError,'Incomplete supervisor retirement'):C.validate_material(C.originals(self.run),self.expected)
             (self.run/name).write_bytes(saved)
         initial_value=json.loads(initial);initial_value['functionalExitStatus']=1;self.put('lifecycle-summary.json',initial_value)
         with self.assertRaisesRegex(ValueError,'False successful finalization'):C.validate_material(C.originals(self.run),self.expected)
@@ -448,7 +448,10 @@ class CandidateTests(unittest.TestCase):
         summary=json.loads((self.run/'lifecycle-summary.json').read_text())
         summary.update(exitStatus=1,retentionStatus=1,error='Synthetic outer limit failure')
         self.put('lifecycle-summary.json',summary)
-        recovery={**summary,'operation':'recovery','originalSummary':'lifecycle-summary.json','exitStatus':0,'retentionStatus':0}
+        with self.assertRaisesRegex(ValueError,'supervisor retirement'):
+            self.create()
+        self.assertFalse((self.root/'output').exists())
+        recovery={**summary,'finishedAt':dt.datetime.now(dt.timezone.utc).isoformat(),'operation':'recovery','originalSummary':'lifecycle-summary.json','exitStatus':0,'retentionStatus':0}
         self.put('lifecycle-recovery-'+'a'*32+'.json',recovery)
         report=self.create()
         self.assertEqual(report['candidateOutcome'],'PASS')

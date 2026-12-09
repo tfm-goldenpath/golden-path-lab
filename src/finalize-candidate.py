@@ -398,6 +398,7 @@ def lifecycle_outcome(files, run_id=None):
     initial = obj(files[names[0]])
     run_id = run_id or initial.get('runId')
     outcome = 'PASS'
+    retirement = []
     for name in names:
         value = obj(files[name])
         if (value.get('schema') != 'evidence-lifecycle-summary/v1' or value.get('mode') != 'candidate'
@@ -409,10 +410,15 @@ def lifecycle_outcome(files, run_id=None):
             fail('Invalid recovery outcome association')
         if name == 'lifecycle-summary.json' and value.get('operation') == 'recovery':
             fail('Recovery cannot reconstruct the original supervisor outcome')
-        if stamp(value['finishedAt']) > time.time() + 60:
-            fail('Future-dated supervisor outcome')
+        finished = stamp(value['finishedAt'])
+        if finished > time.time() + 60 or finished < stamp(initial['finishedAt']):
+            fail('Invalid supervisor completion time')
+        retirement.append((finished, value.get('cleanupStatus') == 0 and value['retentionStatus'] == 0))
         if value['exitStatus'] != 0 or value['retentionStatus'] != 0 or value.get('cleanupStatus') != 0 or value.get('functionalExitStatus') != 0:
             outcome = 'ERROR'
+    latest = max(finished for finished, _ in retirement)
+    if not all(complete for finished, complete in retirement if finished == latest):
+        fail('Incomplete supervisor retirement or collection; recover the candidate first')
     return outcome
 
 
