@@ -2,7 +2,7 @@
 
 [English](../../EN/maintainers/cloud-execution-plan.md) · [Decisiones actuales](../../../implementation/TODO.md#current-decisions-and-actions) · [Mapa del repositorio](../../EN/maintainers/repository-map.md)
 
-M0 se fusionó en `42b7faa` (PR #83). El stack autorizado M1 implementa la conservación por capas. La matriz vigente de entradas y modos está en [modos y retirada](../legitimate-delivery.md#interpretar-conservar-y-retirar). La aceptación humana de M1 sigue pendiente. La inspección y el plan originales se conservan a continuación.
+M1 se integró mediante las PR #84–86 en `1c76f81`. El propietario autorizó iniciar M2. El 9 de diciembre de 2026, M2.1 comprobó que Kyverno 1.20.0 carece de un selector para la declaración firmada original fijada por la preparación confiable. M2 se detiene en la puerta A, pendiente de revisión. [Decisión y matriz de M2.1](kyverno-cel-migration.md#m2-1) · [Modos y retirada](../legitimate-delivery.md#interpretar-conservar-y-retirar).
 
 El job requerido `tests` selecciona el perfil documental solo si la comparación exacta contiene exclusivamente guías. Código, configuración, cambios mixtos o una comparación desconocida ejecutan la suite completa. El CI ordinario verifica los informes, registra el SHA evaluado y no sube artefactos. GitHub retiene los logs según la configuración del repositorio. Para validar una única entrega local de desarrollo en el devcontainer fijado de Actions, selecciona el propósito explícito siguiente. La opción de campaña conserva el comportamiento histórico.
 
@@ -10,7 +10,7 @@ El job requerido `tests` selecciona el perfil documental solo si la comparación
 gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=development
 ```
 
-Orden de revisión · [M1.1 #84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84) → [M1.2 #85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) → [M1.3 #86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86).
+Cambios de M1 integrados por orden de dependencia · [M1.1 #84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84) → [M1.2 #85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) → [M1.3 #86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86).
 
 ## Base inspeccionada y reconciliación
 
