@@ -58,7 +58,7 @@ bash implementation/tests/integration/experimental-controller-trial.sh --retirem
 
 El ensayo independiente de retirada interrumpe el controlador instalado antes de autorizar un workload, desconecta únicamente a ese proceso de Docker durante la limpieza y ejecuta la recuperación ordinaria de M1. Comprueba el resultado de la señal, las dos limpiezas, la desaparición de cada contenedor y volumen identificados por recibo y la retirada del directorio privado.
 
-La política de vulnerabilidades rechazó la plantilla Node independiente original en el primer ensayo. En la repetición de CI se crea un segundo commit del consumidor aplicando las cinco versiones Alpine revisadas que ya usa el servicio fijo con el mismo digest base. Reproduce esa variante con `bash implementation/tests/integration/experimental-envelope-admission.sh --profile node --apply-reviewed-alpine-fixes`. Con `--profile node` se ejecuta la plantilla original. Ambas variantes deben superar los mismos siete controles y emitir sus firmas para la imagen real.
+La política de vulnerabilidades rechazó la plantilla Node independiente original. La captura de fuente también rechazó un cambio aplicado únicamente al Dockerfile del consumidor porque el perfil exige que coincida con la plantilla del motor fijado. La plantilla Node candidata aplica las mismas cinco versiones Alpine revisadas para la misma base de quotes-node. Los consumidores inicializados con este motor reciben la corrección. Al fijar un consumidor existente a este candidato, copia el Dockerfile de la plantilla y registra ambos cambios en Git antes de la entrega. El perfil sigue exigiendo correspondencia exacta, siete controles y firmas de la imagen real.
 
 | Ámbito | Oráculo |
 | --- | --- |
@@ -73,6 +73,8 @@ Cada `ACCEPT` o `POLICY_REJECTED` debe identificar la petición y el componente 
 El presupuesto prevé un solo clúster activo. M1 reserva 3 GiB y estima 5 GiB de Docker para Node, 7 GiB para Java y 2/4 GiB respectivamente para el escáner. Como estimación de planificación, reserva 1 GiB adicional para el controlador y los blobs clásicos. Al medir espacio libre, cuenta una sola vez cada filesystem compartido. Siguen activos los límites de tiempo y cuota de M1.
 
 El índice firmado oficial lleva la etiqueta v0.15.1. El binario Linux AMD64 de esa imagen declara la versión de módulo `v0.15.1+dirty` y el commit `cc75baab1d34d3bae47bde7bd934bf79e5ca3afc`. El instalador compara el log de arranque y el ID de la imagen en ejecución con esa identidad. La reproducibilidad desde fuentes requeriría su propia prueba.
+
+La instalación y retirada explícita del controlador fijado en Kubernetes 1.35.8 terminó con cero recursos del controlador. En el producto fijo, el candidato `89998ccd` cumplió 50 de 51 expectativas. Una petición legítima de prueba se aceptó cuando ya había cero endpoints listos. La matriz actual registra ese intervalo de drenaje por separado y comprueba la desaparición de todos los Pods y endpoints que sirven el webhook antes de probar la caída total. La construcción Java recibió HTTP 503 del snapshot firmado de Ubuntu antes de llegar a admisión. [Instalación y retirada](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48510242126) · [Observaciones de compatibilidad](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48512026769) · [Candidato actual y resultados](https://github.com/tfm-goldenpath/golden-path-lab/pull/90).
 
 ## Investigación histórica — noviembre de 2026
 

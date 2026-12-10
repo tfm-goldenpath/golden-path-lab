@@ -20,28 +20,7 @@ def git(root, *args):
                                    text=True).strip()
 
 
-def apply_reviewed_alpine_fixes(dockerfile):
-    # Reuse the reviewed fixed-service versions. Copy only the allowlisted
-    # package/version tokens, never execute a command taken from another file.
-    reference = (ENGINE / 'implementation/services/quotes-node/Dockerfile').read_text()
-    consumer = dockerfile.read_text()
-    base = re.compile(r'^ARG NODE_IMAGE=node:24\.[^\n]+@sha256:[a-f0-9]{64}$', re.M)
-    if not base.search(consumer) or not base.search(reference) or base.search(reference)[0] != base.search(consumer)[0]:
-        raise ValueError('Reviewed fixes require the identical Alpine base digest')
-    packages = []
-    for name in ('busybox', 'busybox-binsh', 'ssl_client', 'libcrypto3', 'libssl3'):
-        pins = re.findall(r'(?<![A-Za-z0-9_-])' + name + r'=([0-9A-Za-z.+_-]+)', reference)
-        if len(pins) != 1:
-            raise ValueError('Missing or ambiguous reviewed package pin for ' + name)
-        packages.append(name + '=' + pins[0])
-    stage = 'FROM ${NODE_IMAGE}\n'
-    if consumer.count(stage) != 1 or 'apk add' in consumer:
-        raise ValueError('Independent fixture already contains a different Alpine update')
-    dockerfile.write_text(consumer.replace(stage, stage + 'RUN apk add --no-cache --upgrade ' + ' '.join(packages) + '\n'))
-    return packages
-
-
-def prepare(profile, work, sha, apply_fixes):
+def prepare(profile, work, sha):
     origin = git(ENGINE, 'config', '--get', 'remote.origin.url')
     if profile == 'fixed' and origin in (ORIGIN, ORIGIN + '.git'):
         return
@@ -55,13 +34,6 @@ def prepare(profile, work, sha, apply_fixes):
     git(consumer, 'add', '--', '.')
     git(consumer, '-c', 'user.name=Local validation fixture', '-c', 'user.email=fixture@example.invalid',
         '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', 'Initialize ' + profile + ' validation fixture')
-    if apply_fixes:
-        pins = apply_reviewed_alpine_fixes(consumer / 'service/Dockerfile')
-        git(consumer, 'add', '--', 'service/Dockerfile')
-        git(consumer, '-c', 'user.name=Local validation fixture', '-c', 'user.email=fixture@example.invalid',
-            '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', 'Apply the reviewed fixed-service Alpine pins')
-        return pins
-
 
 
 def supervise(profile, work, report):
@@ -161,11 +133,7 @@ def report_ci(note):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('profile', choices=('fixed', 'node', 'java'))
-    parser.add_argument('--apply-reviewed-alpine-fixes', action='store_true')
-    options = parser.parse_args()
-    profile = options.profile
-    if options.apply_reviewed_alpine_fixes and profile != 'node':
-        parser.error('Reviewed Alpine fixes are limited to the independent Node fixture')
+    profile = parser.parse_args().profile
     report = {'schema': 'experimental-envelope-profile/v1', 'profile': profile,
               'engineSha': None, 'matrixStarted': False, 'lifecycle': None}
     status = 1
@@ -179,10 +147,8 @@ def main():
             if not re.fullmatch('[a-f0-9]{40}', sha):
                 raise ValueError('A full engine commit is required')
             report['engineSha'] = sha
-            pins = prepare(profile, work, sha, options.apply_reviewed_alpine_fixes)
-            report['fixture'] = 'independent-node-reviewed-alpine-fixes' if pins else profile
-            if pins:
-                report['alpinePins'] = pins
+            prepare(profile, work, sha)
+            report['fixture'] = profile
             status = supervise(profile, work, report)
             report['matrixStarted'] = (work / 'matrix-started').is_file()
             receipt = report['lifecycle']

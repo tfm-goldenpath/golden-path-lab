@@ -37,8 +37,16 @@ class ControllerFixture:
             return copy.deepcopy(obj)
         if resource == 'service':
             return {'metadata':{**self.meta,'uid':'service-uid'}, 'spec':{'selector':{'controller':'fixture'}}}
+        if resource == 'replicasets':
+            return {'items':[{'metadata':{'uid':'rs-uid','ownerReferences':[{'controller':True,'kind':'Deployment','uid':'controller-uid'}]}}]}
+        if resource == 'pods':
+            pod = {'metadata':{'uid':'pod-uid','labels':{'controller':'fixture'},'ownerReferences':[
+                {'controller':True,'kind':'ReplicaSet','uid':'rs-uid'}]}}
+            if getattr(self,'terminating',False):
+                pod['metadata']['deletionTimestamp'] = 'now'
+            return {'items':[pod] if self.spec['replicas'] or getattr(self,'terminating',False) else []}
         if resource == 'endpointslices.discovery.k8s.io':
-            return {'items':[{'endpoints':[{'conditions':{'ready':bool(self.spec['replicas'])}}]}]}
+            return {'items':[{'endpoints':[{'conditions':{'ready':True}}] if self.spec['replicas'] else []}]}
         raise AssertionError(resource)
 
     def k(self, *args):
@@ -71,6 +79,35 @@ class ResilienceTests(unittest.TestCase):
         self.assertFalse(check(prefix + url + refusal.replace('10.96.5.2','10.96.5.3')))
         self.assertFalse(check(prefix.replace('policy.sigstore.dev','other') + url + refusal))
         self.assertFalse(check(prefix + url + 'context deadline exceeded'))
+
+    def test_zero_endpoint_drain_waits_for_terminating_pod_before_total_outage(self):
+        matrix = ControllerFixture()
+        phases = []
+        def drain():
+            matrix.terminating = True
+            phases.append('draining')
+        def finish(_):
+            phases.append('waited-for-pod-uid')
+            matrix.terminating = False
+        with patch.object(resilience.time,'sleep',side_effect=finish):
+            with resilience.stopped_controller(matrix, drain):
+                self.assertEqual(matrix.get('pods')['items'], [])
+                phases.append('stopped')
+        self.assertEqual(phases,['draining','waited-for-pod-uid','stopped'])
+        self.assertEqual(matrix.patches,[0,1])
+
+    def test_service_selector_cannot_adopt_foreign_pod(self):
+        matrix = ControllerFixture()
+        deployment = matrix.get('deployment')
+        service = matrix.get('service')
+        old = matrix.get
+        def changed(resource,*args):
+            if resource == 'pods':
+                return {'items':[{'metadata':{'uid':'foreign','labels':{'controller':'fixture'}}}]}
+            return old(resource,*args)
+        matrix.get = changed
+        with self.assertRaisesRegex(RuntimeError,'Pod ownership'):
+            resilience.serving_pods(matrix,deployment,service,set())
 
     def test_controller_recovery_after_interruption(self):
         matrix = ControllerFixture()

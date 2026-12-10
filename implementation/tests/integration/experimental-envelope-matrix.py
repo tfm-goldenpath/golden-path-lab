@@ -202,6 +202,8 @@ class Matrix:
             raise ValueError('Invalid or duplicate observation ' + case)
         row = dict(case=case, expected=expected, observed=observed, control=control,
                    matched=observed != PENDING and observed == expected and control != 'unattributed')
+        if expected == 'OBSERVATION_ONLY':
+            row['matched'] = None
         if detail:
             row['detail'] = str(detail)[:280]
         self.rows[case] = row
@@ -362,7 +364,7 @@ def main():
             matrix.evidence('experimental-envelope-authentication.mjs', AUTH_CASES)
             rotation.exercise(matrix, fault.stopped_controller)
             fault.exercise(matrix)
-        observed_mismatch = any(not row['matched'] and row['observed'] != PENDING for row in matrix.rows.values())
+        observed_mismatch = any(row['matched'] is False and row['observed'] != PENDING for row in matrix.rows.values())
         required_missing = any(name not in matrix.rows for name in cases if name not in UNEXERCISED)
         failed = observed_mismatch or required_missing
         return int(failed)

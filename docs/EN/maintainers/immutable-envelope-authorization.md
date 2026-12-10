@@ -58,7 +58,7 @@ bash implementation/tests/integration/experimental-controller-trial.sh --retirem
 
 The independent retirement drill interrupts an installed controller trial before workload authorization, disconnects only that child from Docker during cleanup, and runs the normal M1 recovery command. It checks the original signal result, both cleanup outcomes, the disappearance of every receipted container and volume, and retirement of the private directory.
 
-The unmodified independent Node template was rejected by the vulnerability policy on the first trial. The CI Node retry creates a second consumer commit, applying the five reviewed Alpine package pins already used by the fixed service on the identical base digest. Reproduce that specific variant with `bash implementation/tests/integration/experimental-envelope-admission.sh --profile node --apply-reviewed-alpine-fixes`. The unmodified template remains available with `--profile node`. Both variants require the same seven checks and real image-specific signatures.
+The original independent Node template was rejected by the vulnerability policy. A fixture-only Dockerfile edit was also rejected by source capture, which requires the consumer to match its pinned engine template. The candidate Node template applies the same five Alpine package pins already reviewed for the identical quotes-node base. Freshly initialized Node consumers receive those fixes. When pinning an existing consumer to this candidate, update its service Dockerfile from the candidate template and commit both changes before delivery. The profile continues to require exact source capture, all seven checks and real image-specific signatures.
 
 | Scope | Oracle |
 | --- | --- |
@@ -73,6 +73,8 @@ An `ACCEPT` or `POLICY_REJECTED` observation must identify the request and its e
 Capacity planning uses one active cluster, the M1 3 GiB reserve and its existing profile allowances (5 GiB for Docker on Node, 7 GiB for Java, 2/4 GiB respectively for scanner storage). Allow an additional 1 GiB for the controller and classic layers as a planning estimate. Bytes shared between workspace, scanner and Docker filesystems must be counted only once. The normal M1 lifetime and quota guards remain active.
 
 The official signed index is labeled v0.15.1. The Linux AMD64 binary in that image records module version `v0.15.1+dirty` and commit `cc75baab1d34d3bae47bde7bd934bf79e5ca3afc`. The installer compares the startup log and runtime image ID with this artifact identity. Source reproducibility requires separate evidence.
+
+The pinned controller installation and explicit removal completed on Kubernetes 1.35.8 with zero remaining controller resources. On the fixed product, candidate `89998ccd` matched 50 of 51 admission expectations. A legitimate dry run succeeded after the ready endpoint count reached zero. The current matrix records that draining interval independently and verifies disappearance of all serving Pods and endpoints before testing total controller loss. The Java image build received HTTP 503 from its signed Ubuntu snapshot before reaching admission. [Installation and removal](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48510242126) · [Compatibility observations](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48512026769) · [Current candidate and outcomes](https://github.com/tfm-goldenpath/golden-path-lab/pull/90).
 
 ## Historical investigation — November 2026
 
