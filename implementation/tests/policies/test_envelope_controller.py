@@ -33,7 +33,7 @@ class EnvelopeControllerTests(unittest.TestCase):
                           'NetworkSettings': {'Networks': {'kind': {'IPAddress': '172.18.0.3'}}}}
         self.pod = {'spec': {'containers': [{'name': 'webhook', 'image': backend.IMAGE}]},
                     'status': {'containerStatuses': [{'name': 'webhook', 'ready': True, 'imageID': backend.REPO + '@' + backend.PLATFORM}]}}
-        self.version = json.dumps({'gitVersion': backend.TAG, 'gitCommit': backend.COMMIT, 'platform': 'linux/amd64'}, indent=2)
+        self.version = json.dumps({'gitVersion': backend.BINARY_VERSION, 'gitCommit': backend.COMMIT, 'platform': 'linux/amd64'}, indent=2)
 
     def test_only_the_two_unconditional_chart_templates_are_excluded(self):
         members = {'templates/crds/clusterimagepolicy.yaml': b'old cip',
@@ -76,7 +76,7 @@ class EnvelopeControllerTests(unittest.TestCase):
             status['imageID'] = image_id
             self.assertEqual(backend.check_pod(self.pod, 'controller start\n' + self.version), image_id)
         with self.assertRaisesRegex(ValueError, 'version/commit'):
-            backend.check_pod(self.pod, self.version.replace(backend.TAG, 'v0.13.1'))
+            backend.check_pod(self.pod, self.version.replace(backend.BINARY_VERSION, backend.TAG))
         for image_id in ('docker://sha256:' + '0' * 64, 'wrong.example/test@' + backend.PLATFORM):
             status['imageID'] = image_id
             with self.assertRaisesRegex(ValueError, 'imageID'):

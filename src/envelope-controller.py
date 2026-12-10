@@ -25,6 +25,9 @@ OWNER = 'tfm-goldenpath.dev/envelope-owner'
 HOOK = 'policy.sigstore.dev'
 ROLE = RELEASE + '-webhook'
 TAG = 'v0.15.1'
+# The signed linux/amd64 release embeds this Go module version (vcs.modified=true).
+# Upstream GetVersionInfo reports the module stamp in preference to the tag ldflag.
+BINARY_VERSION = 'v0.15.1+dirty'
 COMMIT = 'cc75baab1d34d3bae47bde7bd934bf79e5ca3afc'
 REPO = 'ghcr.io/sigstore/policy-controller/policy-controller'
 INDEX = 'sha256:0492bb264fb1d9bdc8e3f343ef542cc85b7dd7c7fd8d9524b453c2bd31a1d128'
@@ -132,8 +135,12 @@ def check_pod(pod, log):
     require(digest in (INDEX, PLATFORM, CONFIG) or digest in [REPO + '@' + d for d in (INDEX, PLATFORM, CONFIG)],
             'running controller imageID does not match the official linux/amd64 image')
     pattern = r'\{\s*"gitVersion"\s*:[^{}]*\}'
-    require(any((item.get('gitVersion'), item.get('gitCommit'), item.get('platform')) == (TAG, COMMIT, 'linux/amd64')
-                for item in (json.loads(m) for m in re.findall(pattern, log))), 'controller startup version/commit mismatch')
+    observed = [tuple(item.get(k) for k in ('gitVersion', 'gitCommit', 'platform'))
+                for item in (json.loads(m) for m in re.findall(pattern, log))]
+    diagnostic = [tuple(str(value)[:80] if re.fullmatch(r'[A-Za-z0-9+./_-]{1,80}', str(value))
+                        else 'unknown' for value in entry) for entry in observed[:2]]
+    require(observed == [(BINARY_VERSION, COMMIT, 'linux/amd64')],
+            f'controller startup version/commit mismatch: observed {diagnostic!r}')
     return image_id
 
 
@@ -277,7 +284,7 @@ class Cluster:
         pod = pods[0]
         log = self.k('logs', '-n', SYSTEM, pod['metadata']['name'], '--limit-bytes=350000').decode(errors='replace')
         image_id = check_pod(pod, log)
-        print(json.dumps({'controller': TAG, 'commit': COMMIT, 'image': IMAGE, 'imageID': image_id,
+        print(json.dumps({'controller': TAG, 'binaryVersion': BINARY_VERSION, 'commit': COMMIT, 'image': IMAGE, 'imageID': image_id,
                           'podUID': pod['metadata']['uid'], 'chartSha256': CHART_SHA, 'kubernetes': 'v1.35.8',
                           'policyConfig': POLICY_CONFIG, 'resultCache': 'upstream NoCache', 'namespace': SYSTEM,
                           'workload': WORKLOAD, 'tagMutation': False}))
