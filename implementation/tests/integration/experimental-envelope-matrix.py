@@ -23,7 +23,8 @@ ERROR = 'INTEGRATION_ERROR'
 PENDING = 'NOT_EXECUTED'
 BASE_CASES = ('deployment-create', 'rollout', 'generated-pods', 'deployed-digest', 'http', 'pod-create',
               'authorized-deployment-update', 'actor-cannot-change-policy', 'actor-cannot-change-expectations',
-              'actor-cannot-change-namespace', 'actor-outside-namespace')
+              'actor-cannot-change-namespace', 'actor-outside-namespace', 'workload-cannot-change-policy',
+              'workload-cannot-change-expectations')
 DEFENSE_CASES = ('mutable-reference', 'unprepared-digest', 'restricted-container', 'host-path',
                  'ephemeral-rbac', 'ephemeral-runtime', 'rejected-update', 'live-update-intact',
                  'concurrent-authorized', 'repeated-authorized')
@@ -134,8 +135,19 @@ class Matrix:
             raise ValueError('Prepared input differs from active image or context')
         expected = 'gp-envelope-' + hashlib.sha256(self.image.encode()).hexdigest()[:40]
         self.cip = self.get('clusterimagepolicy.policy.sigstore.dev', expected)
-        if self.cip['spec']['images'] != [{'glob':self.image}] or self.cip['spec']['mode'] != 'enforce':
+        # Compare the entire live spec after Kubernetes performs its defaulting.
+        # The comparison input is freshly rendered from the publication receipt.
+        rendered = subprocess.run(['node', str(ROOT/'src/envelope-policy.mjs'), str(self.state/'envelope-catalog.json'),
+                                   publication['catalogSha256'], self.image], capture_output=True, text=True, timeout=30)
+        if rendered.returncode:
+            raise ValueError('Unable to render the publication receipt for comparison')
+        desired = json.loads(rendered.stdout)
+        if desired['metadata']['name'] != expected or self.cip['spec']['mode'] != 'enforce':
             raise ValueError('Expected enforcing CIP for the published digest')
+        desired['metadata']['resourceVersion'] = self.cip['metadata']['resourceVersion']
+        dry_run = as_json(self.k('replace', '--dry-run=server', '-f', '-', '-o', 'json', obj=desired))
+        if dry_run['metadata']['uid'] != self.cip['metadata']['uid'] or dry_run['spec'] != self.cip['spec']:
+            raise ValueError('Live CIP authority, selection or policy differs from trusted preparation')
         for kind in ('validatingwebhookconfiguration','mutatingwebhookconfiguration'):
             backend.check_hook(self.get(kind,backend.HOOK),kind,backend.HOOK)
         if self.get('namespace',NAMESPACE)['metadata']['labels'].get('policy.sigstore.dev/include') != 'true':
@@ -145,10 +157,15 @@ class Matrix:
     def file(self, name):
         return json.loads((self.state / name).read_bytes())
 
-    def k(self, *args, actor=False, obj=None):
+    def k(self, *args, actor=False, workload=False, obj=None):
         cmd = ['kubectl', '--kubeconfig', self.kube, '--context', 'kind-' + self.cluster, '--request-timeout=30s']
+        if actor and workload:
+            raise ValueError('Ambiguous admission identity')
         if actor:
             cmd += ['--as', ACTOR]
+        if workload:
+            cmd += ['--as', self.workload_user, '--as-group=system:authenticated',
+                    '--as-group=system:serviceaccounts', '--as-group=system:serviceaccounts:' + NAMESPACE]
         try:
             return subprocess.run(cmd + list(args), input=json.dumps(obj) if obj is not None else None,
                                   text=True, capture_output=True, timeout=40)
@@ -188,14 +205,22 @@ class Matrix:
         observed = self.file('deployed-image.json')
         pods = observed['pods']
         owned = bool(pods) and observed['status'] == 'PASS' and observed['toImage'] == self.image
+        accounts = set()
         for index, item in enumerate(pods):
             pod = self.get('pod',item['name'],'-n',NAMESPACE)
+            accounts.add(pod['spec']['serviceAccountName'])
             replica = controller_reference(pod,'ReplicaSet')
             rs = self.get('replicaset',replica['name'],'-n',NAMESPACE)
             owned = owned and pod['metadata']['uid'] == item['uid'] and replica['uid'] == rs['metadata']['uid'] and controller_reference(rs,'Deployment')['uid'] == deployment['metadata']['uid']
             if index == 0:
                 self.generated_pod = pod['metadata']['name']
         self.record('generated-pods',ACCEPT,ACCEPT if owned else ERROR,'deployment-replicaset-pod-ownership')
+        if not owned or len(accounts) != 1:
+            raise ValueError('Cannot identify the account used by the protected workload')
+        account = accounts.pop()
+        if not re.fullmatch(r'[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?', account):
+            raise ValueError('Unexpected workload service account name')
+        self.workload_user = 'system:serviceaccount:' + NAMESPACE + ':' + account
         self.decision('pod-create',self.create(self.pod('envelope-pod-create')),ACCEPT,'server-dry-run','')
         update = copy.deepcopy(deployment)
         update['metadata'].setdefault('annotations',{})['tfm-goldenpath.dev/experimental-probe'] = 'authorized-update'
@@ -204,8 +229,16 @@ class Matrix:
                 ('actor-cannot-change-policy','clusterimagepolicies.policy.sigstore.dev',self.cip['metadata']['name'],'clusterimagepolicies'),
                 ('actor-cannot-change-expectations','validatingadmissionpolicies.admissionregistration.k8s.io','gp-envelope-pods','validatingadmissionpolicies'),
                 ('actor-cannot-change-namespace','namespaces',NAMESPACE,'namespaces')):
-            result = self.k('patch',resource,name,'--dry-run=server','--type=merge','-p','{"metadata":{"annotations":{"tfm-goldenpath.dev/experimental-probe":"rbac"}}}',actor=True)
-            self.decision(case,result,REJECT,'RBAC','cannot patch resource "' + expected + '"')
+            patch = ('patch', resource, name, '--dry-run=server', '--type=merge', '-p',
+                     '{"metadata":{"annotations":{"tfm-goldenpath.dev/experimental-probe":"rbac"}}}')
+            marker = 'cannot patch resource "' + expected + '"'
+            self.decision(case,self.k(*patch,actor=True),REJECT,'RBAC',marker)
+            if case in ('actor-cannot-change-policy','actor-cannot-change-expectations'):
+                # The live Pods and the client that created their Deployment can
+                # use different Kubernetes service accounts.
+                observed = classify(self.k(*patch,workload=True), 'RBAC', marker, principal=self.workload_user)
+                self.record(case.replace('actor-', 'workload-', 1), REJECT, observed,
+                            'RBAC' if observed != ERROR else 'unattributed', self.workload_user)
         other = self.pod('envelope-cross-namespace')
         other['metadata']['namespace'] = 'default'
         self.decision('actor-outside-namespace',self.create(other),REJECT,'RBAC','cannot create resource "pods"')

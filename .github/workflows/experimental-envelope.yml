@@ -243,7 +243,7 @@ jobs:
               result=0
               bash implementation/tests/integration/experimental-envelope-admission.sh --profile "$profile" 2>&1 |
                 awk -v note="$note" -v profile="$profile" '
-                /^INTEGRATION_ERROR:|^ERROR:|^Error:|^error:|^Development checks |^\{"schema" *: *"(experimental-envelope-|evidence-lifecycle-summary)/ {
+                /^Admission matrix integration error:|^INTEGRATION_ERROR:|^ERROR:|^Error:|^error:|^Development checks |^\{"schema" *: *"(experimental-envelope-|evidence-lifecycle-summary)/ {
                   if (++n <= 90) print profile " " substr($0,1,7000) >> note
                 } {print}' || result=$?
               capacity "$profile" after >> "$note"
@@ -255,6 +255,10 @@ jobs:
                 exit 1
               fi
             done
+            bash implementation/tests/integration/experimental-controller-trial.sh --retirement-drill 2>&1 |
+              awk -v note="$note" '/^Controller retirement drill failed:|^\{"schema": ?"experimental-envelope-retirement/ {
+                print "retirement " substr($0,1,2000) >> note
+              } {print}' || status=1
             exit "$status"
             TRIAL
       - name: Publish bounded case and lifecycle observations

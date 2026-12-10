@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import subprocess
 import unittest
+from unittest.mock import patch
 from contextlib import redirect_stdout
 import io
 
@@ -32,6 +33,21 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(m.classify(result(message),'RBAC','cannot patch resource "pods/ephemeralcontainers"'),m.REJECT)
         self.assertEqual(m.classify(result(message),'gp-envelope-pods-ephemeralcontainers','EPHEMERAL:'),m.ERROR)
         self.assertEqual(m.classify(result(message.replace(m.ACTOR,'admin')),'RBAC','cannot patch'),m.ERROR)
+
+    def test_workload_rbac_uses_the_run_time_account_and_its_groups(self):
+        matrix = object.__new__(m.Matrix)
+        matrix.kube = '/fixture/kubeconfig'
+        matrix.cluster = 'tfm-delivery-fixture'
+        matrix.workload_user = 'system:serviceaccount:tfm-golden:app-account'
+        with patch.object(m.subprocess, 'run', return_value=result('')) as run:
+            matrix.k('get', 'pod', workload=True)
+        flags = run.call_args.args[0]
+        self.assertIn(matrix.workload_user, flags)
+        self.assertTrue({'--as-group=system:serviceaccounts', '--as-group=system:authenticated',
+                         '--as-group=system:serviceaccounts:tfm-golden'} <= set(flags))
+        self.assertNotIn(m.ACTOR, flags)
+        with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+            matrix.k('get', 'pod', actor=True, workload=True)
 
     def test_missing_requires_matching_one_policy_webhook_and_type(self):
         policy = 'gp-envelope-a'

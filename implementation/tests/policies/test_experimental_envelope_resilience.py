@@ -131,5 +131,25 @@ class ResilienceTests(unittest.TestCase):
         self.assertEqual(matrix.record.call_args.args[2:4], ('POLICY_REJECTED', 'sigstore/CIP-schema'))
 
 
+class RetirementDrillTests(unittest.TestCase):
+    def setUp(self):
+        spec = importlib.util.spec_from_file_location('envelope_retirement',
+            Path(__file__).parents[1] / 'integration/experimental-envelope-retirement.py')
+        self.drill = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.drill)
+
+    def test_refuses_foreign_recovery_path(self):
+        receipt = {'runId': 'delivery-' + 'a' * 32, 'retained': True, 'recoveryDirectory': '/foreign'}
+        with patch.object(self.drill, 'observe', return_value=(143, receipt, receipt['runId'])) as observe:
+            with self.assertRaisesRegex(ValueError, 'Recovery path differs'):
+                self.drill.drill()
+        self.assertEqual(observe.call_count, 1)
+
+    def test_expected_signal_without_retained_resources_cannot_pass_drill(self):
+        with patch.object(self.drill, 'observe', return_value=(143, {'retained': False}, None)):
+            with self.assertRaisesRegex(ValueError, 'did not retain'):
+                self.drill.drill()
+
+
 if __name__ == '__main__':
     unittest.main()

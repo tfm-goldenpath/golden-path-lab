@@ -53,7 +53,10 @@ Run each command to completion in the same pinned candidate checkout. The driver
 bash implementation/tests/integration/experimental-envelope-admission.sh --profile fixed
 bash implementation/tests/integration/experimental-envelope-admission.sh --profile node
 bash implementation/tests/integration/experimental-envelope-admission.sh --profile java
+bash implementation/tests/integration/experimental-controller-trial.sh --retirement-drill
 ```
+
+The independent retirement drill interrupts an installed controller trial before workload authorization, disconnects only that child from Docker during cleanup, and runs the normal M1 recovery command. It checks the original signal result, both cleanup outcomes, the disappearance of every receipted container and volume, and retirement of the private directory.
 
 | Scope | Oracle |
 | --- | --- |

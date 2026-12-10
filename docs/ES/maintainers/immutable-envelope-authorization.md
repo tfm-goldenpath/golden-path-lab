@@ -53,7 +53,10 @@ Ejecuta cada comando hasta su finalización en el mismo checkout fijado. El cont
 bash implementation/tests/integration/experimental-envelope-admission.sh --profile fixed
 bash implementation/tests/integration/experimental-envelope-admission.sh --profile node
 bash implementation/tests/integration/experimental-envelope-admission.sh --profile java
+bash implementation/tests/integration/experimental-controller-trial.sh --retirement-drill
 ```
+
+El ensayo independiente de retirada interrumpe el controlador instalado antes de autorizar un workload, desconecta únicamente a ese proceso de Docker durante la limpieza y ejecuta la recuperación ordinaria de M1. Comprueba el resultado de la señal, las dos limpiezas, la desaparición de cada contenedor y volumen identificados por recibo y la retirada del directorio privado.
 
 | Ámbito | Oráculo |
 | --- | --- |
