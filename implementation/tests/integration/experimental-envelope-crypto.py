@@ -10,7 +10,9 @@ import base64
 import copy
 import errno
 import hashlib
+import http.client
 import importlib.util
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -19,7 +21,6 @@ import signal
 import subprocess
 import sys
 import time
-import urllib.request
 import urllib.error
 
 
@@ -350,12 +351,29 @@ def evaluate_prepared_catalog(probe, catalog_path, expected_sha256, image):
     base.save(comparison, other)
     repository, image_digest = image.rsplit('@', 1)
     host, name = repository.split('/', 1)
-    local = host.split(':', 1)[0] in ('localhost', '127.0.0.1')
-    endpoint = ('http://' if local else 'https://') + host + '/v2/' + name + '/manifests/' + image_digest.replace(':', '-') + '.att'
+    # The prepared catalog is restricted to this local experiment. Its run-owned
+    # Zot may be bound to loopback or to the delivery's private Docker bridge.
+    address, separator, port = host.rpartition(':')
+    if not separator or not port.isdecimal() or not 1 <= int(port) <= 65535:
+        raise ValueError('Prepared registry must specify a local IPv4 endpoint and port')
+    ip = ipaddress.IPv4Address(address)
+    if not any(ip in block for block in (ipaddress.ip_network('10.0.0.0/8'),
+               ipaddress.ip_network('172.16.0.0/12'), ipaddress.ip_network('192.168.0.0/16'),
+               ipaddress.ip_network('127.0.0.0/8'))):
+        raise ValueError('Prepared registry must be a local IPv4 endpoint')
+    resource = '/v2/' + name + '/manifests/' + image_digest.replace(':', '-') + '.att'
     def inventory():
-        request = urllib.request.Request(endpoint, headers={'Accept': base.OCI})
-        with urllib.request.urlopen(request, timeout=30) as response:
-            data = response.read(1024**2 + 1)
+        # Connect directly to the catalog's numeric local address. Proxies and
+        # redirects must not supply the before/after attestation inventory.
+        connection = http.client.HTTPConnection(str(ip), int(port), timeout=30)
+        try:
+            connection.request('GET', resource, headers={'Accept': base.OCI})
+            with connection.getresponse() as response:
+                if response.status != 200:
+                    raise ValueError('Prepared registry inventory returned HTTP ' + str(response.status))
+                data = response.read(1024**2 + 1)
+        finally:
+            connection.close()
         if len(data) > 1024**2:
             raise ValueError('Prepared registry inventory exceeds the bounded manifest size')
         return data

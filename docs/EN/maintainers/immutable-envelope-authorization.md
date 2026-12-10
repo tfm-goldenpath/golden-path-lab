@@ -8,7 +8,7 @@ The owner authorized an opt-in implementation and a compatibility trial on maint
 Run these commands from the repository root on Linux AMD64 with the locked Cosign, Node, schema dependencies and Docker. Use a fresh private working directory. The trusted configuration names the local public key, trusted root, source, image, admission context and namespace. Associations name one canonical bundle and one classic envelope per requirement. Preparation verifies their signatures, subject, contents and correspondence and returns the SHA-256 needed by the renderer. The administrator retains that value in the trusted run context.
 
 ```bash
-node src/envelope-authorization.mjs prepare "$config" "$associations" "$work/catalog.json"
+catalog_sha256=$(node src/envelope-authorization.mjs prepare "$config" "$associations" "$work/catalog.json" | jq -er .catalogSha256)
 node src/envelope-authorization.mjs validate "$work/catalog.json" "$catalog_sha256"
 node src/envelope-policy.mjs "$work/catalog.json" "$catalog_sha256" "$image"
 bash implementation/tests/integration/install-envelope-tester.sh "$work/tools"
@@ -18,6 +18,12 @@ python3 implementation/tests/integration/experimental-envelope-crypto.py \
 ```
 
 The last command exercises an isolated registry, the official tester, real local signatures and labelled synthetic predicates. Its development lifecycle retires owned resources after checking the result. If retirement fails, use the state path printed by the supervisor with `experimental-envelope-crypto.py --recover ABS_STATE`. The output catalog and downloaded tools from the explicit commands belong to the caller. No development dossier is produced. The PR links outcomes for each exact revision. Workload enforcement, hosted identity and adoption require separate decisions and tests.
+
+The producer trial runs the same tester against the outputs of a real development delivery. It requires the complete pinned development environment. The seven mandatory checks must pass before any signed result can authorize admission.
+
+```bash
+bash implementation/tests/integration/experimental-envelope-delivery.sh --tester "$work/tools/tester"
+```
 
 ## Historical investigation — November 2026
 

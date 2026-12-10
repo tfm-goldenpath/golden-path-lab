@@ -8,7 +8,7 @@ El propietario autorizó implementar una alternativa optativa y ensayarla en Kub
 Desde la raíz del repositorio en Linux AMD64, usa Cosign y Node fijados, las dependencias de esquema y Docker. Elige un directorio privado nuevo. La configuración confiable identifica clave pública local, raíz, fuente, imagen, contexto de admisión y namespace. Las asociaciones indican un bundle canónico y un envoltorio por requisito. La preparación comprueba firmas, sujeto, contenido y correspondencia, y devuelve el SHA-256 que consume el renderer. El administrador conserva ese valor en el contexto confiable.
 
 ```bash
-node src/envelope-authorization.mjs prepare "$config" "$associations" "$work/catalog.json"
+catalog_sha256=$(node src/envelope-authorization.mjs prepare "$config" "$associations" "$work/catalog.json" | jq -er .catalogSha256)
 node src/envelope-authorization.mjs validate "$work/catalog.json" "$catalog_sha256"
 node src/envelope-policy.mjs "$work/catalog.json" "$catalog_sha256" "$image"
 bash implementation/tests/integration/install-envelope-tester.sh "$work/tools"
@@ -18,6 +18,12 @@ python3 implementation/tests/integration/experimental-envelope-crypto.py \
 ```
 
 El último comando usa un registro aislado, el tester oficial, firmas locales reales y predicados sintéticos identificados. El ciclo de desarrollo verifica el resultado y retira sus recursos. Si falla la retirada, usa la ruta de estado que imprime el supervisor con `experimental-envelope-crypto.py --recover RUTA_ESTADO_ABSOLUTA`. El catálogo y las herramientas descargadas por los comandos explícitos quedan bajo custodia del operador. No se genera un archivo histórico. La PR vincula los resultados a cada revisión. La aplicación en workloads, la identidad hosted y la adopción requieren pruebas y decisiones independientes.
+
+El ensayo con productores ejecuta el mismo tester sobre los originales de una entrega de desarrollo real. Requiere el entorno de desarrollo fijado. Los siete controles deben pasar antes de que un resultado firmado pueda autorizar la admisión.
+
+```bash
+bash implementation/tests/integration/experimental-envelope-delivery.sh --tester "$work/tools/tester"
+```
 
 ## Investigación histórica — noviembre de 2026
 

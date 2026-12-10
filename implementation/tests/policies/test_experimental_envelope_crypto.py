@@ -137,12 +137,17 @@ class ExperimentalEnvelopeCryptoTests(unittest.TestCase):
                 subprocess.CompletedProcess([], 0, json.dumps(policy).encode(), b''),
                 subprocess.CompletedProcess([], 0, b'', (log + 'Verification was successful!\n').encode()),
                 subprocess.CompletedProcess([], 1, b'{"errors":["failed evaluating rego policy for type ClusterImagePolicy: policy is not compliant"]}', log.encode())])
-            response = Mock()
+            response = Mock(status=200)
             response.read.return_value = b'unchanged manifest'
             response.__enter__ = Mock(return_value=response)
             response.__exit__ = Mock(return_value=False)
-            with redirect_stdout(io.StringIO()), patch.object(crypto.urllib.request, 'urlopen', return_value=response):
+            connection = Mock()
+            connection.getresponse.return_value = response
+            with redirect_stdout(io.StringIO()), patch.object(crypto.http.client, 'HTTPConnection', return_value=connection) as dial:
                 crypto.evaluate_prepared_catalog(instance, catalog, hashlib.sha256(data).hexdigest(), image)
+            self.assertEqual(dial.call_count, 3)
+            dial.assert_called_with('127.0.0.1', 1234, timeout=30)
+            self.assertEqual(connection.close.call_count, 3)
             self.assertEqual(len(instance.observations), 2)
             self.assertTrue(all(item['matchesExpectation'] for item in instance.observations))
             actual = json.loads((instance.output / 'prepared-policy.json').read_text())

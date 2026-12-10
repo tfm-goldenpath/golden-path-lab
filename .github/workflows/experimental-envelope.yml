@@ -7,7 +7,8 @@ on:
       - 'src/envelope-*.mjs'
       - 'src/bundle-envelope.mjs'
       - 'src/contracts.mjs'
-      - 'implementation/tests/integration/experimental-envelope-crypto.py'
+      - 'implementation/tests/integration/experimental-envelope-*'
+      - 'src/run-delivery.sh'
       - 'implementation/tests/integration/install-envelope-tester.sh'
       - 'implementation/tests/integration/admission-selection-feasibility.py'
       - 'implementation/tests/integration/kyverno-cel-capabilities.py'
@@ -68,3 +69,53 @@ jobs:
             exit 1
           fi
           rm -r --one-file-system -- "$ENVELOPE_WORK"
+
+  producer:
+    needs: selection
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - name: Install locked development container launcher
+        run: |
+          output=$(mktemp -d "$RUNNER_TEMP/envelope-launcher.XXXXXXXX")
+          python3 implementation/scripts/lane-a-validation.py launcher --suite demo --output "$output"
+      - name: Check one real local delivery before retirement
+        id: producer
+        uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca
+        with:
+          configFile: .devcontainer/implementation/devcontainer.json
+          push: never
+          inheritEnv: false
+          runCmd: |
+            bash -o pipefail <<'RUN'
+            set -eu
+            work=$(mktemp -d)
+            trap 'rm -r --one-file-system -- "$work"' EXIT
+            bash implementation/tests/integration/install-envelope-tester.sh "$work/tools"
+            mkdir -p implementation/.tmp
+            note=implementation/.tmp/producer-${{ github.run_id }}-${{ github.run_attempt }}.txt
+            (set -o noclobber; : > "$note")
+            bash implementation/tests/integration/experimental-envelope-delivery.sh --tester "$work/tools/tester" 2>&1 |
+              awk -v note="$note" '/^Development (checks|analysis) |^\{"schema": ?"experimental-envelope-|^\{"schema": ?"evidence-lifecycle-summary/ {
+                      if (++n <= 8) print substr($0,1,7000) >> note
+                   } {print}'
+            RUN
+      - name: Report producer and cleanup outcomes
+        if: always()
+        env:
+          OUTCOME: ${{ steps.producer.outcome }}
+        run: |
+          note=implementation/.tmp/producer-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          if [[ -s "$note" && ! -L "$note" ]]; then
+            while IFS= read -r line; do
+              line=${line//$'\r'/}
+              printf '::notice title=Experimental delivery::%s\n' "${line//%/%25}"
+            done < "$note"
+            rm -- "$note"
+          elif [[ "$OUTCOME" == failure ]]; then
+            echo '::error title=Experimental delivery::The job failed before a delivery summary was available.'
+          fi
