@@ -13,6 +13,17 @@ spec.loader.exec_module(scope)
 
 
 class ScopeTests(unittest.TestCase):
+    def test_envelope_selection_is_independent_of_future_branch_names(self):
+        from unittest.mock import patch
+        with patch.dict(os.environ, GITHUB_HEAD_REF='fix/controller-startup'):
+            self.assertIn('controller', scope.envelope_jobs(['src/envelope-controller.py']))
+            self.assertEqual(scope.envelope_jobs(['docs/EN/legitimate-delivery.md']), [])
+            self.assertEqual(scope.envelope_jobs([], 'producer'), ['producer'])
+            self.assertEqual(scope.envelope_jobs(None), list(scope.ENVELOPE_JOBS))
+            self.assertIn('producer', scope.envelope_jobs(['templates/java-http/service/Dockerfile']))
+            with self.assertRaises(ValueError):
+                scope.envelope_jobs([], 'unknown')
+
     def test_unknown_mixed_and_missing_baselines_require_full_validation(self):
         for paths in ([], None, ['docs/guide.md', 'src/code.py'], ['docs/tool.py'],
                       ['.github/workflows/ci.yml'], ['unknown.md'], ['docs/EN/new-runtime-input.md']):

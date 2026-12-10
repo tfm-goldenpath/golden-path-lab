@@ -41,6 +41,8 @@ El instalador fija policy-controller v0.15.1, sus CRD oficiales, el índice de i
 
 El ciclo de desarrollo retira clúster, registro y materiales privados. Tras una interrupción usa `bash bin/deliver cleanup "$estado_absoluto"` con el recibo de recuperación impreso. Omitir el selector devuelve la siguiente entrega a Kyverno. El coste añadido comprende una réplica del controlador, CRD, webhooks, políticas nativas, un manifiesto clásico y cuatro blobs privados por imagen y una verificación adicional de los cuatro bundles canónicos locales. La identidad hosted, la publicación y el cambio predeterminado siguen pendientes.
 
+El workflow experimental selecciona las pruebas a partir del diff de Git e identifica los trabajos omitidos como `NOT_EXECUTED`. Una PR exclusivamente documental ejecuta el selector ligero. Cuando el workflow esté en la rama predeterminada, se podrá repetir la instalación con `gh workflow run experimental-envelope.yml --ref <rama-revisada> -f profile=controller`. El evento de pull request permite probar este stack antes de integrarlo.
+
 ## Investigación histórica — noviembre de 2026
 
 **INCONCLUSIVE**. La selección mínima funciona, pero no se demuestra GO_LOCAL.

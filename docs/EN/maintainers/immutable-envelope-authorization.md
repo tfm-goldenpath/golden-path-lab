@@ -41,6 +41,8 @@ The installer pins policy-controller v0.15.1, the release CRDs, the image index,
 
 The ordinary development lifecycle retires the whole owned cluster, registry and private materials. After an interrupted delivery, use `bash bin/deliver cleanup "$absolute_state"` with the printed recovery receipt. Subsequent ordinary deliveries select Kyverno by omitting the backend option. The experiment adds one controller replica, CRDs, webhooks, native policies, one private classic manifest plus four envelope blobs per image, and one additional verification pass over the four local canonical bundles. Hosted identity, project release and cutover remain pending.
 
+The experimental workflow selects checks from the Git diff and reports omitted jobs as `NOT_EXECUTED`. A documentation-only PR runs the lightweight selector. On repositories where the workflow is present on the default branch, reproduce the installation trial with `gh workflow run experimental-envelope.yml --ref <reviewed-branch> -f profile=controller`. The pull-request trigger exercises the stack while the workflow awaits its first merge.
+
 ## Historical investigation — November 2026
 
 **INCONCLUSIVE overall; minimal selection works, GO_LOCAL is not established.**

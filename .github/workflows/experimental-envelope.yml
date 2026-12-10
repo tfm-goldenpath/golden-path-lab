@@ -2,20 +2,14 @@ name: Experimental envelope verification
 
 on:
   pull_request:
-    paths:
-      - '.github/workflows/experimental-envelope.yml'
-      - 'src/envelope-*.mjs'
-      - 'src/envelope-controller.py'
-      - 'src/lib/local-delivery.sh'
-      - 'implementation/tests/integration/experimental-controller-trial.sh'
-      - 'src/bundle-envelope.mjs'
-      - 'src/contracts.mjs'
-      - 'implementation/tests/integration/experimental-envelope-*'
-      - 'src/run-delivery.sh'
-      - 'implementation/tests/integration/install-envelope-tester.sh'
-      - 'implementation/tests/integration/admission-selection-feasibility.py'
-      - 'implementation/tests/integration/kyverno-cel-capabilities.py'
-      - 'implementation/tools.lock.json'
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: Verification profile
+        type: choice
+        required: true
+        default: all
+        options: [all, selection, producer, controller]
 
 permissions:
   contents: read
@@ -25,14 +19,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      lanes: ${{ steps.plan.outputs.lanes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test and select verification by exact Git change or explicit profile
+        id: plan
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+          PROFILE: ${{ inputs.profile || 'auto' }}
+        run: |
+          python3 implementation/tests/unit/test_ci_scope.py
+          python3 implementation/scripts/ci-scope.py "$BASE_SHA" "$GITHUB_SHA" --envelope "$PROFILE" >> "$GITHUB_OUTPUT"
+
   selection:
-    if: github.head_ref != 'feat/experimental-admission-backend' && github.head_ref != 'test/experimental-admission-compatibility'
+    needs: scope
+    if: contains(fromJSON(needs.scope.outputs.lanes), 'selection')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Measure capacity before selection
+        run: python3 implementation/tests/integration/experimental-envelope-capacity.py selection before
       - name: Select pinned Node and allocate temporary tools
         id: versions
         run: |
@@ -73,9 +89,15 @@ jobs:
             exit 1
           fi
           rm -r --one-file-system -- "$ENVELOPE_WORK"
+      - name: Measure capacity after selection
+        if: always() && hashFiles('implementation/tests/integration/experimental-envelope-capacity.py') != ''
+        run: python3 implementation/tests/integration/experimental-envelope-capacity.py selection after
 
   producer:
-    needs: selection
+    needs: [scope, selection]
+    if: >-
+      !cancelled() && !failure() && needs.scope.result == 'success' &&
+      contains(fromJSON(needs.scope.outputs.lanes), 'producer')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -83,6 +105,8 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+      - name: Measure capacity before producer
+        run: python3 implementation/tests/integration/experimental-envelope-capacity.py producer before
       - name: Install locked development container launcher
         run: |
           output=$(mktemp -d "$RUNNER_TEMP/envelope-launcher.XXXXXXXX")
@@ -106,7 +130,7 @@ jobs:
             bash implementation/tests/integration/experimental-envelope-delivery.sh --tester "$work/tools/tester" 2>&1 |
               awk -v note="$note" '/^Development (checks|analysis) |^\{"schema": ?"experimental-envelope-|^\{"schema": ?"evidence-lifecycle-summary/ {
                       if (++n <= 8) print substr($0,1,7000) >> note
-                   } {print}'
+                   } {print "| " $0}'
             RUN
       - name: Report producer and cleanup outcomes
         if: always()
@@ -123,16 +147,23 @@ jobs:
           elif [[ "$OUTCOME" == failure ]]; then
             echo '::error title=Experimental delivery::The job failed before a delivery summary was available.'
           fi
-
+      - name: Measure capacity after producer
+        if: always() && hashFiles('implementation/tests/integration/experimental-envelope-capacity.py') != ''
+        run: python3 implementation/tests/integration/experimental-envelope-capacity.py producer after
 
   controller:
-    if: github.head_ref == 'feat/experimental-admission-backend'
+    needs: [scope, producer]
+    if: >-
+      !cancelled() && !failure() && needs.scope.result == 'success' &&
+      contains(fromJSON(needs.scope.outputs.lanes), 'controller')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Measure capacity before controller
+        run: python3 implementation/tests/integration/experimental-envelope-capacity.py controller before
       - name: Read pinned Node version
         id: versions
         run: |
@@ -164,4 +195,7 @@ jobs:
           bash implementation/tests/integration/experimental-controller-trial.sh 2>&1 | awk '
             /^INTEGRATION_ERROR:|^ERROR:|^Error:|^error:|^\{"(controller|release|schema)":/ {
               line=substr($0,1,1900); gsub(/%/,"%25",line); print "::notice title=Controller trial::" line
-            } {print}'
+            } {print "| " $0}'
+      - name: Measure capacity after controller
+        if: always() && hashFiles('implementation/tests/integration/experimental-envelope-capacity.py') != ''
+        run: python3 implementation/tests/integration/experimental-envelope-capacity.py controller after
