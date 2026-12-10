@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 
@@ -144,6 +145,22 @@ def fetch_verified(url, digest, path):
     return data
 
 
+def chart_without_legacy_crds(original, destination):
+    # The published 0.10.8 archive renders both templates unconditionally,
+    # even with installCRDs=false. Keep every other member byte-for-byte.
+    legacy = {'policy-controller/templates/crds/clusterimagepolicy.yaml',
+              'policy-controller/templates/crds/trustroots.yaml'}
+    removed = set()
+    with tarfile.open(original, 'r:gz') as source, tarfile.open(destination, 'x:gz') as result:
+        for member in source:
+            if member.name in legacy:
+                require(member.isfile() and member.name not in removed, 'ambiguous chart CRD template')
+                removed.add(member.name)
+            else:
+                result.addfile(member, source.extractfile(member) if member.isfile() else None)
+    require(removed == legacy, 'published chart CRD templates differ from the expected pair')
+
+
 class Cluster:
     def __init__(self, receipt, state, scratch):
         self.run_id = receipt['runId']
@@ -191,6 +208,8 @@ class Cluster:
                 and all(not self.get('crd', name) for name in CRDS), 'existing policy-controller resources prevent a fresh install')
         chart = self.scratch / 'policy-controller-0.10.8.tgz'
         fetch_verified(CHART_URL, CHART_SHA, chart)
+        workload_chart = self.scratch / 'policy-controller-runtime.tgz'
+        chart_without_legacy_crds(chart, workload_chart)
         crds = []
         for filename, digest in CRDS.values():
             url = f'https://raw.githubusercontent.com/sigstore/policy-controller/{COMMIT}/config/{filename}'
@@ -210,15 +229,17 @@ class Cluster:
         # release copy carries this same signed index and legacy Rekor bundle.
         run('cosign', 'verify', '--trusted-root', public_root, '--certificate-identity', SIGNER, '--certificate-oidc-issuer',
             'https://token.actions.githubusercontent.com', '-a', 'GIT_HASH=' + COMMIT, '-a', 'GIT_VERSION=' + TAG, IMAGE, timeout=190)
+        values = {'fullnameOverride': RELEASE, 'installCRDs': False, 'webhook': {'image': {'repository': REPO, 'version': INDEX},
+                  'replicaCount': 0, 'failurePolicy': 'Fail', 'namespaceSelector': selector(False), 'configData': POLICY_CONFIG,
+                  'podDisruptionBudget': {'enabled': False}}, 'cosign': {'webhookTimeoutSeconds': {'validating': 25, 'mutating': 25}}}
+        rendered = run(*self.helm, 'template', RELEASE, workload_chart, '--no-hooks', '--values', '-', data=json.dumps(values).encode())
+        require(not re.search(rb'^kind:\s*CustomResourceDefinition\s*$', rendered, re.M), 'unexpected CRD in rendered Helm release')
         namespace = {'apiVersion': 'v1', 'kind': 'Namespace', 'metadata': {'name': SYSTEM, 'labels': {OWNER: self.run_id}}}
         self.k('create', '-f', '-', data=json.dumps(namespace).encode())
         for manifest in crds:
             self.k('create', '-f', '-', data=manifest)
         self.k('wait', '--for=condition=Established', '--timeout=50s', *['crd/' + name for name in CRDS])
-        values = {'fullnameOverride': RELEASE, 'installCRDs': False, 'webhook': {'image': {'repository': REPO, 'version': INDEX},
-                  'replicaCount': 0, 'failurePolicy': 'Fail', 'namespaceSelector': selector(False), 'configData': POLICY_CONFIG,
-                  'podDisruptionBudget': {'enabled': False}}, 'cosign': {'webhookTimeoutSeconds': {'validating': 25, 'mutating': 25}}}
-        run(*self.helm, 'install', RELEASE, chart, '--no-hooks', '--values', '-', '--wait', '--timeout', '5m',
+        run(*self.helm, 'install', RELEASE, workload_chart, '--no-hooks', '--values', '-', '--wait', '--timeout', '5m',
             data=json.dumps(values).encode(), timeout=330)
         for kind, rules in permissions.items():
             scoped = ['-n', SYSTEM] if kind == 'role' else []

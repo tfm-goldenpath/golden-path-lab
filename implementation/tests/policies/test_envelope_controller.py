@@ -1,9 +1,12 @@
 """Ownership, runtime pinning and fail-closed installer checks without a cluster."""
 import copy
+import io
 import importlib.util
 import json
 from pathlib import Path
 import unittest
+import tarfile
+import tempfile
 from unittest.mock import Mock, patch
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -31,6 +34,25 @@ class EnvelopeControllerTests(unittest.TestCase):
         self.pod = {'spec': {'containers': [{'name': 'webhook', 'image': backend.IMAGE}]},
                     'status': {'containerStatuses': [{'name': 'webhook', 'ready': True, 'imageID': backend.REPO + '@' + backend.PLATFORM}]}}
         self.version = json.dumps({'gitVersion': backend.TAG, 'gitCommit': backend.COMMIT, 'platform': 'linux/amd64'}, indent=2)
+
+    def test_only_the_two_unconditional_chart_templates_are_excluded(self):
+        members = {'templates/crds/clusterimagepolicy.yaml': b'old cip',
+                   'templates/crds/trustroots.yaml': b'old roots',
+                   'templates/webhook/deployment_webhook.yaml': b'original workload bytes'}
+        with tempfile.TemporaryDirectory() as root:
+            source, filtered = Path(root) / 'source.tgz', Path(root) / 'workload.tgz'
+            with tarfile.open(source, 'w:gz') as archive:
+                for name, data in members.items():
+                    member = tarfile.TarInfo('policy-controller/' + name)
+                    member.size = len(data)
+                    archive.addfile(member, io.BytesIO(data))
+            backend.chart_without_legacy_crds(source, filtered)
+            with tarfile.open(filtered, 'r:gz') as archive:
+                name = 'policy-controller/templates/webhook/deployment_webhook.yaml'
+                self.assertEqual(archive.getnames(), [name])
+                self.assertEqual(archive.extractfile(name).read(), b'original workload bytes')
+            with self.assertRaisesRegex(ValueError, 'expected pair'):
+                backend.chart_without_legacy_crds(filtered, Path(root) / 'invalid.tgz')
 
     def test_exact_owned_node_and_private_registry(self):
         backend.checked_node(self.receipt, self.state, self.node)
