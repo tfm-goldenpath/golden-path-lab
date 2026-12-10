@@ -22,6 +22,10 @@ case "$probe_profile" in
   node|java) consumer_args=(--consumer "$probe_workspace/consumer") ;;
   *) exit 2 ;;
 esac
+# Consume the established producer observer without reading or retaining its artifacts.
+gp_observe() {
+  printf 'Producer checkpoint %s %s\n' "$1" "$2"
+}
 source "$probe_dir/../../../src/run-delivery.sh"
 delivery_run_through_authorization local --admission-backend experimental-envelope --evidence-mode development "${consumer_args[@]}"
 delivery_run_workload

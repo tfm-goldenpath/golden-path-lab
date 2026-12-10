@@ -45,9 +45,9 @@ def require_helm(resource):
 
 
 def locate_controller(matrix):
-    service = matrix.get('service', 'webhook', '-n', CONTROLLER_NS)
+    service = matrix.system_get('services','webhook')
     require_helm(service)
-    candidates = matrix.get('deployments', '-n', CONTROLLER_NS)['items']
+    candidates = matrix.system_get('deployments')['items']
     selector = service['spec']['selector']
     deployments = [item for item in candidates if selector and all(
         item['spec']['template']['metadata']['labels'].get(k) == v for k, v in selector.items())]
@@ -74,8 +74,7 @@ def set_replicas(matrix, original, before, after):
 
 
 def endpoint_ready(matrix):
-    slices = matrix.get('endpointslices.discovery.k8s.io', '-n', CONTROLLER_NS, '-l',
-                        'kubernetes.io/service-name=webhook')['items']
+    slices = matrix.system_get('endpointslices')['items']
     return any(endpoint.get('conditions', {}).get('ready') is True
                for item in slices for endpoint in item.get('endpoints', []))
 
@@ -83,7 +82,7 @@ def endpoint_ready(matrix):
 def wait_replicas(matrix, original, expected):
     until = time.monotonic() + 120
     while time.monotonic() < until:
-        actual = matrix.get('deployment', original['metadata']['name'], '-n', CONTROLLER_NS)
+        actual = matrix.system_get('deployments',original['metadata']['name'])
         if (actual['metadata']['uid'] != original['metadata']['uid']
                 or actual['spec'] != {**original['spec'], 'replicas':expected}):
             raise RuntimeError('Controller identity or workload specification changed')
@@ -119,16 +118,16 @@ def serving_pods(matrix, deployment, service, previous):
     # Read all Pods in this private system namespace. A terminating Pod is still
     # a process candidate even after the endpoint becomes unready. Match both
     # the Service selector and the Deployment -> ReplicaSet -> Pod UID chain.
-    current = matrix.get('service','webhook','-n',CONTROLLER_NS)
+    current = matrix.system_get('services','webhook')
     if current['metadata']['uid'] != service['metadata']['uid'] or current['spec'] != service['spec']:
         raise RuntimeError('Controller webhook Service changed during stop')
     selectors = current['spec']['selector']
     if not selectors:
         raise RuntimeError('Webhook Service has no selector')
-    replicas = {rs['metadata']['uid'] for rs in matrix.get('replicasets','-n',CONTROLLER_NS)['items']
+    replicas = {rs['metadata']['uid'] for rs in matrix.system_get('replicasets')['items']
                 if controlling_uid(rs, 'Deployment') == deployment['metadata']['uid']}
     population = set()
-    for pod in matrix.get('pods','-n',CONTROLLER_NS)['items']:
+    for pod in matrix.system_get('pods')['items']:
         meta = pod['metadata']
         selected = all(meta.get('labels', {}).get(k) == v for k,v in selectors.items())
         owned = controlling_uid(pod,'ReplicaSet') in replicas
@@ -143,11 +142,11 @@ def wait_absent(matrix, deployment, service, previous):
     # Allow the full 300-second grace period of the pinned chart.
     deadline = time.monotonic() + 325
     while time.monotonic() < deadline:
-        current = matrix.get('deployment',deployment['metadata']['name'],'-n',CONTROLLER_NS)
+        current = matrix.system_get('deployments',deployment['metadata']['name'])
         if current['metadata']['uid'] != deployment['metadata']['uid'] or current['spec'] != {**deployment['spec'],'replicas':0}:
             raise RuntimeError('Controller identity or desired zero replicas changed')
         remaining = serving_pods(matrix,deployment,service,previous)
-        slices = matrix.get('endpointslices.discovery.k8s.io','-n',CONTROLLER_NS,'-l','kubernetes.io/service-name=webhook')['items']
+        slices = matrix.system_get('endpointslices')['items']
         if not remaining and not any(item.get('endpoints') for item in slices):
             return
         time.sleep(2)
@@ -157,7 +156,7 @@ def wait_absent(matrix, deployment, service, previous):
 @contextmanager
 def stopped_controller(matrix, observe_drain=None):
     original = locate_controller(matrix)
-    service = matrix.get('service','webhook','-n',CONTROLLER_NS)
+    service = matrix.system_get('services','webhook')
     before = serving_pods(matrix,original,service,set())
     if len(before) < original['spec']['replicas']:
         raise RuntimeError('Original serving Pod UIDs not established')
@@ -172,7 +171,7 @@ def stopped_controller(matrix, observe_drain=None):
         yield
         wait_absent(matrix, original, service, before)
     finally:
-        current = matrix.get('deployment', name, '-n', CONTROLLER_NS)
+        current = matrix.system_get('deployments',name)
         if current['metadata']['uid'] != original['metadata']['uid']:
             raise RuntimeError('Original controller identity changed during recovery')
         if current['spec'] != original['spec']:
@@ -196,7 +195,7 @@ def endpoint_failure(text, webhook, service):
 
 
 def controller_outage(matrix):
-    service = matrix.get('service', 'webhook', '-n', CONTROLLER_NS)
+    service = matrix.system_get('services','webhook')
     def draining():
         result = probe(matrix, 'controller-outage')
         observed = 'INTEGRATION_ERROR' if result.returncode else 'ACCEPT'

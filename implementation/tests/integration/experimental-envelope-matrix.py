@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 HERE = Path(__file__).resolve().parent
@@ -187,8 +188,59 @@ class Matrix:
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess(cmd, 124, '', 'Client timed out waiting for apiserver')
 
+    def read_api(self, label, args):
+        # After a complete controller restart, kubectl discovery/CRD conversion
+        # can briefly fail while the matching Deployment is already ready.
+        # Retry only unavailable reads. Absence, RBAC and invalid data still fail.
+        deadline = time.monotonic() + 50
+        for attempt in range(5):
+            result = self.k('get', *args)
+            if not result.returncode:
+                try:
+                    obj = json.loads(result.stdout)
+                    if not isinstance(obj, dict):
+                        raise ValueError('not an object')
+                    return obj
+                except ValueError as exc:
+                    raise ValueError(label + ': API returned invalid JSON object') from exc
+            text = result.stderr
+            transient = (result.returncode == 124 or re.search(
+                r'connection refused|connection reset|unexpected EOF|no endpoints available for service|'
+                r'serviceunavailable|server is currently unable to handle|context deadline exceeded|'
+                r'i/o timeout|TLS handshake timeout|connection to the server .* was refused', text, re.I))
+            if not transient or attempt == 4 or time.monotonic() >= deadline:
+                raise RuntimeError(label + ' failed, exit ' + str(result.returncode) + ': ' + short_diagnostic(result))
+            time.sleep(2)
+
     def get(self, *args):
-        return as_json(self.k('get', *args, '-o', 'json'))
+        return self.read_api('kubectl get ' + ' '.join(args), [*args, '-o', 'json'])
+
+    def system_get(self, resource, name=None):
+        # Use fixed, typed API collections in the controller namespace. Ordinary
+        # kubectl get emits a generic List and performs discovery; the raw API
+        # gives an unambiguous resource-specific List even with zero endpoints.
+        resources = {'services': ('v1', 'Service'), 'pods': ('v1', 'Pod'),
+                     'replicasets': ('apps/v1', 'ReplicaSet'), 'deployments': ('apps/v1', 'Deployment'),
+                     'endpointslices': ('discovery.k8s.io/v1', 'EndpointSlice')}
+        version, kind = resources[resource]
+        path = ('/api/' if version == 'v1' else '/apis/') + version + '/namespaces/' + CONTROL_NS + '/' + resource
+        if name is not None:
+            if not re.fullmatch(r'[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?', name):
+                raise ValueError('Invalid controller resource name')
+            path += '/' + name
+        elif resource == 'endpointslices':
+            path += '?labelSelector=kubernetes.io%2Fservice-name%3Dwebhook'
+        obj = self.read_api('controller namespace GET ' + resource + '/' + (name or '(list)'), ['--raw', path])
+        if obj.get('apiVersion') != version or obj.get('kind') != kind + ('List' if name is None else ''):
+            raise ValueError('Unexpected controller API version/kind for ' + resource)
+        items = obj.get('items') if name is None else [obj]
+        if not isinstance(items, list):
+            raise ValueError('Invalid controller API list for ' + resource)
+        for item in items:
+            meta = item.get('metadata', {})
+            if meta.get('namespace') != CONTROL_NS or not meta.get('uid') or (name and meta.get('name') != name):
+                raise ValueError('Controller resource identity/namespace mismatch for ' + resource)
+        return obj
 
     def pod(self, name):
         return {'apiVersion':'v1', 'kind':'Pod', 'metadata':{'name':name, 'namespace':NAMESPACE},

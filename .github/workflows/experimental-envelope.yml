@@ -243,7 +243,7 @@ jobs:
               result=0
               bash implementation/tests/integration/experimental-envelope-admission.sh --profile "$profile" 2>&1 |
                 awk -v note="$note" -v profile="$profile" '
-                /^(#[0-9]+ [0-9.]+ )?(E: |W: Failed to fetch |Err:)|^Admission matrix integration error:|^INTEGRATION_ERROR:|^ERROR:|^Error:|^error:|^Development (checks|analysis) |^\{"schema" *: *"(experimental-envelope-|evidence-lifecycle-summary)/ {
+                /^(#[0-9]+ [0-9.]+ )?(E: |W: Failed to fetch |Err:)|^Admission matrix integration error:|^CI verification failed:|^Authenticated bundle content failed:|^Producer checkpoint |^(INTEGRATION_ERROR|CONFIGURATION_ERROR|POLICY_REJECTED):|^ERROR:|^Error:|^error:|^Development (checks|analysis) |^\{"schema" *: *"(experimental-envelope-|evidence-lifecycle-summary)/ {
                   if (++n <= 90) print profile " " substr($0,1,7000) >> note
                 } {print}' || result=$?
               capacity "$profile" after >> "$note"
@@ -258,17 +258,32 @@ jobs:
             bash implementation/tests/integration/experimental-controller-trial.sh --retirement-drill 2>&1 |
               awk -v note="$note" '/^Controller retirement drill failed:|^\{"schema": ?"experimental-envelope-retirement/ {
                 print "retirement " substr($0,1,2000) >> note
+              } {print}' || exit 1
+            # The drill has verified retirement. Exercise the ordinary backend on this exact checkout.
+            capacity kyverno before >> "$note"
+            bash bin/deliver local --evidence-mode development 2>&1 |
+              awk -v note="$note" '/^Development (checks|analysis) |^\{"schema": ?"evidence-lifecycle-summary/ {
+                print "kyverno " substr($0,1,7000) >> note
               } {print}' || status=1
+            capacity kyverno after >> "$note"
             exit "$status"
             TRIAL
-      - name: Publish bounded case and lifecycle observations
+      - name: Report fixed workload admission
         if: always()
         run: |
           note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
-          if [[ -s "$note" && ! -L "$note" ]]; then
-            python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note"
-            rm -- "$note"
-          else
-            echo '::error title=Admission trial::No profile summary was produced.'
-            exit 1
-          fi
+          test -s "$note" && test ! -L "$note"
+          python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" fixed
+      - name: Report independent consumers
+        if: always()
+        run: |
+          note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          test -s "$note" && test ! -L "$note"
+          python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" node java
+      - name: Report retirement and default backend regression
+        if: always()
+        run: |
+          note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          test -s "$note" && test ! -L "$note"
+          python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" retirement kyverno
+          rm -- "$note"

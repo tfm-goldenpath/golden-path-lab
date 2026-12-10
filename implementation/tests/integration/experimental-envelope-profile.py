@@ -75,10 +75,10 @@ def supervise(profile, work, report):
                 signal.signal(sig, old)
 
 
-def report_ci(note):
+def report_ci(note, selected=None):
     """Keep each native notice below GitHub's 4096-byte check annotation limit."""
     groups = {name: {'profile':name, 'cases':{}, 'capacity':[], 'diagnostics':[]}
-              for name in ('fixed', 'node', 'java', 'retirement')}
+              for name in ('fixed', 'node', 'java', 'retirement', 'kyverno')}
     for raw in note.read_text().splitlines():
         if raw.startswith('{'):
             observation = json.loads(raw)
@@ -88,6 +88,18 @@ def report_ci(note):
         if name not in groups:
             raise ValueError('Unknown profile in CI note')
         group = groups[name]
+        if line.startswith('Producer checkpoint '):
+            phase = line.removeprefix('Producer checkpoint ')
+            if re.fullmatch(r'(begin|end) [A-Za-z0-9_-]+', phase):
+                group['producerCheckpoint'] = phase
+            continue
+        if line.startswith('Development checks '):
+            result = json.loads(line.removeprefix('Development checks '))
+            # Capture the failing stage before the renderer bounds free-text diagnostics.
+            group['checkStatus'] = result['status']
+            group['stopped'] = result['stopped']
+            group['lastCompleted'] = result['completed'][-1:] if result['completed'] else []
+            continue
         if not line.startswith('{'):
             if len(group['diagnostics']) < 6:
                 group['diagnostics'].append(line[:550])
@@ -111,6 +123,8 @@ def report_ci(note):
         print('::notice title=Admission ' + name + '::' + content.replace('%','%25'))
 
     for name, group in groups.items():
+        if selected and name not in selected:
+            continue
         if not (group['cases'] or group['capacity'] or group['diagnostics'] or len(group) > 4):
             continue
         cases = group.pop('cases')
@@ -173,7 +187,7 @@ def main():
 
 
 if __name__ == '__main__':
-    if len(sys.argv) == 3 and sys.argv[1] == '--report-ci':
-        report_ci(Path(sys.argv[2]))
+    if len(sys.argv) >= 3 and sys.argv[1] == '--report-ci':
+        report_ci(Path(sys.argv[2]), sys.argv[3:])
     else:
         sys.exit(main())

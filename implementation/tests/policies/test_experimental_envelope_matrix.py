@@ -19,6 +19,37 @@ def result(text, status=1):
 
 
 class MatrixTests(unittest.TestCase):
+    def test_controller_list_is_typed_namespaced_and_empty_only_on_success(self):
+        matrix = object.__new__(m.Matrix)
+        response = lambda obj:subprocess.CompletedProcess([],0,json.dumps(obj),'')
+        cases = [('pods','PodList','v1','/api/v1/namespaces/gp-envelope-system/pods'),
+                 ('replicasets','ReplicaSetList','apps/v1','/apis/apps/v1/namespaces/gp-envelope-system/replicasets'),
+                 ('endpointslices','EndpointSliceList','discovery.k8s.io/v1',
+                  '/apis/discovery.k8s.io/v1/namespaces/gp-envelope-system/endpointslices?labelSelector=kubernetes.io%2Fservice-name%3Dwebhook')]
+        for collection,kind,version,path in cases:
+            with self.subTest(collection=collection):
+                document = {'apiVersion':version,'kind':kind,'items':[]}
+                with patch.object(matrix,'k',return_value=response(document)) as client:
+                    self.assertEqual(matrix.system_get(collection)['items'],[])
+                    client.assert_called_once_with('get','--raw',path)
+                for invalid in [{**document,'kind':'List'}, {**document,'items':None},
+                                {**document,'items':[{'metadata':{'uid':'x','namespace':'tfm-golden'}}]}]:
+                    with patch.object(matrix,'k',return_value=response(invalid)), self.assertRaises(ValueError):
+                        matrix.system_get(collection)
+
+    def test_readonly_retry_preserves_forbidden_and_unavailable_diagnostics(self):
+        matrix = object.__new__(m.Matrix)
+        unavailable = result('Error from server: conversion webhook: no endpoints available for service "webhook"')
+        success = subprocess.CompletedProcess([],0,'{"metadata":{"uid":"cip"}}','')
+        with patch.object(matrix,'k',side_effect=[unavailable,success]) as client, patch.object(m.time,'sleep') as delay:
+            self.assertEqual(matrix.get('clusterimagepolicy','policy')['metadata']['uid'],'cip')
+            self.assertEqual(client.call_count,2)
+            delay.assert_called_once()
+        denied = result('Error from server (Forbidden): cannot list Pods')
+        with patch.object(matrix,'k',return_value=denied) as client, self.assertRaisesRegex(RuntimeError,'pods/.*Forbidden'):
+            matrix.system_get('pods')
+        self.assertEqual(client.call_count,1)
+
     def test_exact_native_policy_and_binding(self):
         message = "Error from server (Forbidden): ValidatingAdmissionPolicy 'gp-envelope-pods' with binding 'gp-envelope-pods' denied request: RUNTIME: restricted container security context required"
         args = ('gp-envelope-pods','RUNTIME:')
@@ -93,13 +124,18 @@ class NoticeTests(unittest.TestCase):
                      for i in range(25)]
             lines.append('fixed ' + json.dumps({'schema':'evidence-lifecycle-summary/v1',
                          'mode':'development','retained':False,'cleanupStatus':0}))
+            lines.append('fixed Development checks ' + json.dumps({'status':'ERROR','completed':['one'] * 80,
+                                                                   'stopped':['actual-stage']}))
+            lines.append('node Development checks ' + json.dumps({'status':'PASS','completed':[],'stopped':[]}))
             note.write_text('\n'.join(lines))
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
-                module.report_ci(note)
+                module.report_ci(note, ['fixed'])
         messages = output.getvalue().splitlines()
         groups = [json.loads(msg.split('fixed::')[1]) for msg in messages]
         self.assertLess(len(messages), 10)
         self.assertTrue(all(len(msg.encode()) < 4096 for msg in messages))
         self.assertEqual(sum(len(group.get('cases',{})) for group in groups),25)
         self.assertFalse(groups[0]['evidence-lifecycle-summary']['retained'])
+        self.assertEqual(groups[0]['stopped'],['actual-stage'])
+        self.assertEqual(groups[0]['lastCompleted'],['one'])

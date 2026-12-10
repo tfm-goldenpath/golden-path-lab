@@ -49,6 +49,12 @@ class ControllerFixture:
             return {'items':[{'endpoints':[{'conditions':{'ready':True}}] if self.spec['replicas'] else []}]}
         raise AssertionError(resource)
 
+    def system_get(self, resource, name=None):
+        resource = {'services':'service','endpointslices':'endpointslices.discovery.k8s.io'}.get(resource, resource)
+        if resource == 'deployments' and name:
+            resource = 'deployment'
+        return self.get(resource)
+
     def k(self, *args):
         patch_ops = json.loads(args[-1])
         if patch_ops[:2] != [{'op':'test','path':'/metadata/uid','value':self.meta['uid']},
