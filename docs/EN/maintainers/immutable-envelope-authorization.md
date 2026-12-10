@@ -58,6 +58,8 @@ bash implementation/tests/integration/experimental-controller-trial.sh --retirem
 
 The independent retirement drill interrupts an installed controller trial before workload authorization, disconnects only that child from Docker during cleanup, and runs the normal M1 recovery command. It checks the original signal result, both cleanup outcomes, the disappearance of every receipted container and volume, and retirement of the private directory.
 
+The unmodified independent Node template was rejected by the vulnerability policy on the first trial. The CI Node retry creates a second consumer commit, applying the five reviewed Alpine package pins already used by the fixed service on the identical base digest. Reproduce that specific variant with `bash implementation/tests/integration/experimental-envelope-admission.sh --profile node --apply-reviewed-alpine-fixes`. The unmodified template remains available with `--profile node`. Both variants require the same seven checks and real image-specific signatures.
+
 | Scope | Oracle |
 | --- | --- |
 | Canonical local bundles and classic OCI layers | The official tester must accept the four original selections and reject a different selected E on the same candidate set. |

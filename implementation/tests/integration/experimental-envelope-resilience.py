@@ -127,16 +127,32 @@ def stopped_controller(matrix):
         wait_replicas(matrix, original, desired)
 
 
+def endpoint_failure(text, webhook, service):
+    if text.count('failed calling webhook "') != 1 or 'failed calling webhook "' + webhook + '"' not in text:
+        return False
+    if 'no endpoints available for service "webhook"' in text:
+        return True
+    host = 'webhook.' + CONTROLLER_NS + '.svc'
+    addresses = service['spec'].get('clusterIPs') or [service['spec']['clusterIP']]
+    ports = [p['port'] for p in service['spec']['ports'] if p.get('protocol', 'TCP') == 'TCP']
+    # With ClusterIP routing, kube-proxy rejects the server's TCP connection
+    # while the owned Service has zero ready endpoints. Require its exact host
+    # and live socket address. Timeouts and refusals elsewhere stay unattributed.
+    return any(f'Post "https://{host}:{port}/' in text and f'dial tcp {ip}:{port}: connect: connection refused' in text
+               for ip in addresses for port in ports)
+
+
 def controller_outage(matrix):
+    service = matrix.get('service', 'webhook', '-n', CONTROLLER_NS)
     with stopped_controller(matrix):
+        current = matrix.get('service', 'webhook', '-n', CONTROLLER_NS)
+        if current['metadata']['uid'] != service['metadata']['uid'] or current['spec'] != service['spec']:
+            raise RuntimeError('Controller webhook Service changed during the outage')
         result = probe(matrix, 'controller-outage')
-        text = result.stderr
-        exact = (text.count('failed calling webhook "') == 1
-                 and 'failed calling webhook "' + matrix.webhook + '"' in text
-                 and 'no endpoints available for service "webhook"' in text)
+        exact = result.returncode != 0 and endpoint_failure(result.stderr, matrix.webhook, service)
         matrix.record('controller-outage', 'INTEGRATION_ERROR', 'INTEGRATION_ERROR' if result.returncode else 'ACCEPT',
-                      'apiserver/webhook-endpoints' if result.returncode and exact else 'unattributed',
-                      'zero ready endpoints; named webhook endpoint error=' + str(exact))
+                      'apiserver/webhook-endpoints' if exact else 'unattributed',
+                      'zero ready endpoints, owned webhook unavailable' if exact else matrix.diagnostic(result))
     after_restore(matrix, 'controller-restored')
 
 

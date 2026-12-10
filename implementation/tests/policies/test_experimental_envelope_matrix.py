@@ -98,7 +98,28 @@ class NoticeTests(unittest.TestCase):
             with contextlib.redirect_stdout(output):
                 module.report_ci(note)
         messages = output.getvalue().splitlines()
-        self.assertEqual(len(messages),1)
-        group = json.loads(messages[0].split('fixed::')[1])
-        self.assertEqual(len(group['cases']),25)
-        self.assertFalse(group['evidence-lifecycle-summary']['retained'])
+        groups = [json.loads(msg.split('fixed::')[1]) for msg in messages]
+        self.assertLess(len(messages), 10)
+        self.assertTrue(all(len(msg.encode()) < 4096 for msg in messages))
+        self.assertEqual(sum(len(group.get('cases',{})) for group in groups),25)
+        self.assertFalse(groups[0]['evidence-lifecycle-summary']['retained'])
+
+
+class ReviewedConsumerTests(unittest.TestCase):
+    def test_scoped_alpine_variant_preserves_stage_and_requires_exact_base(self):
+        import shutil
+        import tempfile
+        module = m.module('reviewed_node_profile', m.HERE / 'experimental-envelope-profile.py')
+        with tempfile.TemporaryDirectory() as work:
+            dockerfile = Path(work) / 'Dockerfile'
+            original = module.ENGINE / 'templates/node-http/service/Dockerfile'
+            shutil.copyfile(original,dockerfile)
+            pins = module.apply_reviewed_alpine_fixes(dockerfile)
+            self.assertEqual(len(pins),5)
+            inserted = 'RUN apk add --no-cache --upgrade ' + ' '.join(pins) + '\n'
+            self.assertEqual(dockerfile.read_text().replace(inserted,''),original.read_text())
+            with self.assertRaisesRegex(ValueError, 'already contains'):
+                module.apply_reviewed_alpine_fixes(dockerfile)
+            dockerfile.write_text(original.read_text().replace('24.22.1','24.22.0'))
+            with self.assertRaisesRegex(ValueError, 'identical Alpine base'):
+                module.apply_reviewed_alpine_fixes(dockerfile)

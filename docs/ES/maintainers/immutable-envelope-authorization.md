@@ -58,6 +58,8 @@ bash implementation/tests/integration/experimental-controller-trial.sh --retirem
 
 El ensayo independiente de retirada interrumpe el controlador instalado antes de autorizar un workload, desconecta únicamente a ese proceso de Docker durante la limpieza y ejecuta la recuperación ordinaria de M1. Comprueba el resultado de la señal, las dos limpiezas, la desaparición de cada contenedor y volumen identificados por recibo y la retirada del directorio privado.
 
+La política de vulnerabilidades rechazó la plantilla Node independiente original en el primer ensayo. En la repetición de CI se crea un segundo commit del consumidor aplicando las cinco versiones Alpine revisadas que ya usa el servicio fijo con el mismo digest base. Reproduce esa variante con `bash implementation/tests/integration/experimental-envelope-admission.sh --profile node --apply-reviewed-alpine-fixes`. Con `--profile node` se ejecuta la plantilla original. Ambas variantes deben superar los mismos siete controles y emitir sus firmas para la imagen real.
+
 | Ámbito | Oráculo |
 | --- | --- |
 | Bundles locales y blobs OCI clásicos | El tester oficial debe aceptar las cuatro selecciones originales y rechazar un E distinto frente a los mismos candidatos. |

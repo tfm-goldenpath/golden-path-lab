@@ -60,6 +60,18 @@ class ControllerFixture:
 
 
 class ResilienceTests(unittest.TestCase):
+    def test_outage_requires_named_hook_and_verified_service_socket(self):
+        service = {'spec':{'clusterIP':'10.96.5.2', 'ports':[{'port':443}]}}
+        prefix = 'failed calling webhook "policy.sigstore.dev": failed to call webhook: '
+        url = 'Post "https://webhook.gp-envelope-system.svc:443/validate?timeout=25s": '
+        refusal = 'dial tcp 10.96.5.2:443: connect: connection refused'
+        check = lambda text:resilience.endpoint_failure(text, 'policy.sigstore.dev', service)
+        self.assertTrue(check(prefix + 'no endpoints available for service "webhook"'))
+        self.assertTrue(check(prefix + url + refusal))
+        self.assertFalse(check(prefix + url + refusal.replace('10.96.5.2','10.96.5.3')))
+        self.assertFalse(check(prefix.replace('policy.sigstore.dev','other') + url + refusal))
+        self.assertFalse(check(prefix + url + 'context deadline exceeded'))
+
     def test_controller_recovery_after_interruption(self):
         matrix = ControllerFixture()
         original = copy.deepcopy(matrix.spec)

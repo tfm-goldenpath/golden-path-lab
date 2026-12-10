@@ -241,9 +241,11 @@ jobs:
             for profile in fixed node java; do
               capacity "$profile" before >> "$note"
               result=0
-              bash implementation/tests/integration/experimental-envelope-admission.sh --profile "$profile" 2>&1 |
+              options=()
+              if [[ "$profile" == node ]]; then options+=(--apply-reviewed-alpine-fixes); fi
+              bash implementation/tests/integration/experimental-envelope-admission.sh --profile "$profile" "${options[@]}" 2>&1 |
                 awk -v note="$note" -v profile="$profile" '
-                /^Admission matrix integration error:|^INTEGRATION_ERROR:|^ERROR:|^Error:|^error:|^Development checks |^\{"schema" *: *"(experimental-envelope-|evidence-lifecycle-summary)/ {
+                /^(#[0-9]+ [0-9.]+ )?(E: |W: Failed to fetch |Err:)|^Admission matrix integration error:|^INTEGRATION_ERROR:|^ERROR:|^Error:|^error:|^Development (checks|analysis) |^\{"schema" *: *"(experimental-envelope-|evidence-lifecycle-summary)/ {
                   if (++n <= 90) print profile " " substr($0,1,7000) >> note
                 } {print}' || result=$?
               capacity "$profile" after >> "$note"

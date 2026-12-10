@@ -3,8 +3,9 @@
 set -Eeuo pipefail
 umask 077
 probe_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
-if [[ $# == 2 && $1 == --profile ]]; then
-  exec python3 "$probe_dir/experimental-envelope-profile.py" "$2"
+if [[ $# -ge 2 && $1 == --profile ]]; then
+  shift
+  exec python3 "$probe_dir/experimental-envelope-profile.py" "$@"
 fi
 # This internal invocation is the direct child of the M1 supervisor.
 [[ $# == 3 && $1 == --delivery-child && ${GP_RUN_SUPERVISOR_PID:-} == "$PPID" &&

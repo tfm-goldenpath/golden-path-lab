@@ -108,6 +108,7 @@ def protected_spec(obj):
 
 class Matrix:
     namespace = NAMESPACE
+    diagnostic = staticmethod(short_diagnostic)
 
     def __init__(self, profile):
         self.profile = profile
@@ -278,11 +279,13 @@ class Matrix:
                 obj['spec']['volumes'] = [{'name':'probe','hostPath':{'path':'/nonexistent-golden-path-test','type':'Directory'}}]
             self.decision(case,self.create(obj),REJECT,'gp-envelope-pods',message)
         container = self.template['spec']['template']['spec']['containers'][0]
-        body = {'spec':{'ephemeralContainers':[{'name':'envelope-probe','image':self.image,'securityContext':container['securityContext']}]}}
-        for case, restricted, control, marker in [('ephemeral-rbac',True,'RBAC','cannot patch resource "pods/ephemeralcontainers"'),
+        pod = self.get('pod',self.generated_pod,'-n',NAMESPACE)
+        pod['spec'].setdefault('ephemeralContainers', []).append(
+            {'name':'envelope-probe','image':self.image,'securityContext':container['securityContext']})
+        endpoint = '/api/v1/namespaces/' + NAMESPACE + '/pods/' + self.generated_pod + '/ephemeralcontainers?dryRun=All'
+        for case, restricted, control, marker in [('ephemeral-rbac',True,'RBAC','cannot update resource "pods/ephemeralcontainers"'),
                                                   ('ephemeral-runtime',False,'gp-envelope-pods-ephemeralcontainers','EPHEMERAL:')]:
-            result = self.k('-n',NAMESPACE,'patch','pod',self.generated_pod,'--subresource=ephemeralcontainers','--dry-run=server',
-                            '--type=merge','-p',json.dumps(body),actor=restricted)
+            result = self.k('replace','--raw',endpoint,'-f','-',obj=pod,actor=restricted)
             self.decision(case,result,REJECT,control,marker)
         # Persist only a zero-replica probe, so an unexpected UPDATE acceptance
         # cannot start the relaxed test template. It belongs to this M1 cluster.
