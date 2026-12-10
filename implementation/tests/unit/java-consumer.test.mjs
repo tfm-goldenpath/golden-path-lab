@@ -135,7 +135,9 @@ test('Java runtime bootstrap retries only transient snapshot acquisition with fr
   const script = dockerfile.match(/^RUN <<'UBUNTU_SNAPSHOT'\n([\s\S]+?)^UBUNTU_SNAPSHOT$/m)[1];
   const calls = join(temp, 'apt-calls');
   fs.writeFileSync(join(temp, 'apt-get'), [
-    '#!/bin/sh', 'printf "%s\\n" "$*" >> "$CALLS"', 'printf "%s\\n" "$DIAGNOSTIC" >&2', 'exit 100',
+    '#!/bin/sh', 'printf "%s\\n" "$*" >> "$CALLS"',
+    'case "$MODE:$*" in packages:*update|missing:*) exit 0 ;; esac',
+    'printf "%s\\n" "$DIAGNOSTIC" >&2', 'exit 100',
   ].join('\n'), {mode:0o700});
   for (const [diagnostic, attempts, cause] of [
     ['E: Failed to fetch mirror+file:/fixture  502  Bad Gateway\nE: The repository does not have a Release file', 2, 'http-502'],
@@ -162,5 +164,18 @@ test('Java runtime bootstrap retries only transient snapshot acquisition with fr
       assert.equal(summaries[index], 'Java APT diagnostic phase=index exit=100 cause=' + cause + ' attempt=' + (index + 1) + '/2');
     }
     assert.deepEqual(fs.readdirSync(temp).sort(), ['apt-calls', 'apt-get']);
+  }
+  for (const [mode, phase, cause, exit] of [
+    ['packages', 'packages', 'version-unavailable', 100],
+    ['missing', 'verify-payload', 'missing-deb', 66],
+  ]) {
+    fs.writeFileSync(calls, '');
+    const proc = spawnSync('sh', ['-s'], {input:script, encoding:'utf8', env:{
+      ...process.env, PATH:temp + ':' + process.env.PATH, TMPDIR:temp, CALLS:calls,
+      DIAGNOSTIC:'E: Version xyz for apt was not found', MODE:mode,
+    }});
+    assert.equal(proc.status, exit, proc.stderr);
+    assert.equal(proc.stderr.trim(), 'Java APT diagnostic phase=' + phase + ' exit=' + exit + ' cause=' + cause + ' attempt=1/2');
+    assert.doesNotMatch(fs.readFileSync(calls, 'utf8'), /--no-download/);
   }
 });

@@ -117,7 +117,7 @@ def install_observation(line):
         observation = json.loads(line.removeprefix('Experimental admission '))
         if (not install_operation.fullmatch(observation['operation']) or type(observation['exit']) is not int
                 or not 0 <= observation['exit'] <= 255 or observation['observed'] not in
-                ('ACCEPT', 'POLICY_REJECTED', 'INTEGRATION_ERROR') or observation['control'] not in
+                ('ACCEPT', 'POLICY_REJECTED', 'CONFIGURATION_ERROR', 'INTEGRATION_ERROR') or observation['control'] not in
                 ('gp-envelope-deployments', 'policy.sigstore.dev', 'apiserver/webhook-call',
                  'restricted-actor/admission', 'unattributed')):
             return None

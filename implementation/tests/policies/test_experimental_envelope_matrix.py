@@ -175,6 +175,9 @@ class NoticeTests(unittest.TestCase):
                'control':'unattributed', 'diagnostic':'connection refused private'}
         clean = module.install_observation('Experimental admission ' + json.dumps(raw))
         self.assertEqual(clean['diagnostic'], 'connection refused')
+        raw.update(operation='render-selected-policy', observed='CONFIGURATION_ERROR', diagnostic='unattributed (empty stderr)')
+        self.assertEqual(module.install_observation('Experimental admission ' + json.dumps(raw))['observed'],
+                         'CONFIGURATION_ERROR')
         raw['operation'] = 'private'
         self.assertIsNone(module.install_observation('Experimental admission ' + json.dumps(raw)))
 
