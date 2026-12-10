@@ -125,6 +125,91 @@ class EnvelopeControllerTests(unittest.TestCase):
                 self.assertNotIn('warning',log.getvalue())
                 self.assertNotIn('untrusted',log.getvalue())
 
+    def test_prepared_cip_uses_verified_socket_only_and_one_material_create(self):
+        controller = object.__new__(backend.Cluster)
+        controller.state = {'imageRepository':'fixture', 'digest':'sha256:example'}
+        controller.kubectl = ['kubectl','--kubeconfig','/private','--context','owned']
+        name = 'gp-envelope-' + backend.hashlib.sha256(b'fixture@sha256:example').hexdigest()[:40]
+        policy = {'apiVersion':'policy.sigstore.dev/v1beta1', 'kind':'ClusterImagePolicy',
+                  'metadata':{'name':name}, 'spec':{'images':[{'glob':'private-image'}]}}
+        marks = {'meta.helm.sh/release-name':backend.RELEASE,'meta.helm.sh/release-namespace':backend.SYSTEM}
+        service = {'metadata':{'name':'webhook','namespace':backend.SYSTEM,'uid':'service-uid','annotations':marks},
+                   'spec':{'clusterIP':'10.96.5.2','ports':[{'port':443,'protocol':'TCP'}]}}
+        rule = {'apiGroups':['policy.sigstore.dev'],'apiVersions':['v1beta1'],'operations':['CREATE'],
+                'resources':['clusterimagepolicies']}
+        resources = {'webhook':service}
+        for kind, hook in backend.CIP_HOOKS:
+            resources[hook] = {'metadata':{'uid':hook+'-uid', 'name':hook, 'annotations':marks},
+                'webhooks':[{'name':hook, 'failurePolicy':'Fail', 'admissionReviewVersions':['v1'], 'rules':[rule],
+                    'clientConfig':{'caBundle':'fixture','service':{'name':'webhook','namespace':backend.SYSTEM,
+                                    'port':443,'path':'/'+hook.split('.')[0]}}}]}
+        controller.get = lambda _kind, name, *_args, **_kwargs: resources[name]
+        def refusal(hook):
+            return (f'Error from server (InternalError): error when creating "STDIN": Internal error occurred: '
+                    f'failed calling webhook "{hook}": failed to call webhook: '
+                    f'Post "https://webhook.{backend.SYSTEM}.svc:443/{hook.split(".")[0]}?timeout=10s": '
+                    'dial tcp 10.96.5.2:443: connect: connection refused')
+        denied = 'admission webhook "validating.clusterimagepolicy.sigstore.dev" denied the request: invalid policy'
+        rejected = refusal(backend.CIP_HOOKS[0][1])
+        recovered = [(1,rejected),(1,refusal(backend.CIP_HOOKS[1][1])),(0,'')]
+        for responses, creates in [(recovered,1), ([(0,'')],1), ([(1,rejected)]*4,0),
+                ([(1,denied)],0), ([(1,'untrusted tokensecret ::error::')],0),
+                ([(1,rejected+' x509: certificate signed by unknown authority')],0),
+                ([(1,rejected.replace('10.96.5.2', '10.96.5.7'))],0),
+                ([(1,rejected.replace('/validating?', '/other?'))],0),
+                ([(1,rejected.replace('validating.clusterimagepolicy', 'foreign'))],0),
+                ([(1,rejected.replace(':443',':444'))],0), ([(124,'timed out')],0), ([(1,'x'*8193)],0)]:
+            with self.subTest(responses=responses):
+                requests = []
+                dry = iter(responses)
+                def command(argv, *, input, stdout, stderr, timeout):
+                    self.assertEqual(argv[:len(controller.kubectl)],controller.kubectl)
+                    self.assertIn('create',argv)
+                    self.assertTrue(0 < timeout <= (12 if '--dry-run=server' in argv else 70))
+                    requests.append((input,'--dry-run=server' in argv))
+                    code, text = next(dry) if requests[-1][1] else (0,'')
+                    return subprocess.CompletedProcess(argv,code,b'',text.encode())
+                with patch.object(backend.subprocess,'run',side_effect=command), patch.object(backend.time,'sleep') as delay, \
+                        patch.object(backend.sys,'stderr',new_callable=io.StringIO) as log:
+                    if creates:
+                        controller.install_selected_policy(policy)
+                    else:
+                        with self.assertRaises(RuntimeError):
+                            controller.install_selected_policy(policy)
+                self.assertEqual([dry_run for _,dry_run in requests],[True]*len(responses)+[False]*creates)
+                self.assertTrue(all(data == json.dumps(policy).encode() for data,_ in requests))
+                self.assertEqual(delay.call_count, len(responses)-1)
+                rows = [json.loads(line.removeprefix('Experimental admission ')) for line in log.getvalue().splitlines()]
+                self.assertEqual([r['exit'] for r in rows],[code for code,_ in responses])
+                self.assertEqual([r['attempt'] for r in rows],list(range(1,1+len(responses))))
+                self.assertTrue(all(r['totalMs'] >= r['durationMs'] >= 0 for r in rows))
+                self.assertEqual(rows[-1]['observed'],'ACCEPT' if creates else 'INTEGRATION_ERROR')
+                if creates:
+                    self.assertEqual(rows[-1]['control'],'admin/CIP-dry-run')
+                if len(responses) > 1:
+                    self.assertEqual(rows[0]['control'],'apiserver/CIP-webhook-socket')
+                self.assertNotRegex(log.getvalue(),r'10\.96|private-image|tokensecret|::error::')
+
+        with patch.object(controller,'selected_create',side_effect=[(0,''),(1,rejected)]) as cmd, \
+                patch.object(backend.sys,'stderr',new_callable=io.StringIO) as log:
+            with self.assertRaises(SystemExit) as halted:
+                controller.install_selected_policy(policy)
+            self.assertEqual(halted.exception.code,1)
+            self.assertEqual([call.kwargs['dry_run'] for call in cmd.call_args_list],[True,False])
+            self.assertIn('"operation":"install-selected-policy"',log.getvalue())
+        # A new Service with the same socket, or a foreign release, is not a retry target.
+        def replace_on_delay(_):
+            service['metadata']['uid'] = 'replacement'
+        with patch.object(controller,'selected_create',return_value=(1,rejected)) as cmd, \
+                patch.object(backend.time,'sleep',side_effect=replace_on_delay), \
+                patch.object(backend.sys,'stderr',new_callable=io.StringIO):
+            with self.assertRaisesRegex(ValueError,'identity or route changed'):
+                controller.install_selected_policy(policy)
+            self.assertEqual(cmd.call_count, 1)
+        service['metadata']['annotations'] = {}
+        with self.assertRaisesRegex(ValueError,'owner'):
+            controller.cip_routes(backend.time.monotonic()+12)
+
     def test_only_the_two_unconditional_chart_templates_are_excluded(self):
         members = {'templates/crds/clusterimagepolicy.yaml': b'old cip',
                    'templates/crds/trustroots.yaml': b'old roots',

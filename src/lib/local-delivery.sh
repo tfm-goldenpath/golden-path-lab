@@ -119,7 +119,7 @@ local_install_envelope_admission() {
   # This command reports sanitized installer-stage failures from its individual tools.
   python3 "$engine_root/envelope-controller.py" install "$state_dir" > "$state_dir/envelope-controller-installed.json"
   envelope_checked_step install-native-policies k create -f "$state_dir/envelope-runtime.json"
-  envelope_checked_step install-selected-policy k create -f "$state_dir/envelope-cip.json"
+  python3 "$engine_root/envelope-controller.py" install-selected-policy "$state_dir"
   envelope_checked_step wait-selected-policy-ready k wait "--for=condition=Ready" --timeout=90s "clusterimagepolicy/$name"
   for native in gp-envelope-pods gp-envelope-deployments gp-envelope-pods-ephemeralcontainers; do
     resource="validatingadmissionpolicy/$native"

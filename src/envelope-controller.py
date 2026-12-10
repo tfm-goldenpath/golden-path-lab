@@ -50,9 +50,9 @@ CRDS = {
     'trustroots.policy.sigstore.dev': ('300-trustroot.yaml', 'aeda3d8b1399fc41f23d2fd00a5aa34fabe9b9f56bb273129035d7ce51672155'),
 }
 POLICY_CONFIG = {'no-match-policy': 'deny', 'fail-on-empty-authorities': 'true', 'enable-oci11': 'false'}
-HOOKS = [('validatingwebhookconfiguration', HOOK), ('mutatingwebhookconfiguration', HOOK),
-         ('validatingwebhookconfiguration', 'validating.clusterimagepolicy.sigstore.dev'),
-         ('mutatingwebhookconfiguration', 'defaulting.clusterimagepolicy.sigstore.dev')]
+CIP_HOOKS = [('validatingwebhookconfiguration', 'validating.clusterimagepolicy.sigstore.dev'),
+             ('mutatingwebhookconfiguration', 'defaulting.clusterimagepolicy.sigstore.dev')]
+HOOKS = [('validatingwebhookconfiguration', HOOK), ('mutatingwebhookconfiguration', HOOK), *CIP_HOOKS]
 HELM_CLUSTER_OBJECTS = [*HOOKS, ('clusterrole', ROLE), ('clusterrolebinding', ROLE)]
 
 
@@ -211,6 +211,21 @@ def check_hook(resource, kind, name):
                         for rule in hook['rules']), f'{kind} does not cover {group}/{resource_name}')
 
 
+def cip_socket_refused(stderr, routes):
+    # Match the entire API server error, including the live hook route and Service
+    # address. Multiple diagnostics, another listener, TLS and denials are final.
+    prefix = r'Error from server \(InternalError\): (?:error when creating "STDIN": )?Internal error occurred: '
+    for name, (_, path, port, addresses) in routes.items():
+        url = re.escape(f'https://webhook.{SYSTEM}.svc:{port}{path}')
+        address = '|'.join(re.escape(ip) for ip in addresses)
+        pattern = (prefix + rf'failed calling webhook "{re.escape(name)}": (?:failed to call webhook: )?'
+                   + rf'Post "{url}(?:\?timeout=(?:[1-9]|[12][0-9]|30)s)?": '
+                   + rf'dial tcp (?:{address}):{port}: connect: connection refused')
+        if re.fullmatch(pattern, stderr.rstrip('\n')):
+            return True
+    return False
+
+
 def check_pod(pod, log):
     containers = pod['spec']['containers']
     statuses = pod['status']['containerStatuses']
@@ -318,8 +333,8 @@ class Cluster:
     def k(self, *args, **kwargs):
         return run(*self.kubectl, *args, **kwargs)
 
-    def get(self, *args):
-        raw = self.k('get', *args, '--ignore-not-found', '-o', 'json')
+    def get(self, *args, **kwargs):
+        raw = self.k('get', *args, '--ignore-not-found', '-o', 'json', **kwargs)
         return json.loads(raw) if raw.strip() else None
 
     def list_items(self, *args):
@@ -414,6 +429,96 @@ class Cluster:
                           'policyConfig': POLICY_CONFIG, 'resultCache': 'upstream NoCache', 'namespace': SYSTEM,
                           'workload': WORKLOAD, 'tagMutation': False}))
 
+    def cip_routes(self, deadline):
+        def read(*resource):
+            remaining = deadline - time.monotonic()
+            require(remaining > 0, 'selected-policy readiness budget expired during identity check')
+            return self.get(*resource, timeout=remaining)
+        def owned_metadata(obj, name):
+            meta = (obj or {}).get('metadata', {})
+            marks = meta.get('annotations', {})
+            require(meta.get('name') == name and meta.get('uid') and marks.get('meta.helm.sh/release-name') == RELEASE
+                    and marks.get('meta.helm.sh/release-namespace') == SYSTEM, 'unexpected CIP webhook resource owner')
+            return meta
+        service = read('service', 'webhook', '-n', SYSTEM)
+        meta = owned_metadata(service, 'webhook')
+        require(meta.get('namespace') == SYSTEM, 'unexpected CIP webhook service namespace')
+        spec = service['spec']
+        # Match only allocated Service addresses, never an address copied from stderr.
+        ips = [ipaddress.ip_address(ip) for ip in spec.get('clusterIPs') or [spec['clusterIP']]]
+        addresses = tuple(str(ip) if ip.version == 4 else f'[{ip}]' for ip in ips)
+        ports = {entry['port'] for entry in spec['ports'] if entry.get('protocol', 'TCP') == 'TCP'}
+        routes = {}
+        for kind, name in CIP_HOOKS:
+            config = read(kind, name)
+            hook_uid = owned_metadata(config, name)['uid']
+            check_hook(config, kind, name)
+            hook, = config['webhooks']
+            target = hook['clientConfig']['service']
+            port = target.get('port', 443)
+            require(port == 443 and port in ports, 'unexpected CIP webhook service port')
+            require(any(all(expected in rule.get(key, []) or '*' in rule.get(key, [])
+                            for key, expected in [('apiGroups','policy.sigstore.dev'), ('apiVersions','v1beta1'),
+                                                 ('operations','CREATE'), ('resources','clusterimagepolicies')])
+                        for rule in hook['rules']), 'expected CIP CREATE webhook rule')
+            routes[name] = ((meta['uid'],hook_uid), target['path'], port, addresses)
+        return routes
+
+    def selected_create(self, data, *, dry_run, timeout):
+        command = [*self.kubectl, 'create']
+        if dry_run:
+            command.append('--dry-run=server')
+        try:
+            result = subprocess.run([*command, '-f', '-', '-o', 'name'], input=data, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE, timeout=timeout)
+            text = result.stderr.decode(errors='replace') if len(result.stderr) <= 8192 else None
+            return (result.returncode if result.returncode >= 0 else 128 - result.returncode), text
+        except subprocess.TimeoutExpired:
+            return 124, 'timed out'
+
+    def install_selected_policy(self, policy):
+        expected_image = self.state['imageRepository'] + '@' + self.state['digest']
+        expected_name = 'gp-envelope-' + hashlib.sha256(expected_image.encode()).hexdigest()[:40]
+        require(policy.get('apiVersion') == 'policy.sigstore.dev/v1beta1' and policy.get('kind') == 'ClusterImagePolicy'
+                and policy.get('metadata', {}).get('name') == expected_name, 'unexpected prepared CIP identity')
+        data = json.dumps(policy).encode()
+        # The same immutable input and owned kubectl context serve every dry-run
+        # and the single material create. All earlier installation errors still stop.
+        start = time.monotonic()
+        deadline = start + 12
+        original = None
+        for attempt in range(1, 5):
+            routes = self.cip_routes(deadline)
+            if original is None:
+                original = routes
+            require(routes == original, 'CIP webhook resource identity or route changed')
+            before = time.monotonic()
+            require(before < deadline, 'selected-policy readiness budget expired')
+            code, text = self.selected_create(data, dry_run=True, timeout=deadline - before)
+            now = time.monotonic()
+            accepted = code == 0 and now <= deadline
+            refused = code == 1 and text is not None and cip_socket_refused(text, routes)
+            diagnostic = public_diagnostic(text) if text is not None else 'response exceeds diagnostic limit'
+            report = {'operation':f'selected-policy-dry-run-{attempt}', 'attempt':attempt, 'exit':code,
+                      'durationMs':round((now - before) * 1000), 'totalMs':round((now - start) * 1000),
+                      'observed':'ACCEPT' if accepted else 'INTEGRATION_ERROR',
+                      'control':'admin/CIP-dry-run' if accepted else 'apiserver/CIP-webhook-socket' if refused else 'unattributed',
+                      'diagnostic':'completed' if accepted else 'timed out' if not code else diagnostic}
+            print('Experimental admission ' + json.dumps(report, separators=(',',':')), file=sys.stderr, flush=True)
+            if accepted:
+                break
+            delay = 2 ** (attempt - 1)
+            if not (refused and attempt < 4 and now + delay < deadline):
+                raise RuntimeError('selected-policy server dry-run failed')
+            time.sleep(delay)
+        code, text = self.selected_create(data, dry_run=False, timeout=70)
+        if code:
+            report = readiness_report('install-selected-policy', code, text or '')
+            if text is None:
+                report['diagnostic'] = 'response exceeds diagnostic limit'
+            print('Experimental admission ' + json.dumps(report, separators=(',',':')), file=sys.stderr, flush=True)
+            raise SystemExit(code)
+
     def drain_controller(self):
         deployment = self.get('deployment', ROLE, '-n', SYSTEM)
         if deployment:
@@ -485,7 +590,7 @@ class Cluster:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('install', 'remove'))
+    parser.add_argument('action', choices=('install', 'remove', 'install-selected-policy'))
     parser.add_argument('state', type=Path)
     args = parser.parse_args()
     receipt = lifecycle.inspect(args.state)
@@ -495,6 +600,8 @@ def main():
         controller = Cluster(receipt, state, Path(scratch))
         if args.action == 'install':
             controller.install()
+        elif args.action == 'install-selected-policy':
+            controller.install_selected_policy(lifecycle.regular_json(args.state / 'envelope-cip.json'))
         else:
             controller.remove()
 
