@@ -296,6 +296,34 @@ class Cluster:
                           'policyConfig': POLICY_CONFIG, 'resultCache': 'upstream NoCache', 'namespace': SYSTEM,
                           'workload': WORKLOAD, 'tagMutation': False}))
 
+    def drain_controller(self):
+        deployment = self.get('deployment', ROLE, '-n', SYSTEM)
+        if deployment:
+            marks = deployment['metadata'].get('annotations', {})
+            require(marks.get('meta.helm.sh/release-name') == RELEASE and marks.get('meta.helm.sh/release-namespace') == SYSTEM,
+                    'refusing to scale a foreign deployment')
+            self.k('scale', '-n', SYSTEM, 'deployment/' + ROLE, '--replicas=0')
+        # The chart gives the webhook 300s to stop. Wait while its RBAC and
+        # serving configuration are still intact, before uninstalling Helm.
+        deadline = time.monotonic() + 325
+        while self.list_items('pods', '-n', SYSTEM, '-l', 'app.kubernetes.io/instance=' + RELEASE):
+            require(time.monotonic() < deadline, 'controller Pods did not drain within their grace period')
+            time.sleep(2)
+
+    def retirement_diagnostic(self, uid):
+        ns = self.get('namespace', SYSTEM)
+        require(ns and ns['metadata']['uid'] == uid and ns['metadata']['labels'].get(OWNER) == self.run_id,
+                'owned namespace unavailable for retirement diagnosis')
+        conditions = [{k: c.get(k) for k in ('type', 'status', 'reason')} for c in ns.get('status', {}).get('conditions', [])[:8]]
+        # Request only names, UIDs and finalizers for the chart's resource types.
+        # In particular, never persist Secret or ConfigMap contents in a diagnostic.
+        kinds = 'pods,replicasets,deployments,leases,services,endpointslices,serviceaccounts,roles,rolebindings,configmaps,secrets'
+        rows = self.k('get', kinds, '-n', SYSTEM, '--ignore-not-found', '--no-headers', '-o',
+                      'custom-columns=KIND:.kind,NAME:.metadata.name,UID:.metadata.uid,FINALIZERS:.metadata.finalizers',
+                      '--request-timeout=8s', timeout=12).decode(errors='replace').splitlines()
+        return {'namespaceUID': uid, 'finalizers': ns.get('spec', {}).get('finalizers', []),
+                'conditions': conditions, 'remaining': [row[:240] for row in rows[:12]], 'listed': len(rows)}
+
     def remove(self):
         ns = self.get('namespace', SYSTEM)
         if ns:
@@ -314,14 +342,24 @@ class Cluster:
                 annotations = obj['metadata'].get('annotations', {})
                 require(releases and annotations.get('meta.helm.sh/release-name') == RELEASE and
                         annotations.get('meta.helm.sh/release-namespace') == SYSTEM, 'refusing foreign or untracked ' + name)
-        if releases:
-            require(len(releases) == 1 and releases[0]['name'] == RELEASE and releases[0]['chart'] == 'policy-controller-0.10.8',
-                    'unexpected Helm release identity')
-            run(*self.helm, 'uninstall', RELEASE, '--no-hooks', '--wait', '--timeout', '2m', timeout=150)
-        for crd in owned_crds:
-            self.k('delete', 'crd', crd, '--timeout=60s')
-        if ns:
-            self.k('delete', 'namespace', SYSTEM, '--timeout=80s', timeout=90)
+        try:
+            if releases:
+                require(len(releases) == 1 and releases[0]['name'] == RELEASE and releases[0]['chart'] == 'policy-controller-0.10.8',
+                        'unexpected Helm release identity')
+                self.drain_controller()
+                run(*self.helm, 'uninstall', RELEASE, '--no-hooks', '--cascade=foreground', '--wait', '--timeout', '2m', timeout=150)
+            for crd in owned_crds:
+                self.k('delete', 'crd', crd, '--timeout=60s')
+            if ns:
+                self.k('delete', 'namespace', SYSTEM, '--timeout=120s', '--request-timeout=120s', timeout=135)
+        except (ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+            if ns:
+                try:
+                    detail = self.retirement_diagnostic(ns['metadata']['uid'])
+                except (KeyError, ValueError, OSError, RuntimeError, subprocess.TimeoutExpired):
+                    detail = {'status': 'owned namespace could not be inspected'}
+                raise RuntimeError(f'{error}; retirement status {json.dumps(detail, separators=(",", ":"))}') from error
+            raise
         require(not self.get('namespace', SYSTEM) and all(not self.get(*obj) for obj in HELM_CLUSTER_OBJECTS)
                 and all(not self.get('crd', name) for name in CRDS), 'controller resources remain in the owned cluster')
         print(json.dumps({'release': RELEASE, 'namespace': SYSTEM, 'remainingControllerResources': 0}))

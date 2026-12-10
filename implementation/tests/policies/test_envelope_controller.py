@@ -113,6 +113,39 @@ class EnvelopeControllerTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 instance.list_items('clusterimagepolicies.policy.sigstore.dev')
 
+    def test_drain_keeps_foreign_deployment_untouched_and_waits_for_pods(self):
+        instance = backend.Cluster.__new__(backend.Cluster)
+        instance.k = Mock()
+        instance.get = Mock(return_value={'metadata': {'annotations': {}}})
+        instance.list_items = Mock(side_effect=[[{'metadata': {'name': 'terminating'}}], []])
+        with self.assertRaisesRegex(ValueError, 'foreign deployment'):
+            instance.drain_controller()
+        instance.k.assert_not_called()
+        instance.get.return_value['metadata']['annotations'] = {'meta.helm.sh/release-name': backend.RELEASE,
+                                                                'meta.helm.sh/release-namespace': backend.SYSTEM}
+        with patch.object(backend.time, 'sleep') as pause:
+            instance.drain_controller()
+        instance.k.assert_called_once_with('scale', '-n', backend.SYSTEM, 'deployment/' + backend.ROLE, '--replicas=0')
+        pause.assert_called_once()
+        self.assertEqual(instance.list_items.call_count, 2)
+
+    def test_diagnostics_return_only_ownership_and_condition_metadata(self):
+        instance = backend.Cluster.__new__(backend.Cluster)
+        instance.run_id = self.run_id
+        instance.get = Mock(return_value={'metadata': {'uid': 'ns1', 'labels': {backend.OWNER: self.run_id}},
+                            'spec': {'finalizers': ['kubernetes']}, 'status': {'conditions': [
+                                {'type': 'NamespaceContentRemaining', 'status': 'True', 'reason': 'SomeResourcesRemain',
+                                 'message': 'untrusted message'}]}})
+        instance.k = Mock(return_value=b'Pod webhook pid1 <none>\n')
+        with self.assertRaisesRegex(ValueError, 'unavailable'):
+            instance.retirement_diagnostic('another')
+        instance.k.assert_not_called()
+        report = instance.retirement_diagnostic('ns1')
+        self.assertEqual(report['remaining'], ['Pod webhook pid1 <none>'])
+        self.assertNotIn('message', report['conditions'][0])
+        self.assertIn('custom-columns=KIND:.kind,NAME:.metadata.name,UID:.metadata.uid,FINALIZERS:.metadata.finalizers',
+                      instance.k.call_args.args)
+
     def test_foreign_namespace_or_claimed_crd_stops_before_delete(self):
         instance = backend.Cluster.__new__(backend.Cluster)
         instance.run_id = self.run_id
