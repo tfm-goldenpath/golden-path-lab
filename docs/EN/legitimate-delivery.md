@@ -7,6 +7,8 @@
 evidence, authorizes deployment to ephemeral local kind, observes the workload,
 then retires its owned resources and temporary results.
 
+The local development option `--admission-backend experimental-envelope` trials a second controller. See the [commands, evidence identity and support limits](maintainers/immutable-envelope-authorization.md#local-envelope).
+
 <a id="prerequisites-and-invocation"></a>
 
 ## Prerequisites and capacity

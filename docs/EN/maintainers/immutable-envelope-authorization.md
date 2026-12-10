@@ -25,6 +25,26 @@ The producer trial runs the same tester against the outputs of a real developmen
 bash implementation/tests/integration/experimental-envelope-delivery.sh --tester "$work/tools/tester"
 ```
 
+### Opt-in local admission
+
+From the repository root in the pinned Linux AMD64 development environment, run:
+
+```bash
+bash implementation/tests/integration/experimental-controller-trial.sh
+bash bin/deliver local --admission-backend experimental-envelope
+bash bin/deliver local --consumer "$consumer" --admission-backend experimental-envelope
+```
+
+The first command provisions and retires an owned kind cluster to test installation independently of application checks. Delivery binds the current workload namespace, source and digest to its trusted catalog. The Sigstore validating webhook authenticates the four selected envelopes. Kubernetes ValidatingAdmissionPolicy enforces the exact image reference and restricted Pod and Deployment settings. The mutating webhook excludes the protected namespace so a supplied tag stays visible. The coordinator waits for readiness, checks policy typing and submits restricted-actor dry runs before deployment. An installation or verification error stops the delivery.
+
+Before creating the selected ClusterImagePolicy, the installer submits the same manifest as a server dry run. It records each attempt and retries only a refused TCP connection from the API server to the verified policy webhook Service. The actual policy is created once.
+
+The installer pins policy-controller v0.15.1, the release CRDs, the image index, Linux AMD64 identity and the SHA-256 of chart 0.10.8. The chart normally deploys v0.13.1. The trial checks the running version, commit and image identity against the pin. The upstream README lists Kubernetes 1.27–1.29. The trial targets Kubernetes 1.35.8. The PR records the observed result. Upstream support for this exact pair and product adoption require independent decisions.
+
+The ordinary development lifecycle retires the whole owned cluster, registry and private materials. After an interrupted delivery, use `bash bin/deliver cleanup "$absolute_state"` with the printed recovery receipt. Subsequent ordinary deliveries select Kyverno by omitting the backend option. The experiment adds one controller replica, CRDs, webhooks, native policies, one private classic manifest plus four envelope blobs per image, and one additional verification pass over the four local canonical bundles. Hosted identity, project release and cutover remain pending.
+
+The experimental workflow selects checks from the Git diff and reports omitted jobs as `NOT_EXECUTED`. A documentation-only PR runs the lightweight selector. On repositories where the workflow is present on the default branch, reproduce the installation trial with `gh workflow run experimental-envelope.yml --ref <reviewed-branch> -f profile=controller`. The pull-request trigger exercises the stack while the workflow awaits its first merge.
+
 ## Historical investigation — November 2026
 
 **INCONCLUSIVE overall; minimal selection works, GO_LOCAL is not established.**

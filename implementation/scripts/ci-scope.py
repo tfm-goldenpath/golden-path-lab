@@ -1,5 +1,7 @@
 """Classify an exact Git change and check local Markdown links in changed guides."""
 import argparse
+import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -38,6 +40,43 @@ def profile(paths):
     return 'docs' if paths and all(path in EDITORIAL for path in paths) else 'full'
 
 
+ENVELOPE_JOBS = ('selection', 'producer', 'controller')
+
+
+def envelope_jobs(paths, requested='auto'):
+    """Select by tested inputs. Branch labels carry no validation semantics."""
+    if requested == 'all' or (requested == 'auto' and paths is None):
+        return list(ENVELOPE_JOBS)
+    if requested != 'auto':
+        if requested not in ENVELOPE_JOBS:
+            raise ValueError('Unknown envelope validation profile')
+        return [requested]
+    selected = set()
+    for path in paths:
+        if path in {'.github/workflows/experimental-envelope.yml', 'implementation/scripts/ci-scope.py',
+                    'implementation/scripts/install-security-tools.sh', 'implementation/versions.env',
+                    'implementation/tools.lock.json', 'src/evidence-lifecycle.py'} or path.startswith(
+                    ('implementation/tooling/', '.devcontainer/', 'implementation/tests/integration/experimental-envelope-capacity.')):
+            selected.update(ENVELOPE_JOBS)
+        elif path in {'src/envelope-controller.py', 'implementation/tests/integration/experimental-controller-trial.sh'}:
+            selected.add('controller')
+        elif path in {'implementation/tests/integration/experimental-envelope-crypto.py',
+                      'implementation/tests/integration/admission-selection-feasibility.py',
+                      'implementation/tests/integration/kyverno-cel-capabilities.py',
+                      'implementation/tests/integration/install-envelope-tester.sh', 'src/envelope-authorization.mjs',
+                      'src/envelope-policy.mjs', 'src/envelope-publication.mjs', 'src/bundle-envelope.mjs',
+                      'src/contracts.mjs', 'src/consumer.mjs', 'src/consumer-profiles.mjs',
+                      'src/validate-sbom-schema.mjs'} or path.startswith('implementation/schemas/'):
+            selected.update(('selection', 'producer'))
+        elif path.startswith('src/lib/') or path in {'src/run-delivery.sh', 'implementation/scripts/codespaces-network.py'}:
+            selected.update(('producer', 'controller'))
+        elif path.startswith(('src/', 'bin/', 'templates/', 'implementation/services/', 'implementation/policies/')) or path in {
+                'implementation/tests/integration/experimental-envelope-delivery.sh',
+                'implementation/scripts/lane-a-validation.py'}:
+            selected.add('producer')
+    return [job for job in ENVELOPE_JOBS if job in selected]
+
+
 def check_links(root, paths):
     errors = []
     for name in paths or ():
@@ -67,9 +106,17 @@ def main():
     parser.add_argument('base')
     parser.add_argument('head')
     parser.add_argument('--check-links', action='store_true')
+    parser.add_argument('--envelope', choices=('auto','all',*ENVELOPE_JOBS))
     args = parser.parse_args()
     paths = changed(args.base, args.head)
-    if args.check_links:
+    if args.envelope:
+        selected = envelope_jobs(paths, args.envelope)
+        print('lanes=' + json.dumps(selected, separators=(',', ':')))
+        if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
+            with open(summary, 'a', encoding='utf-8') as stream:
+                for job in ENVELOPE_JOBS:
+                    print(f"- {job} — {'selected' if job in selected else 'NOT_EXECUTED (outside selected inputs)'}", file=stream)
+    elif args.check_links:
         root = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True).strip())
         # An unavailable baseline selects full CI and the canonical documentation suite.
         errors = check_links(root, paths)

@@ -287,3 +287,26 @@ test('delivery adapter preserves the existing independent Node configuration bin
   const catalog=validateCatalog(fs.readFileSync(f.output),summary.catalogSha256);
   assert.deepEqual(catalog.images[0].consumerBinding,binding);
 });
+
+
+test('native admission applies the prepared references and restricted runtime to the exact namespace',async t=>{
+  const {renderRuntime}=await import('../../../src/envelope-runtime.mjs');
+  const prepared=fixture(t).prepare(),bytes=Buffer.from(JSON.stringify(prepared));
+  const {items}=renderRuntime(bytes,sha(bytes));
+  assert.equal(items.length,6);
+  for (const resource of ['pods','deployments','pods/ephemeralcontainers']) {
+    const policy=items.find(item=>item.spec.matchConstraints?.resourceRules[0].resources.includes(resource));
+    const binding=items.find(item=>item.spec.policyName===policy.metadata.name);
+    assert.deepEqual(binding.spec.validationActions,['Deny']);
+    assert.equal(policy.spec.failurePolicy,'Fail');
+    assert.deepEqual(policy.spec.matchConstraints.namespaceSelector,binding.spec.matchResources.namespaceSelector);
+    assert.equal(binding.spec.matchResources.namespaceSelector.matchLabels['kubernetes.io/metadata.name'],prepared.admission.namespace);
+    const rules=policy.spec.validations.map(r=>r.expression).join(' ');
+    if (resource.includes('/')) assert.equal(rules,'false');
+    else {
+      assert.ok(rules.includes(prepared.images[0].image));
+      for(const field of ['hostPID','hostIPC','hostNetwork','initContainers','ephemeralContainers','hostPath','seccompProfile','capabilities','readOnlyRootFilesystem']) assert.ok(rules.includes(field),field);
+    }
+  }
+  assert.throws(()=>renderRuntime(bytes,'0'.repeat(64)),failure('CONFIGURATION_ERROR','CATALOG_DIGEST_MISMATCH'));
+});
