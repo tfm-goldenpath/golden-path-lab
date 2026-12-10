@@ -18,6 +18,9 @@ class ScopeTests(unittest.TestCase):
         with patch.dict(os.environ, GITHUB_HEAD_REF='fix/controller-startup'):
             self.assertIn('controller', scope.envelope_jobs(['src/envelope-controller.py']))
             self.assertEqual(scope.envelope_jobs(['docs/EN/legitimate-delivery.md']), [])
+            self.assertIn('controller', scope.envelope_jobs(['src/lib/local-environment.sh']))
+            self.assertIn('selection', scope.envelope_jobs(['implementation/tests/integration/admission-selection-feasibility.py']))
+            self.assertIn('selection', scope.envelope_jobs(['src/validate-sbom-schema.mjs']))
             self.assertEqual(scope.envelope_jobs([], 'producer'), ['producer'])
             self.assertEqual(scope.envelope_jobs(None), list(scope.ENVELOPE_JOBS))
             self.assertIn('producer', scope.envelope_jobs(['templates/java-http/service/Dockerfile']))

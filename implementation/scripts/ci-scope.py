@@ -58,18 +58,20 @@ def envelope_jobs(paths, requested='auto'):
                     'implementation/tools.lock.json', 'src/evidence-lifecycle.py'} or path.startswith(
                     ('implementation/tooling/', '.devcontainer/', 'implementation/tests/integration/experimental-envelope-capacity.')):
             selected.update(ENVELOPE_JOBS)
-        elif path in {'src/envelope-controller.py','implementation/tests/integration/experimental-controller-trial.sh'}:
+        elif path in {'src/envelope-controller.py', 'implementation/tests/integration/experimental-controller-trial.sh'}:
             selected.add('controller')
         elif path in {'implementation/tests/integration/experimental-envelope-crypto.py',
+                      'implementation/tests/integration/admission-selection-feasibility.py',
+                      'implementation/tests/integration/kyverno-cel-capabilities.py',
                       'implementation/tests/integration/install-envelope-tester.sh', 'src/envelope-authorization.mjs',
                       'src/envelope-policy.mjs', 'src/envelope-publication.mjs', 'src/bundle-envelope.mjs',
-                      'src/contracts.mjs'}:
-            selected.update(('selection','producer'))
-        elif path.startswith(('src/', 'bin/', 'templates/', 'implementation/services/', 'implementation/policies/',
-                              'implementation/schemas/')) or path in {
+                      'src/contracts.mjs', 'src/consumer.mjs', 'src/consumer-profiles.mjs',
+                      'src/validate-sbom-schema.mjs'} or path.startswith('implementation/schemas/'):
+            selected.update(('selection', 'producer'))
+        elif path.startswith('src/lib/') or path in {'src/run-delivery.sh', 'implementation/scripts/codespaces-network.py'}:
+            selected.update(('producer', 'controller'))
+        elif path.startswith(('src/', 'bin/', 'templates/', 'implementation/services/', 'implementation/policies/')) or path in {
                 'implementation/tests/integration/experimental-envelope-delivery.sh',
-                'implementation/tests/integration/admission-selection-feasibility.py',
-                'implementation/tests/integration/kyverno-cel-capabilities.py',
                 'implementation/scripts/lane-a-validation.py'}:
             selected.add('producer')
     return [job for job in ENVELOPE_JOBS if job in selected]
