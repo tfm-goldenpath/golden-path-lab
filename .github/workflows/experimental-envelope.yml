@@ -5,6 +5,9 @@ on:
     paths:
       - '.github/workflows/experimental-envelope.yml'
       - 'src/envelope-*.mjs'
+      - 'src/envelope-controller.py'
+      - 'src/lib/local-delivery.sh'
+      - 'implementation/tests/integration/experimental-controller-trial.sh'
       - 'src/bundle-envelope.mjs'
       - 'src/contracts.mjs'
       - 'implementation/tests/integration/experimental-envelope-*'
@@ -23,6 +26,7 @@ concurrency:
 
 jobs:
   selection:
+    if: github.head_ref != 'feat/experimental-admission-backend' && github.head_ref != 'test/experimental-admission-compatibility'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -119,3 +123,45 @@ jobs:
           elif [[ "$OUTCOME" == failure ]]; then
             echo '::error title=Experimental delivery::The job failed before a delivery summary was available.'
           fi
+
+
+  controller:
+    if: github.head_ref == 'feat/experimental-admission-backend'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Read pinned Node version
+        id: versions
+        run: |
+          source implementation/versions.env
+          echo "node=$NODE_VERSION" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ steps.versions.outputs.node }}
+          package-manager-cache: false
+      - name: Install verified tools and try the controller in an owned cluster
+        run: |
+          set -eo pipefail
+          work=$(mktemp -d "$RUNNER_TEMP/envelope-controller.XXXXXXXX")
+          trap 'rm -r --one-file-system -- "$work"' EXIT
+          source implementation/versions.env
+          source implementation/scripts/install-security-tools.sh
+          install_download_deadline=$((SECONDS+240))
+          download kind "$KIND_VERSION" "https://github.com/kubernetes-sigs/kind/releases/download/v$KIND_VERSION/kind-linux-amd64" "$KIND_SHA256" "$work/kind"
+          download kubectl "$KUBERNETES_VERSION" "https://dl.k8s.io/release/v$KUBERNETES_VERSION/bin/linux/amd64/kubectl" "$KUBECTL_SHA256" "$work/kubectl"
+          for tool in cosign helm; do
+            read -r version url digest < <(jq -r --arg tool "$tool" '.tools[$tool] | [.version,.url,.sha256] | @tsv' implementation/tools.lock.json)
+            download "$tool" "$version" "$url" "$digest" "$work/$tool.download"
+          done
+          tar -xOzf "$work/helm.download" linux-amd64/helm > "$work/helm"
+          mv "$work/cosign.download" "$work/cosign"
+          chmod 700 "$work"/{kind,kubectl,helm,cosign}
+          export PATH="$work:$PATH"
+          npm ci --prefix implementation/tooling --ignore-scripts --no-audit --no-fund
+          bash implementation/tests/integration/experimental-controller-trial.sh 2>&1 | awk '
+            /^INTEGRATION_ERROR:|^ERROR:|^Error:|^error:|^\{"(controller|release|schema)":/ {
+              line=substr($0,1,1900); gsub(/%/,"%25",line); print "::notice title=Controller trial::" line
+            } {print}'

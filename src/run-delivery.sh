@@ -3,7 +3,7 @@
 
 # A trusted integration driver may source these two stages to inspect live,
 # authorized outputs before M1 retires them. Sourcing alone performs no work.
-delivery_run_through_authorization() {
+delivery_initialize() {
   set -Eeuo pipefail
   root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../implementation" && pwd -P)
   engine_root="$root/../src"
@@ -15,7 +15,8 @@ delivery_run_through_authorization() {
     shift
     exec node "$engine_root/quality-gate.mjs" "$root/.." "$@"
   fi
-  consumer_root=''; evidence_mode=development
+  consumer_root=''; evidence_mode=development; admission_backend=kyverno
+  local admission_seen=0 evidence_mode_seen=''
   original_args=("$@")
   if [[ "${1:-}" == local || "${1:-}" == check ]]; then
     requested_phase=$1; shift
@@ -26,6 +27,9 @@ delivery_run_through_authorization() {
           consumer_root=$(realpath -e -- "$2")
           [[ "$(realpath -m -s -- "$2")" == "$consumer_root" ]] || { echo 'Symlinked consumer root' >&2; exit 2; }
           shift 2 ;;
+        --admission-backend)
+          [[ $# -ge 2 && "$admission_seen" == 0 && "$requested_phase" == local ]] || { echo 'Invalid admission backend option' >&2; exit 2; }
+          admission_backend=$2; admission_seen=1; shift 2 ;;
         --evidence-mode)
           [[ $# -ge 2 && -z "${evidence_mode_seen:-}" && "$requested_phase" == local ]] || { echo 'Invalid evidence mode option' >&2; exit 2; }
           evidence_mode=$2; evidence_mode_seen=1; shift 2 ;;
@@ -33,6 +37,12 @@ delivery_run_through_authorization() {
       esac
     done
     [[ "$evidence_mode" == development || "$evidence_mode" == candidate ]] || { echo 'Evidence mode must be development or candidate' >&2; exit 2; }
+    case "$admission_backend" in
+      kyverno) ;;
+      experimental-envelope)
+        [[ "$evidence_mode" == development ]] || { echo 'Experimental admission requires a local development delivery.' >&2; exit 2; } ;;
+      *) echo 'Unknown admission backend.' >&2; exit 2 ;;
+    esac
     if [[ "$requested_phase" == check ]]; then
       [[ -n "$consumer_root" ]] || { echo 'check requires --consumer PATH' >&2; exit 2; }
       node "$engine_root/consumer.mjs" capture "$root/.." "$consumer_root"
@@ -42,7 +52,7 @@ delivery_run_through_authorization() {
   fi
   cd "$root"
   if [[ "${1:-}" == --help ]]; then
-    printf 'Usage: bash bin/deliver local [--consumer PATH] [--evidence-mode development|candidate]\ncleanup ABSOLUTE_DELIVERY_DIRECTORY\ninit DEST [--profile PROFILE] --repository HTTPS_URL --engine-commit FULL_SHA\ncheck --consumer PATH\nquality --consumer PATH [--output FRESH_DIRECTORY] | quality --verify DIRECTORY\nLocal delivery only. Development is the default: no archive, owned outputs retire after checks. Candidate retains originals for explicit finalization. Fresh state required; resume is unsupported.\n'
+    printf 'Usage: bash bin/deliver local [--consumer PATH] [--evidence-mode development|candidate] [--admission-backend kyverno|experimental-envelope]\ncleanup ABSOLUTE_DELIVERY_DIRECTORY\ninit DEST [--profile PROFILE] --repository HTTPS_URL --engine-commit FULL_SHA\ncheck --consumer PATH\nquality --consumer PATH [--output FRESH_DIRECTORY] | quality --verify DIRECTORY\nLocal delivery only. Development is the default: no archive, owned outputs retire after checks. Candidate retains originals for explicit finalization. Fresh state required; resume is unsupported.\n'
     exit 0
   fi
   [[ $# == 1 && "$1" == local || $# == 2 && "$1" == cleanup ]] || { echo 'Use --help for supported invocation.' >&2; exit 2; }
@@ -131,6 +141,10 @@ delivery_run_through_authorization() {
   delivery_initialized=1
   exec > >(tee "$state_dir/run.log") 2>&1
   log_pid=$!
+}
+
+delivery_run_through_authorization() {
+  delivery_initialize "$@"
   # Direct stage calls preserve fail-stop behavior within all shared operations.
   delivery_step source capture_delivery_source
   delivery_step environment environment_check

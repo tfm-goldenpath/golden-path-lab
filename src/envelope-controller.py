@@ -1,0 +1,315 @@
+#!/usr/bin/env python3
+"""Install or retire the experimental webhook in a single M1 development delivery."""
+import argparse
+import hashlib
+import importlib.util
+import ipaddress
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+module = importlib.util.spec_from_file_location('evidence_lifecycle', Path(__file__).with_name('evidence-lifecycle.py'))
+lifecycle = importlib.util.module_from_spec(module)
+module.loader.exec_module(lifecycle)
+
+RELEASE = 'gp-envelope'
+SYSTEM = 'gp-envelope-system'
+WORKLOAD = 'tfm-golden'
+OWNER = 'tfm-goldenpath.dev/envelope-owner'
+HOOK = 'policy.sigstore.dev'
+ROLE = RELEASE + '-webhook'
+TAG = 'v0.15.1'
+COMMIT = 'cc75baab1d34d3bae47bde7bd934bf79e5ca3afc'
+REPO = 'ghcr.io/sigstore/policy-controller/policy-controller'
+INDEX = 'sha256:0492bb264fb1d9bdc8e3f343ef542cc85b7dd7c7fd8d9524b453c2bd31a1d128'
+PLATFORM = 'sha256:0a5806a61e0482e56153ae2ce6f6707846ffe0f9e3cd4be58655fbf88b874a3c'
+CONFIG = 'sha256:02acf5bd5680f00862febe3489c563fbe75bdca68cbe83535e3e134ee2c18bdb'
+IMAGE = REPO + '@' + INDEX
+SIGNER = 'https://github.com/sigstore/policy-controller/.github/workflows/release.yaml@refs/tags/' + TAG
+CHART_URL = 'https://github.com/sigstore/helm-charts/releases/download/policy-controller-0.10.8/policy-controller-0.10.8.tgz'
+CHART_SHA = '71ecc9f1168dd7ad04b2f7456c2d492b5ca3e09a31883bb71f6369213ceeb814'
+# The production Sigstore TUF target (targets metadata v14), used for the
+# release image only. Workload keys come from M1's trusted preparation.
+ROOT_URL = 'https://raw.githubusercontent.com/sigstore/root-signing/78a99e7b1ac0cd1ad2020c692b140f2c6f6cdd49/targets/trusted_root.json'
+ROOT_SHA = '6494e21ea73fa7ee769f85f57d5a3e6a08725eae1e38c755fc3517c9e6bc0b66'
+RBAC = {
+    'clusterrole': ('200-clusterrole.yaml', 'ec37404a33785a914c5226379de70d5530ba8b278c6dc9ed382a7b86d0b4d76d'),
+    'role': ('200-role.yaml', 'c9e95e5d8a8330b0c5cf0f582d640cb4048791ba61c903fbb2831aef08fe6bd1'),
+}
+CRDS = {
+    'clusterimagepolicies.policy.sigstore.dev': ('300-clusterimagepolicy.yaml', 'e23467593124763d9937b1180d48cefe89dc72cf04e9bcf84cbf29822d51b20c'),
+    'trustroots.policy.sigstore.dev': ('300-trustroot.yaml', 'aeda3d8b1399fc41f23d2fd00a5aa34fabe9b9f56bb273129035d7ce51672155'),
+}
+POLICY_CONFIG = {'no-match-policy': 'deny', 'fail-on-empty-authorities': 'true', 'enable-oci11': 'false'}
+HOOKS = [('validatingwebhookconfiguration', HOOK), ('mutatingwebhookconfiguration', HOOK),
+         ('validatingwebhookconfiguration', 'validating.clusterimagepolicy.sigstore.dev'),
+         ('mutatingwebhookconfiguration', 'defaulting.clusterimagepolicy.sigstore.dev')]
+HELM_CLUSTER_OBJECTS = [*HOOKS, ('clusterrole', ROLE), ('clusterrolebinding', ROLE)]
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def run(*args, data=None, timeout=70):
+    # Helm connection and driver environment must never override the owned kubeconfig.
+    env = {k: v for k, v in os.environ.items() if not k.startswith('HELM_') and k != 'COSIGN_REPOSITORY'}
+    env['KIND_EXPERIMENTAL_PROVIDER'] = 'docker'
+    result = subprocess.run(args, input=data, capture_output=True, timeout=timeout, env=env)
+    if result.returncode:
+        detail = result.stderr.decode(errors='replace')[-1600:].strip()
+        raise RuntimeError(f'{Path(args[0]).name} failed ({result.returncode}): {detail}')
+    return result.stdout
+
+
+def checked_node(receipt, state, node):
+    run_id = receipt['runId']
+    cluster = 'tfm-' + run_id
+    expected = cluster + '-control-plane'
+    require(re.fullmatch(r'delivery-[0-9a-f]{32}', run_id) and receipt['mode'] == 'development'
+            and state['mode'] == 'local' and state['profile'] in ('delivery-v1', 'consumer-v1')
+            and state['private'] == receipt['privateDirectory'] and state['cluster'] == cluster
+            and state['registry'] == 'tfm-zot-' + run_id, 'expected a local M1 development delivery')
+    require(re.fullmatch(r'[0-9a-f]{64}', node['Id']) and node['Id'] == state['ownedContainers'].get(expected)
+            and node['Name'] == '/' + expected and node['State']['Running'] is True
+            and node['Config']['Labels'].get('io.x-k8s.kind.cluster') == cluster
+            and node['Config']['Labels'].get('io.x-k8s.kind.role') == 'control-plane', 'kind node ownership mismatch')
+
+
+def check_registry(state, run_id, container):
+    name = 'tfm-zot-' + run_id
+    require(container['Name'] == '/' + name and re.fullmatch(r'[0-9a-f]{64}', container['Id'])
+            and container['Id'] == state['ownedContainers'].get(name) and container['State']['Running'] is True
+            and container['Config']['Labels'].get('tfm.lab') == state['cluster'] and state['registryNetwork'] == 'kind',
+            'delivery registry ownership mismatch')
+    ip = ipaddress.IPv4Address(container['NetworkSettings']['Networks']['kind']['IPAddress'])
+    require(any(ip in ipaddress.ip_network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'))
+            and state['imageRepository'] == f'{ip}:5000/quotes-node-{run_id}', 'expected the private M1 registry')
+
+
+def selector(mutate):
+    # Both are restricted to the protected workload namespace. The mutually
+    # exclusive name expression keeps tag-to-digest mutation out of that namespace.
+    terms = [{'key': 'webhooks.knative.dev/exclude', 'operator': 'DoesNotExist'},
+             {'key': 'policy.sigstore.dev/include', 'operator': 'In', 'values': ['true']},
+             {'key': 'kubernetes.io/metadata.name', 'operator': 'In', 'values': [WORKLOAD]}]
+    if mutate:
+        terms.append({'key': 'kubernetes.io/metadata.name', 'operator': 'NotIn', 'values': [WORKLOAD]})
+    return {'matchExpressions': terms}
+
+
+def check_hook(resource, kind, name):
+    hooks = resource['webhooks']
+    require(len(hooks) == 1 and hooks[0]['name'] == name, f'unexpected webhook entries in {name}')
+    hook = hooks[0]
+    service = hook['clientConfig']['service']
+    require(hook.get('failurePolicy') == 'Fail' and hook['clientConfig'].get('caBundle') and
+            service['name'] == 'webhook' and service['namespace'] == SYSTEM and service.get('path') and
+            'v1' in hook['admissionReviewVersions'] and hook.get('rules'), f'webhook {name} has not reconciled')
+    if name == HOOK:
+        mutate = kind == 'mutatingwebhookconfiguration'
+        require(hook.get('namespaceSelector') == selector(mutate), f'{kind} namespace selector mismatch')
+        for group, version, resource_name in [('', 'v1', 'pods'), ('apps', 'v1', 'deployments')]:
+            require(any(group in rule['apiGroups'] and version in rule['apiVersions'] and
+                        resource_name in rule['resources'] and {'CREATE', 'UPDATE'} <= set(rule['operations'])
+                        for rule in hook['rules']), f'{kind} does not cover {group}/{resource_name}')
+
+
+def check_pod(pod, log):
+    containers = pod['spec']['containers']
+    statuses = pod['status']['containerStatuses']
+    require(len(containers) == len(statuses) == 1 and containers[0]['image'] == IMAGE and statuses[0]['ready']
+            and statuses[0]['name'] == containers[0]['name'], 'running pod or declared controller image mismatch')
+    image_id = statuses[0]['imageID']
+    digest = image_id.removeprefix('docker-pullable://').removeprefix('docker://').removeprefix('containerd://')
+    require(digest in (INDEX, PLATFORM, CONFIG) or digest in [REPO + '@' + d for d in (INDEX, PLATFORM, CONFIG)],
+            'running controller imageID does not match the official linux/amd64 image')
+    pattern = r'\{\s*"gitVersion"\s*:[^{}]*\}'
+    require(any((item.get('gitVersion'), item.get('gitCommit'), item.get('platform')) == (TAG, COMMIT, 'linux/amd64')
+                for item in (json.loads(m) for m in re.findall(pattern, log))), 'controller startup version/commit mismatch')
+    return image_id
+
+
+def fetch_verified(url, digest, path):
+    run('curl', '--fail', '--silent', '--show-error', '--location', '--proto', '=https', '--proto-redir', '=https',
+        '--max-filesize', '4194304', '--max-time', '45', '--retry', '2', '--output', path, url, timeout=150)
+    data = path.read_bytes()
+    require(hashlib.sha256(data).hexdigest() == digest, f'checksum mismatch for {path.name}')
+    return data
+
+
+class Cluster:
+    def __init__(self, receipt, state, scratch):
+        self.run_id = receipt['runId']
+        self.scratch = scratch
+        self.state = state
+        require(re.fullmatch(r'delivery-[0-9a-f]{32}', self.run_id), 'invalid development run identifier')
+        cluster = 'tfm-' + self.run_id
+        node = cluster + '-control-plane'
+        node_data = json.loads(run('docker', 'inspect', '--type', 'container', node))[0]
+        checked_node(receipt, state, node_data)
+        context = 'kind-' + cluster
+        self.config = scratch / 'kubeconfig'
+        self.config.write_bytes(run('kind', 'get', 'kubeconfig', '--name', cluster))
+        self.config.chmod(0o600)
+        def view(path):
+            return json.loads(run('kubectl', '--kubeconfig', path, 'config', 'view', '--raw', '--minify', '-o', 'json'))
+        expected = view(self.config)
+        original = Path(receipt['privateDirectory']) / 'kubeconfig'
+        require(original.resolve(strict=True) == original and expected['current-context'] == context
+                and view(original) == expected, 'kubeconfig does not match the live owned kind node')
+        self.kubectl = ['kubectl', '--kubeconfig', self.config, '--context', context, '--request-timeout=60s']
+        self.helm = ['helm', '--kubeconfig', self.config, '--kube-context', context, '--namespace', SYSTEM]
+        nodes = self.get('nodes')['items']
+        require(len(nodes) == 1 and nodes[0]['metadata']['name'] == node and
+                nodes[0]['status']['nodeInfo']['kubeletVersion'] == 'v1.35.8' and
+                nodes[0]['status']['nodeInfo']['architecture'] == 'amd64' and
+                json.loads(self.k('version', '-o', 'json'))['serverVersion']['gitVersion'] == 'v1.35.8',
+                'expected the single maintained Kubernetes v1.35.8 linux/amd64 node')
+
+    def k(self, *args, **kwargs):
+        return run(*self.kubectl, *args, **kwargs)
+
+    def get(self, *args):
+        raw = self.k('get', *args, '--ignore-not-found', '-o', 'json')
+        return json.loads(raw) if raw.strip() else None
+
+    def install(self):
+        registry = json.loads(run('docker', 'inspect', '--type', 'container', self.state['registry']))[0]
+        check_registry(self.state, self.run_id, registry)
+        protected = self.get('namespace', WORKLOAD)
+        require(protected and protected['metadata']['labels'].get('policy.sigstore.dev/include') != 'true'
+                and 'webhooks.knative.dev/exclude' not in protected['metadata']['labels'],
+                'expected a prepared workload namespace before webhook opt-in')
+        require(not self.get('namespace', SYSTEM) and all(not self.get(*obj) for obj in HELM_CLUSTER_OBJECTS)
+                and all(not self.get('crd', name) for name in CRDS), 'existing policy-controller resources prevent a fresh install')
+        chart = self.scratch / 'policy-controller-0.10.8.tgz'
+        fetch_verified(CHART_URL, CHART_SHA, chart)
+        crds = []
+        for filename, digest in CRDS.values():
+            url = f'https://raw.githubusercontent.com/sigstore/policy-controller/{COMMIT}/config/{filename}'
+            manifest = fetch_verified(url, digest, self.scratch / filename)
+            crds.append(manifest.replace(b'namespace: cosign-system', b'namespace: ' + SYSTEM.encode()).replace(
+                b'kind: CustomResourceDefinition\nmetadata:\n',
+                f'kind: CustomResourceDefinition\nmetadata:\n  labels:\n    {OWNER}: {self.run_id}\n'.encode()))
+        permissions = {}
+        for kind, (filename, digest) in RBAC.items():
+            url = f'https://raw.githubusercontent.com/sigstore/policy-controller/{COMMIT}/config/{filename}'
+            role = fetch_verified(url, digest, self.scratch / filename).replace(b'cosign-system', SYSTEM.encode())
+            permissions[kind] = json.loads(self.k('create', '--dry-run=client', '--validate=false',
+                                                  '-o', 'json', '-f', '-', data=role))['rules']
+        public_root = self.scratch / 'sigstore-trusted-root.json'
+        fetch_verified(ROOT_URL, ROOT_SHA, public_root)
+        # Upstream signs GIT_HASH and GIT_VERSION in its release workflow. The
+        # release copy carries this same signed index and legacy Rekor bundle.
+        run('cosign', 'verify', '--trusted-root', public_root, '--certificate-identity', SIGNER, '--certificate-oidc-issuer',
+            'https://token.actions.githubusercontent.com', '-a', 'GIT_HASH=' + COMMIT, '-a', 'GIT_VERSION=' + TAG, IMAGE, timeout=190)
+        namespace = {'apiVersion': 'v1', 'kind': 'Namespace', 'metadata': {'name': SYSTEM, 'labels': {OWNER: self.run_id}}}
+        self.k('create', '-f', '-', data=json.dumps(namespace).encode())
+        for manifest in crds:
+            self.k('create', '-f', '-', data=manifest)
+        self.k('wait', '--for=condition=Established', '--timeout=50s', *['crd/' + name for name in CRDS])
+        values = {'fullnameOverride': RELEASE, 'installCRDs': False, 'webhook': {'image': {'repository': REPO, 'version': INDEX},
+                  'replicaCount': 0, 'failurePolicy': 'Fail', 'namespaceSelector': selector(False), 'configData': POLICY_CONFIG,
+                  'podDisruptionBudget': {'enabled': False}}, 'cosign': {'webhookTimeoutSeconds': {'validating': 25, 'mutating': 25}}}
+        run(*self.helm, 'install', RELEASE, chart, '--no-hooks', '--values', '-', '--wait', '--timeout', '5m',
+            data=json.dumps(values).encode(), timeout=330)
+        for kind, rules in permissions.items():
+            scoped = ['-n', SYSTEM] if kind == 'role' else []
+            self.k('patch', kind, ROLE, *scoped, '--type=merge', '-p', json.dumps({'rules': rules}))
+            require(self.get(kind, ROLE, *scoped)['rules'] == rules, 'upstream controller permissions mismatch')
+        patch = [{'op': 'test', 'path': '/webhooks/0/name', 'value': HOOK},
+                 {'op': 'replace', 'path': '/webhooks/0/namespaceSelector', 'value': selector(True)}]
+        self.k('patch', 'mutatingwebhookconfiguration', HOOK, '--type=json', '-p', json.dumps(patch))
+        self.k('scale', '-n', SYSTEM, 'deployment/' + ROLE, '--current-replicas=0', '--replicas=1')
+        self.k('rollout', 'status', '-n', SYSTEM, 'deployment/' + ROLE, '--timeout=5m', timeout=320)
+        self.verify()
+
+    def verify(self):
+        end = time.monotonic() + 55
+        while True:
+            try:
+                for kind, name in HOOKS:
+                    check_hook(self.get(kind, name), kind, name)
+                break
+            except (ValueError, KeyError, TypeError) as error:
+                if time.monotonic() >= end:
+                    raise ValueError('webhooks did not converge: ' + str(error)) from error
+                time.sleep(2)
+        cip = self.get('crd', 'clusterimagepolicies.policy.sigstore.dev')['spec']
+        require(any(v['name'] == 'v1beta1' and v['served'] for v in cip['versions']) and
+                cip['conversion']['webhook']['clientConfig']['service']['namespace'] == SYSTEM and
+                cip['conversion']['webhook']['clientConfig'].get('caBundle'), 'ClusterImagePolicy CRD conversion not ready')
+        require(self.get('configmap', 'config-policy-controller', '-n', SYSTEM)['data'] == POLICY_CONFIG,
+                'unexpected policy-controller configuration')
+        binding = self.get('clusterrolebinding', ROLE)
+        require(binding['roleRef']['name'] == ROLE and binding['subjects'] == [{'kind': 'ServiceAccount', 'name': ROLE,
+                'namespace': SYSTEM}], 'unexpected controller RBAC binding')
+        pods = self.get('pods', '-n', SYSTEM, '-l', 'app.kubernetes.io/instance=' + RELEASE)['items']
+        require(len(pods) == 1, 'expected one verified controller replica')
+        pod = pods[0]
+        log = self.k('logs', '-n', SYSTEM, pod['metadata']['name'], '--limit-bytes=350000').decode(errors='replace')
+        image_id = check_pod(pod, log)
+        print(json.dumps({'controller': TAG, 'commit': COMMIT, 'image': IMAGE, 'imageID': image_id,
+                          'podUID': pod['metadata']['uid'], 'chartSha256': CHART_SHA, 'kubernetes': 'v1.35.8',
+                          'policyConfig': POLICY_CONFIG, 'resultCache': 'upstream NoCache', 'namespace': SYSTEM,
+                          'workload': WORKLOAD, 'tagMutation': False}))
+
+    def remove(self):
+        ns = self.get('namespace', SYSTEM)
+        if ns:
+            require(ns['metadata']['labels'].get(OWNER) == self.run_id, 'refusing foreign controller namespace')
+        owned_crds = []
+        for crd in CRDS:
+            value = self.get('crd', crd)
+            if value:
+                require(value['metadata']['labels'].get(OWNER) == self.run_id, 'refusing foreign CRD')
+                require(not self.get(crd)['items'], 'remove the run-owned policy/trust instances before retiring the CRD')
+                owned_crds.append(crd)
+        releases = json.loads(run(*self.helm, 'list', '--all', '--filter', '^' + RELEASE + '$', '-o', 'json')) if ns else []
+        for kind, name in HELM_CLUSTER_OBJECTS:
+            obj = self.get(kind, name)
+            if obj:
+                annotations = obj['metadata'].get('annotations', {})
+                require(releases and annotations.get('meta.helm.sh/release-name') == RELEASE and
+                        annotations.get('meta.helm.sh/release-namespace') == SYSTEM, 'refusing foreign or untracked ' + name)
+        if releases:
+            require(len(releases) == 1 and releases[0]['name'] == RELEASE and releases[0]['chart'] == 'policy-controller-0.10.8',
+                    'unexpected Helm release identity')
+            run(*self.helm, 'uninstall', RELEASE, '--no-hooks', '--wait', '--timeout', '2m', timeout=150)
+        for crd in owned_crds:
+            self.k('delete', 'crd', crd, '--timeout=60s')
+        if ns:
+            self.k('delete', 'namespace', SYSTEM, '--timeout=80s', timeout=90)
+        require(not self.get('namespace', SYSTEM) and all(not self.get(*obj) for obj in HELM_CLUSTER_OBJECTS)
+                and all(not self.get('crd', name) for name in CRDS), 'controller resources remain in the owned cluster')
+        print(json.dumps({'release': RELEASE, 'namespace': SYSTEM, 'remainingControllerResources': 0}))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=('install', 'remove'))
+    parser.add_argument('state', type=Path)
+    args = parser.parse_args()
+    receipt = lifecycle.inspect(args.state)
+    require(receipt['mode'] == 'development' and args.state.name.startswith('delivery-'), 'development delivery required')
+    state = lifecycle.regular_json(args.state / 'state.json')
+    with tempfile.TemporaryDirectory(prefix='envelope-controller-', dir=receipt['privateDirectory']) as scratch:
+        controller = Cluster(receipt, state, Path(scratch))
+        if args.action == 'install':
+            controller.install()
+        else:
+            controller.remove()
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (ValueError, KeyError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+        sys.exit(f'INTEGRATION_ERROR: {error}')

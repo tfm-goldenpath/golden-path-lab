@@ -77,7 +77,47 @@ environment_create() {
 environment_namespaces() { local_prepare_namespaces tfm-golden; }
 environment_admission() {
   if [[ "${execution_profile:-}" == consumer-v1 ]]; then delivery_source_recheck; fi
-  local_install_admission authorized
+  if [[ "${admission_backend:-kyverno}" == experimental-envelope ]]; then
+    local_install_envelope_admission
+  else
+    local_install_admission authorized
+  fi
+}
+
+# Preparation, installation and opt-in run inside the same owned development
+# cluster. The protected namespace remains empty until both enforcers are live.
+local_install_envelope_admission() {
+  local namespace=tfm-golden catalog hash selected name native resource
+  [[ "$mode" == local && "$evidence_mode" == development && "$cluster" == "tfm-$id" ]] || fail 'Experimental admission requires the owned development cluster.'
+  node "$engine_root/envelope-publication.mjs" "$state_dir" "$namespace" "$cluster" > "$state_dir/envelope-publication.json"
+  catalog=$(jq -er .catalog "$state_dir/envelope-publication.json")
+  hash=$(jq -er .catalogSha256 "$state_dir/envelope-publication.json")
+  selected=$(jq -er .image "$state_dir/envelope-publication.json")
+  [[ "$catalog" == "$state_dir/envelope-catalog.json" && "$selected" == "$image" ]] || fail 'Delivery image or catalog changed.'
+  jq -e --arg ns "$namespace" --arg context "$cluster" '.admission == {namespace:$ns,context:$context}' "$catalog" >/dev/null
+  node "$engine_root/envelope-policy.mjs" "$catalog" "$hash" "$selected" > "$state_dir/envelope-cip.json"
+  node "$engine_root/envelope-runtime.mjs" "$catalog" "$hash" > "$state_dir/envelope-runtime.json"
+  name=$(jq -er .metadata.name "$state_dir/envelope-cip.json")
+  python3 "$engine_root/envelope-controller.py" install "$state_dir" > "$state_dir/envelope-controller-installed.json"
+  k create -f "$state_dir/envelope-runtime.json"
+  k create -f "$state_dir/envelope-cip.json"
+  k wait "--for=condition=Ready" --timeout=90s "clusterimagepolicy/$name"
+  for native in gp-envelope-pods gp-envelope-deployments gp-envelope-pods-ephemeralcontainers; do
+    resource="validatingadmissionpolicy/$native"
+    k wait '--for=jsonpath={.status.observedGeneration}=1' --timeout=60s "$resource"
+    k get "$resource" -o json | jq -e '(.status.observedGeneration == .metadata.generation) and ((.status.typeChecking.expressionWarnings // []) | length == 0)' >/dev/null
+  done
+  k label namespace "$namespace" policy.sigstore.dev/include=true
+  # Prove the native deployment binding is effective for the real actor with a
+  # single harmless dry-run mismatch. Keep integration failures distinct.
+  jq 'del(.spec.template.spec.securityContext.seccompProfile)' "$state_dir/tfm-golden.json" > "$private/envelope-readiness.json"
+  if actor "$namespace" create --dry-run=server -f "$private/envelope-readiness.json" > "$private/envelope-readiness.log" 2>&1; then
+    fail 'Native workload readiness check admitted a missing required seccomp profile.'
+  fi
+  grep -F 'gp-envelope-deployments' "$private/envelope-readiness.log" >/dev/null &&
+    grep -F 'RUNTIME: restricted namespaces and RuntimeDefault seccomp required' "$private/envelope-readiness.log" >/dev/null ||
+    fail 'Readiness denial could not be attributed to the expected native deployment control.'
+  actor "$namespace" create --dry-run=server -f "$state_dir/tfm-golden.json" >/dev/null
 }
 
 environment_cleanup() {

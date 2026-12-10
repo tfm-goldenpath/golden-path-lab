@@ -1,0 +1,99 @@
+"""Ownership, runtime pinning and fail-closed installer checks without a cluster."""
+import copy
+import importlib.util
+import json
+from pathlib import Path
+import unittest
+from unittest.mock import Mock, patch
+
+ROOT = Path(__file__).resolve().parents[3]
+spec = importlib.util.spec_from_file_location('envelope_controller', ROOT / 'src/envelope-controller.py')
+backend = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(backend)
+
+
+class EnvelopeControllerTests(unittest.TestCase):
+    def setUp(self):
+        self.run_id = 'delivery-' + 'f' * 32
+        self.cluster = 'tfm-' + self.run_id
+        self.registry = 'tfm-zot-' + self.run_id
+        self.node_name = self.cluster + '-control-plane'
+        self.receipt = {'runId': self.run_id, 'mode': 'development', 'privateDirectory': '/private'}
+        self.state = {'mode': 'local', 'profile': 'delivery-v1', 'private': '/private', 'cluster': self.cluster,
+                      'registry': self.registry, 'registryNetwork': 'kind',
+                      'ownedContainers': {self.node_name: 'a' * 64, self.registry: 'b' * 64},
+                      'imageRepository': '172.18.0.3:5000/quotes-node-' + self.run_id}
+        self.node = {'Id': 'a' * 64, 'Name': '/' + self.node_name, 'State': {'Running': True},
+                     'Config': {'Labels': {'io.x-k8s.kind.cluster': self.cluster, 'io.x-k8s.kind.role': 'control-plane'}}}
+        self.container = {'Id': 'b' * 64, 'Name': '/' + self.registry, 'State': {'Running': True},
+                          'Config': {'Labels': {'tfm.lab': self.cluster}},
+                          'NetworkSettings': {'Networks': {'kind': {'IPAddress': '172.18.0.3'}}}}
+        self.pod = {'spec': {'containers': [{'name': 'webhook', 'image': backend.IMAGE}]},
+                    'status': {'containerStatuses': [{'name': 'webhook', 'ready': True, 'imageID': backend.REPO + '@' + backend.PLATFORM}]}}
+        self.version = json.dumps({'gitVersion': backend.TAG, 'gitCommit': backend.COMMIT, 'platform': 'linux/amd64'}, indent=2)
+
+    def test_exact_owned_node_and_private_registry(self):
+        backend.checked_node(self.receipt, self.state, self.node)
+        backend.check_registry(self.state, self.run_id, self.container)
+        with self.assertRaisesRegex(ValueError, 'ownership'):
+            backend.checked_node(self.receipt, self.state, dict(self.node, Id='e' * 64))
+        with self.assertRaisesRegex(ValueError, 'development'):
+            backend.checked_node(dict(self.receipt, mode='candidate'), self.state, self.node)
+        with self.assertRaisesRegex(ValueError, 'ownership'):
+            backend.check_registry(self.state, self.run_id, dict(self.container, Id='c' * 64))
+        for addr in ('127.0.0.1', '169.254.169.254', '8.8.8.8'):
+            self.container['NetworkSettings']['Networks']['kind']['IPAddress'] = addr
+            state = dict(self.state, imageRepository=addr + ':5000/quotes-node-' + self.run_id)
+            with self.subTest(addr=addr), self.assertRaisesRegex(ValueError, 'private M1 registry'):
+                backend.check_registry(state, self.run_id, self.container)
+
+    def test_image_id_and_reported_version_are_independent(self):
+        status = self.pod['status']['containerStatuses'][0]
+        for image_id in (backend.REPO + '@' + backend.INDEX, backend.REPO + '@' + backend.PLATFORM,
+                         'containerd://' + backend.CONFIG):
+            status['imageID'] = image_id
+            self.assertEqual(backend.check_pod(self.pod, 'controller start\n' + self.version), image_id)
+        with self.assertRaisesRegex(ValueError, 'version/commit'):
+            backend.check_pod(self.pod, self.version.replace(backend.TAG, 'v0.13.1'))
+        for image_id in ('docker://sha256:' + '0' * 64, 'wrong.example/test@' + backend.PLATFORM):
+            status['imageID'] = image_id
+            with self.assertRaisesRegex(ValueError, 'imageID'):
+                backend.check_pod(self.pod, self.version)
+
+    def test_review_only_reaches_expected_selectors_rules_and_service(self):
+        rules = [{'apiGroups': [group], 'apiVersions': ['v1'], 'resources': [name], 'operations': ['CREATE', 'UPDATE']}
+                 for group, name in [('', 'pods'), ('apps', 'deployments')]]
+        resource = {'webhooks': [{'name': backend.HOOK, 'failurePolicy': 'Fail', 'namespaceSelector': backend.selector(False),
+                                 'clientConfig': {'service': {'name': 'webhook', 'namespace': backend.SYSTEM,
+                                                             'path': '/validations'}, 'caBundle': 'Y2E='},
+                                 'admissionReviewVersions': ['v1'], 'rules': rules}]}
+        backend.check_hook(resource, 'validatingwebhookconfiguration', backend.HOOK)
+        for update in ({'failurePolicy': 'Ignore'}, {'rules': rules[:1]}, {'namespaceSelector': {}},
+                       {'clientConfig': {'service': {'name': 'outside', 'namespace': backend.SYSTEM}}}):
+            wrong = copy.deepcopy(resource)
+            wrong['webhooks'][0].update(update)
+            with self.subTest(update=update), self.assertRaises(ValueError):
+                backend.check_hook(wrong, 'validatingwebhookconfiguration', backend.HOOK)
+        with self.assertRaisesRegex(ValueError, 'selector'):
+            backend.check_hook(resource, 'mutatingwebhookconfiguration', backend.HOOK)
+        resource['webhooks'][0]['namespaceSelector'] = backend.selector(True)
+        backend.check_hook(resource, 'mutatingwebhookconfiguration', backend.HOOK)
+        self.assertIn({'key': 'kubernetes.io/metadata.name', 'operator': 'NotIn', 'values': [backend.WORKLOAD]},
+                      backend.selector(True)['matchExpressions'])
+
+    def test_foreign_namespace_or_claimed_crd_stops_before_delete(self):
+        instance = backend.Cluster.__new__(backend.Cluster)
+        instance.run_id = self.run_id
+        instance.k = Mock()
+        for objects in ([{'metadata': {'labels': {backend.OWNER: 'another'}}}],
+                        [None, {'metadata': {'labels': {backend.OWNER: 'another'}}}],
+                        [None, {'metadata': {'labels': {backend.OWNER: self.run_id}}}, {'items': [{'metadata': {'name': 'existing'}}]}]):
+            instance.get = Mock(side_effect=objects)
+            with self.assertRaises(ValueError), patch.object(backend, 'run') as command:
+                instance.remove()
+            command.assert_not_called()
+            instance.k.assert_not_called()
+
+
+if __name__ == '__main__':
+    unittest.main()
