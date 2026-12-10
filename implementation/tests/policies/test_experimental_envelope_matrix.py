@@ -66,9 +66,57 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(m.classify(result(message.replace(m.ACTOR,'admin')),'RBAC','cannot patch'),m.ERROR)
 
     def test_diagnostic_hides_query_payload_and_extra_lines(self):
-        message = 'registry at https://localhost:5000/path?token=secrethere returned invalid data: {"key":"private"}\nfollow-up'
-        self.assertEqual(m.short_diagnostic(result(message)), 'registry at https://localhost:5000/path?')
-        self.assertLessEqual(len(m.short_diagnostic(result('reason ' * 200))), 280)
+        message = ('Error from server: failed calling webhook "policy.sigstore.dev": '
+                   'Post "https://user:password@webhook.gp-envelope-system.svc:443/?token=private": '
+                   'x509: certificate signed by unknown authority\n::warning::sensitive\r'
+                   '\x1b[31mBearer secret_token {"data":"secret-body"}')
+        detail = m.short_diagnostic(result(message))
+        self.assertIn('certificate signed by unknown authority', detail)
+        for hidden in ('private','password','warning','Bearer','secret','\n','\r','\x1b','::'):
+            self.assertNotIn(hidden, detail)
+        self.assertLessEqual(len(m.short_diagnostic(result('reason ' * 200)).encode()), 280)
+
+    def test_checked_kubernetes_response_includes_operation_exit_and_safe_cause(self):
+        with self.assertRaisesRegex(RuntimeError, r'read Pod.*exit 23.*connection refused'):
+            m.as_json(result('dial tcp: connection refused', 23), 'read Pod')
+        with self.assertRaisesRegex(ValueError, 'read Pod.*invalid JSON'):
+            m.as_json(result('', 0), 'read Pod')
+
+    def test_report_preserves_primary_error_when_recovery_also_fails(self):
+        try:
+            try:
+                raise RuntimeError('primary probe failed')
+            finally:
+                raise RuntimeError('restore failed')
+        except RuntimeError as err:
+            with patch.object(m.sys,'stderr', new_callable=io.StringIO) as stream:
+                m.report_errors(err)
+        lines = stream.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn('primary', lines[0])
+        self.assertIn('primary probe failed', lines[0])
+        self.assertIn('recovery/cleanup', lines[1])
+        self.assertIn('restore failed', lines[1])
+
+    def test_external_command_diagnostics_do_not_repeat_credentials_or_objects(self):
+        message = 'kubectl failed (4): TLS handshake timeout token=abc ::warning::hi\n{"secret":"body"}'
+        with patch.object(m.sys,'stderr', new_callable=io.StringIO) as stream:
+            m.report_errors(RuntimeError(message))
+        self.assertIn('kubectl exit=4 TLS handshake timeout',stream.getvalue())
+        for secret in ('abc','::warning','body'):
+            self.assertNotIn(secret,stream.getvalue())
+
+    def test_runtime_negative_changes_only_readonly_field(self):
+        matrix = object.__new__(m.Matrix)
+        matrix.template = {'spec':{'template':{'spec':{'containers':[{'image':'prepared','securityContext':
+                           {'readOnlyRootFilesystem':True}}]}}}}
+        with patch.object(matrix,'create',return_value=result('')) as create, patch.object(matrix,'decision') as decision:
+            matrix.runtime_negative('java-runtime-rejected')
+        submitted = create.call_args.args[0]
+        self.assertFalse(submitted['spec']['containers'][0]['securityContext']['readOnlyRootFilesystem'])
+        self.assertTrue(matrix.pod('java-runtime-restored')['spec']['containers'][0]['securityContext']['readOnlyRootFilesystem'])
+        self.assertEqual(submitted['spec']['containers'][0]['image'],'prepared')
+        self.assertEqual(decision.call_args.args[2:],(m.REJECT,'gp-envelope-pods','RUNTIME:'))
 
     def test_workload_rbac_uses_the_run_time_account_and_its_groups(self):
         matrix = object.__new__(m.Matrix)
@@ -111,6 +159,13 @@ class MatrixTests(unittest.TestCase):
 
 
 class NoticeTests(unittest.TestCase):
+    def test_native_diagnostics_keep_snapshot_status_and_hide_untrusted_values(self):
+        module = m.module('profile_filter', m.HERE / 'experimental-envelope-profile.py')
+        self.assertEqual(module.public_diagnostic(
+            '#8 W: Failed to fetch https://snapshot.ubuntu.com/ubuntu/20261109T000000Z/private?token=SECRET  502 Bad Gateway'),
+            'Ubuntu snapshot 20261109T000000Z HTTP 502')
+        self.assertNotIn('SECRET', module.public_diagnostic('Error: ::warning:: Authorization: Bearer SECRET'))
+
     def test_many_cases_leave_room_for_lifecycle(self):
         import contextlib
         import io

@@ -11,16 +11,48 @@ import tempfile
 import time
 
 
-CASES = ('controller-outage', 'controller-all-pods-stopped', 'controller-restored', 'registry-unavailable',
+CASES = ('controller-outage', 'controller-all-pods-stopped', 'controller-restored', 'controller-configuration-restored',
+         'controller-runtime-rejected', 'registry-unavailable',
          'registry-restored', 'deadline-expired', 'timeout-restored', 'invalid-policy', 'expected-hash-missing')
 CONTROLLER_NS = 'gp-envelope-system'
 HELM_RELEASE = 'gp-envelope'
 HERE = Path(__file__).resolve().parent
 
 
+# Project stderr onto known public status phrases. A free-form webhook message
+# can carry a whole admission object, an Authorization header or a signed URL.
+# A bounded fingerprint permits correlating unknown errors without exposing it.
+PUBLIC_CAUSES = re.compile(
+    r'failed calling webhook|conversion webhook|admission webhook|ValidatingAdmissionPolicy|'
+    r'policy\.sigstore\.dev|webhook\.gp-envelope-system\.svc|'
+    r'certificate signed by unknown authority|certificate has expired|not yet valid|'
+    r'certificate is valid for|tls handshake timeout|tls: bad certificate|x509|'
+    r'no endpoints available for service|connection refused|connection reset by peer|'
+    r'no route to host|i/o timeout|context deadline exceeded|timed out|unexpected EOF|'
+    r'EOF|service unavailable|serviceunavailable|internalerror|internal error|'
+    r'request canceled|unauthorized|forbidden|notfound|not found|'
+    r'connection to the server|failed to fetch|failed to get|failed to resolve|'
+    r'failed policy|policy is not compliant|no matching (?:clusterimagepolic(?:y|ies)|policies|attestations|signatures)|'
+    r'no policies matched|empty authorities|no signatures found|policy cache|cache (?:sync|not synced)|'
+    r'denied (?:the )?request|failed evaluating rego policy|validation failed|'
+    r'IMAGE_REPOSITORY|RUNTIME|HOST_PATH|EPHEMERAL|HTTP [45][0-9]{2}|'
+    r'status code[: ]+[45][0-9]{2}', re.I)
+
+
+def short_diagnostic(result):
+    raw = result.stderr[:8192]
+    # Emit only literals from the vocabulary, never object fields or fragments
+    # of untrusted addresses. Preserve order and include the nested root cause.
+    phrases = list(dict.fromkeys(match.group() for match in PUBLIC_CAUSES.finditer(raw)))
+    if not phrases:
+        digest = hashlib.sha256(raw.encode('utf-8', 'replace')).hexdigest()[:16]
+        return 'unattributed (stderr fingerprint ' + digest + ')' if raw else 'unattributed (empty stderr)'
+    return ' / '.join(phrases[:4] + (phrases[-4:] if len(phrases) >= 8 else phrases[4:]))[:280]
+
+
 def checked(result, operation):
     if result.returncode:
-        raise RuntimeError(operation + ' failed, exit ' + str(result.returncode))
+        raise RuntimeError(operation + ' failed, exit ' + str(result.returncode) + ': ' + short_diagnostic(result))
     return result.stdout
 
 
@@ -99,13 +131,49 @@ def probe(matrix, name):
     return matrix.create(matrix.pod('gp-' + name))
 
 
-def after_restore(matrix, case):
+def after_restore(matrix, case, service=None):
+    started = time.monotonic()
     result = probe(matrix, case)
-    matrix.record(case, 'ACCEPT', 'ACCEPT' if result.returncode == 0 else 'INTEGRATION_ERROR',
-                  'restricted-actor/admission' if not result.returncode else 'unattributed',
-                  'same prepared image, dry-run Pod CREATE after resource restoration')
+    elapsed = round((time.monotonic() - started) * 1000)
+    observed, control = 'ACCEPT', 'restricted-actor/admission'
     if result.returncode:
-        raise RuntimeError('Restored fixture did not admit its baseline: ' + case)
+        observed, control = 'INTEGRATION_ERROR', 'unattributed'
+        text = result.stderr
+        # A denial can include a registry transport error. Only attribute a
+        # semantic denial to the exact selected policy and its compliance oracle.
+        policy = matrix.cip['metadata']['name']
+        if (text.count('admission webhook "' + matrix.webhook + '" denied the request:') == 1
+                and re.findall(r'failed policy: ([a-z0-9.-]+)', text) == [policy]
+                and re.search(r'failed evaluating rego policy for type [\w-]+: policy is not compliant', text)
+                and not re.search(r'failed calling|timeout|connection refused|x509:', text, re.I)):
+            observed, control = 'POLICY_REJECTED', matrix.webhook
+        elif ('denied the request' not in text and 'denied request' not in text and service
+              and endpoint_failure(text, matrix.webhook, service)):
+            control = 'apiserver/webhook-endpoints'
+    detail = (f'phase=recovery operation=Pod CREATE server-dry-run attempt=1 exit={result.returncode} '
+              f'elapsedMs={elapsed} ' + (matrix.diagnostic(result) if result.returncode else 'accepted'))
+    matrix.record(case, 'ACCEPT', observed, control, detail)
+    if result.returncode:
+        raise RuntimeError(case + ' ' + detail)
+
+
+def controller_configuration(matrix):
+    policy = matrix.get('clusterimagepolicy.policy.sigstore.dev', matrix.cip['metadata']['name'])
+    config = matrix.get('configmap', 'config-image-policies', '-n', CONTROLLER_NS)
+    entry = json.loads(config.get('data', {}).get(matrix.cip['metadata']['name'], '{}'))
+    if (policy['metadata']['uid'] != matrix.cip['metadata']['uid'] or policy['spec'] != matrix.cip['spec']
+            or entry.get('uid') != policy['metadata']['uid'] or not entry.get('resourceVersion')):
+        raise RuntimeError('Live selected policy or its reconciled ConfigMap differs from preparation')
+    # resourceVersion may advance on a status change. Compare all policy
+    # content, the mounted trust configuration and the namespace opt-in.
+    del entry['resourceVersion']
+    hook = matrix.get('validatingwebhookconfiguration', matrix.webhook)
+    namespace = matrix.get('namespace', matrix.namespace)
+    service = matrix.system_get('services', 'webhook')
+    return {'policyConfig': (config['metadata']['uid'], entry),
+            'webhook': (hook['metadata']['uid'], hook['webhooks']),
+            'namespace': (namespace['metadata']['uid'], namespace['metadata']['labels']),
+            'service': (service['metadata']['uid'], service['spec'])}
 
 
 def controlling_uid(obj, kind):
@@ -195,6 +263,7 @@ def endpoint_failure(text, webhook, service):
 
 
 def controller_outage(matrix):
+    original_configuration = controller_configuration(matrix)
     service = matrix.system_get('services','webhook')
     def draining():
         result = probe(matrix, 'controller-outage')
@@ -210,7 +279,20 @@ def controller_outage(matrix):
         matrix.record('controller-all-pods-stopped','INTEGRATION_ERROR',observed,
                       'apiserver/webhook-endpoints' if exact else 'unattributed',
                       'all original Pods absent and no endpoints; named webhook unavailable' if exact else matrix.diagnostic(result))
-    after_restore(matrix, 'controller-restored')
+    try:
+        # Preserve the first application request before auxiliary checks can
+        # warm registry access or let the webhook finish reconciling.
+        after_restore(matrix, 'controller-restored', service)
+    finally:
+        current = controller_configuration(matrix)
+        changed = [key for key in original_configuration if original_configuration[key] != current[key]]
+        original_fixture(matrix)
+        matrix.record('controller-configuration-restored', 'ACCEPT', 'INTEGRATION_ERROR' if changed else 'ACCEPT',
+                      'trusted-preparation/registry-and-controller',
+                      'changed=' + ','.join(changed) if changed else 'original publication, policy, trust, service and namespace verified')
+        if changed:
+            raise RuntimeError('Restored controller configuration changed: ' + ','.join(changed))
+    matrix.runtime_negative('controller-runtime-rejected')
 
 
 def container(identifier, name):

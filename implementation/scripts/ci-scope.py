@@ -40,7 +40,7 @@ def profile(paths):
     return 'docs' if paths and all(path in EDITORIAL for path in paths) else 'full'
 
 
-ENVELOPE_JOBS = ('selection', 'producer', 'controller')
+ENVELOPE_JOBS = ('selection', 'producer', 'controller', 'admission')
 
 
 def envelope_jobs(paths, requested='auto'):
@@ -53,6 +53,14 @@ def envelope_jobs(paths, requested='auto'):
         return [requested]
     selected = set()
     for path in paths:
+        if path.startswith(('src/', 'bin/', 'templates/', 'implementation/services/', 'implementation/policies/',
+                            'implementation/schemas/')) or path in {
+                'implementation/tests/integration/experimental-controller-trial.sh',
+                'implementation/scripts/lane-a-validation.py', 'implementation/scripts/codespaces-network.py'}:
+            selected.add('admission')
+        if (path.startswith('implementation/tests/integration/experimental-envelope-')
+                and not path.endswith(('-crypto.py', '-delivery.sh'))):
+            selected.add('admission')
         if path in {'.github/workflows/experimental-envelope.yml', 'implementation/scripts/ci-scope.py',
                     'implementation/scripts/install-security-tools.sh', 'implementation/versions.env',
                     'implementation/tools.lock.json', 'src/evidence-lifecycle.py'} or path.startswith(

@@ -18,7 +18,7 @@ def fixture(matrix, operation):
     run = subprocess.run(['node', str(helper), str(matrix.state), operation],
                          text=True, capture_output=True, timeout=220)
     if run.returncode:
-        raise RuntimeError('Results rotation ' + operation + ' failed: ' + run.stderr[:160])
+        raise RuntimeError('Results rotation ' + operation + ' exit=' + str(run.returncode) + ': ' + matrix.diagnostic(run))
     return json.loads(run.stdout)
 
 

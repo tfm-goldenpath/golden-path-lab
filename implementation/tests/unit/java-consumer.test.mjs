@@ -127,3 +127,35 @@ delivery_build "$service_root" '' '' '' consumer-v1
  assert.ok(fs.existsSync(join(priv,'java-build-context/src/test/resources/greeting.json')));
  assert.equal(fs.existsSync(join(priv,'java-build-context/target')),false);
 });
+
+test('Java runtime bootstrap retries only transient snapshot acquisition with fresh lists', t => {
+  const temp = fs.mkdtempSync(join(tmpdir(), 'java-apt-synthetic-'));
+  t.after(() => fs.rmSync(temp, {recursive:true, force:true}));
+  const dockerfile = fs.readFileSync(join(engine, 'templates/java-http/service/Dockerfile'), 'utf8');
+  const script = dockerfile.match(/^RUN <<'UBUNTU_SNAPSHOT'\n([\s\S]+?)^UBUNTU_SNAPSHOT$/m)[1];
+  const calls = join(temp, 'apt-calls');
+  fs.writeFileSync(join(temp, 'apt-get'), [
+    '#!/bin/sh', 'printf "%s\\n" "$*" >> "$CALLS"', 'printf "%s\\n" "$DIAGNOSTIC" >&2', 'exit 100',
+  ].join('\n'), {mode:0o700});
+  for (const [diagnostic, attempts] of [
+    ['E: Failed to fetch https://snapshot.ubuntu.com/fixed  502  Bad Gateway', 2],
+    ['E: Hash Sum mismatch after 503  Service Unavailable', 1],
+    ['E: The repository is not signed', 1],
+    ['E: unknown repository error', 1],
+  ]) {
+    fs.writeFileSync(calls, '');
+    const proc = spawnSync('sh', ['-s'], {input:script, encoding:'utf8', env:{
+      ...process.env, PATH:temp + ':' + process.env.PATH, TMPDIR:temp, CALLS:calls, DIAGNOSTIC:diagnostic,
+    }});
+    assert.equal(proc.status, 100, proc.stderr);
+    assert.ok(proc.stderr.includes(diagnostic));
+    const commands = fs.readFileSync(calls, 'utf8').trim().split('\n');
+    assert.equal(commands.length, attempts);
+    for (const [index, command] of commands.entries()) {
+      assert.match(command, /Acquire::Retries=0/);
+      assert.match(command, /--error-on=any update$/);
+      assert.ok(command.includes('/attempt-' + (index + 1) + '/lists'));
+    }
+    assert.deepEqual(fs.readdirSync(temp).sort(), ['apt-calls', 'apt-get']);
+  }
+});

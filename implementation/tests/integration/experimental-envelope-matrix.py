@@ -50,10 +50,47 @@ def module(name, file):
     return result
 
 
-def as_json(result):
-    if result.returncode:
-        raise ValueError('Kubernetes could not return the requested object')
-    return json.loads(result.stdout)
+fault = module('envelope_matrix_resilience', HERE / 'experimental-envelope-resilience.py')
+short_diagnostic = fault.short_diagnostic
+
+
+def as_json(result, operation):
+    raw = fault.checked(result, operation)
+    try:
+        return json.loads(raw)
+    except ValueError as exc:
+        raise ValueError(operation + ' returned invalid JSON') from exc
+
+
+def report_errors(error):
+    # A failing finally clause carries the original fault in __context__.
+    # Record both before M1 retires the run, without echoing subprocess argv,
+    # response bodies, chained parser input or other untrusted text.
+    errors = [error]
+    while errors[-1].__context__ is not None and not errors[-1].__suppress_context__ and len(errors) < 6:
+        errors.append(errors[-1].__context__)
+    for index, exc in enumerate(reversed(errors)):
+        role = 'primary' if index == 0 else 'recovery/cleanup'
+        if isinstance(exc, subprocess.TimeoutExpired):
+            detail = 'subprocess timed out after ' + str(exc.timeout) + ' seconds'
+        elif isinstance(exc, subprocess.SubprocessError):
+            detail = type(exc).__name__ + ' exit=' + str(getattr(exc, 'returncode', 'unknown'))
+        elif isinstance(exc, (KeyError, json.JSONDecodeError)):
+            detail = type(exc).__name__ + ' in API or fixture response'
+        else:
+            message = str(exc)
+            # The imported installer may raise its own command + raw stderr.
+            external = re.match(r'^(docker|kubectl|kind|helm|cosign|curl) failed \((-?\d+)\):', message)
+            if external:
+                proc = subprocess.CompletedProcess([], int(external[2]), '', message[external.end():])
+                detail = external[1] + ' exit=' + external[2] + ' ' + short_diagnostic(proc)
+            else:
+                line = message.split('\n', 1)[0]
+                if re.search(r'Bearer |Authorization:|password|token[=:]|-----BEGIN|[?].*?=|::|##\[|\x1b|https?://|[{}]', line, re.I):
+                    detail = short_diagnostic(subprocess.CompletedProcess([], 1, '', line))
+                else:
+                    detail = re.sub(r'[^ -~]', ' ', line)[:400]
+        print('Admission matrix integration error: ' + role + ' ' + detail, file=sys.stderr, flush=True)
 
 
 def classify(result, control, marker, *, principal=ACTOR):
@@ -83,17 +120,6 @@ def missing_decision(result, webhook, policy, requirement):
     if matches != [TYPES[requirement]] or re.search(r'connection refused|timeout|failed fetching|unauthorized|x509:|ValidatingAdmissionPolicy', text, re.I):
         return ERROR
     return REJECT
-
-
-def short_diagnostic(result):
-    # Keep one public Kubernetes error line. Drop payloads, query strings,
-    # long encoded values and any inline certificate/key material.
-    lines = result.stderr.splitlines()
-    line = next((line for line in lines if line.strip()), '')
-    line = re.sub(r'(https?://[^\s?]+)\?[^\s]*', r'\1?[redacted]', line)
-    line = re.split(r'-----BEGIN|[\[{]|(?:request body|object:|policy data:)', line, maxsplit=1, flags=re.I)[0]
-    line = re.sub(r'[A-Za-z0-9+/=_-]{100,}', '[omitted]', line)
-    return ' '.join(line.split())[:280]
 
 
 def controller_reference(obj, kind):
@@ -161,7 +187,8 @@ class Matrix:
         if desired['metadata']['name'] != expected or self.cip['spec']['mode'] != 'enforce':
             raise ValueError('Expected enforcing CIP for the published digest')
         desired['metadata']['resourceVersion'] = self.cip['metadata']['resourceVersion']
-        dry_run = as_json(self.k('replace', '--dry-run=server', '-f', '-', '-o', 'json', obj=desired))
+        dry_run = as_json(self.k('replace', '--dry-run=server', '-f', '-', '-o', 'json', obj=desired),
+                          'compare rendered ClusterImagePolicy by server-side dry run')
         if dry_run['metadata']['uid'] != self.cip['metadata']['uid'] or dry_run['spec'] != self.cip['spec']:
             raise ValueError('Live CIP authority, selection or policy differs from trusted preparation')
         for kind in ('validatingwebhookconfiguration','mutatingwebhookconfiguration'):
@@ -320,18 +347,22 @@ class Matrix:
         other['metadata']['namespace'] = 'default'
         self.decision('actor-outside-namespace',self.create(other),REJECT,'RBAC','cannot create resource "pods"')
 
+    def runtime_negative(self, case):
+        # A dry-run on the prepared image changes only the protected read-only
+        # root filesystem field. The next baseline request uses the original.
+        pod = self.pod(case)
+        pod['spec']['containers'][0]['securityContext']['readOnlyRootFilesystem'] = False
+        self.decision(case, self.create(pod), REJECT, 'gp-envelope-pods', 'RUNTIME:')
+
     def defensive(self):
         for case, reference in [('mutable-reference',self.build_tag),('unprepared-digest',self.image.split('@')[0] + '@sha256:' + '0'*64)]:
             obj = self.pod('envelope-' + case)
             obj['spec']['containers'][0]['image'] = reference
             self.decision(case,self.create(obj),REJECT,'gp-envelope-pods','IMAGE_REPOSITORY:')
-        for case, message in [('restricted-container','RUNTIME:'),('host-path','HOST_PATH:')]:
-            obj = self.pod('envelope-' + case)
-            if case == 'restricted-container':
-                obj['spec']['containers'][0]['securityContext']['readOnlyRootFilesystem'] = False
-            else:
-                obj['spec']['volumes'] = [{'name':'probe','hostPath':{'path':'/nonexistent-golden-path-test','type':'Directory'}}]
-            self.decision(case,self.create(obj),REJECT,'gp-envelope-pods',message)
+        self.runtime_negative('restricted-container')
+        obj = self.pod('envelope-host-path')
+        obj['spec']['volumes'] = [{'name':'probe','hostPath':{'path':'/nonexistent-golden-path-test','type':'Directory'}}]
+        self.decision('host-path',self.create(obj),REJECT,'gp-envelope-pods','HOST_PATH:')
         container = self.template['spec']['template']['spec']['containers'][0]
         pod = self.get('pod',self.generated_pod,'-n',NAMESPACE)
         pod['spec'].setdefault('ephemeralContainers', []).append(
@@ -350,7 +381,8 @@ class Matrix:
         spec['replicas'] = 0
         spec['selector']['matchLabels']['app'] = name
         spec['template']['metadata']['labels']['app'] = name
-        before = as_json(self.k('create','-f','-','-o','json',obj=fixture,actor=True))
+        before = as_json(self.k('create','-f','-','-o','json',obj=fixture,actor=True),
+                         'create zero-replica Deployment for UPDATE check')
         field = '/spec/template/spec/containers/0/securityContext/readOnlyRootFilesystem'
         patch = [{'op':'test','path':'/metadata/uid','value':before['metadata']['uid']},
                  {'op':'test','path':'/metadata/generation','value':before['metadata']['generation']},
@@ -370,7 +402,7 @@ class Matrix:
             result = subprocess.run(['node',str(HERE/helper),str(self.state),mode],
                                     text=True,capture_output=True,timeout=220)
             if result.returncode:
-                raise ValueError('Failed registry fixture ' + mode + ': ' + result.stderr[:180])
+                raise ValueError('Failed registry fixture ' + mode + ': ' + short_diagnostic(result))
             return json.loads(result.stdout)
         fixture('check')
         try:
@@ -398,9 +430,10 @@ def main():
     parser.add_argument('operation',choices=['observe','unreached'])
     parser.add_argument('--profile',required=True,choices=['fixed','node','java'])
     args = parser.parse_args()
-    fault = module('envelope_matrix_resilience',HERE/'experimental-envelope-resilience.py')
     rotation = module('envelope_matrix_rotation',HERE/'experimental-envelope-rotation.py')
     cases = list(BASE_CASES)
+    if args.profile == 'java':
+        cases.extend(['java-runtime-rejected', 'java-runtime-restored'])
     if args.profile == 'fixed':
         cases += list(DEFENSE_CASES + EVIDENCE_CASES + AUTH_CASES + rotation.CASES + fault.CASES) + list(UNEXERCISED)
     matrix = None
@@ -410,6 +443,9 @@ def main():
             return 1
         matrix = Matrix(args.profile)
         matrix.baseline()
+        if args.profile == 'java':
+            matrix.runtime_negative('java-runtime-rejected')
+            fault.after_restore(matrix, 'java-runtime-restored')
         if args.profile == 'fixed':
             matrix.defensive()
             matrix.evidence('experimental-envelope-evidence.mjs', EVIDENCE_CASES)
@@ -421,7 +457,7 @@ def main():
         failed = observed_mismatch or required_missing
         return int(failed)
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError,KeyError,IndexError,TypeError) as error:
-        print('Admission matrix integration error: ' + str(error)[:300],file=sys.stderr)
+        report_errors(error)
         return 1
     finally:
         rows = matrix.rows if matrix else {}

@@ -75,6 +75,33 @@ def supervise(profile, work, report):
                 signal.signal(sig, old)
 
 
+def public_diagnostic(line):
+    """Publish transport status and controlled harness messages, never arbitrary tool output."""
+    if line.startswith('Development analysis '):
+        result = json.loads(line.removeprefix('Development analysis '))
+        if result.get('status') in ('PASS', 'ERROR', 'FAIL') and isinstance(result.get('count'), int):
+            return f"Development analysis {result['status']}, count={result['count']}"
+    attempt = re.search(r'Java APT snapshot ([0-9]{8}T[0-9]{6}Z) noble-security/main amd64 acquisition ([12])/2$', line)
+    if attempt:
+        return f'Java APT snapshot {attempt[1]} noble-security/main amd64 acquisition {attempt[2]}/2'
+    if 'snapshot.ubuntu.com' in line:
+        source = re.search(r'https://snapshot[.]ubuntu[.]com/ubuntu/([0-9]{8}T[0-9]{6}Z)', line)
+        status = re.search(r'\b([45]\d{2})\s+(?:Bad Gateway|Service Unavailable|Internal Server Error|Not Found|Forbidden)', line, re.I)
+        if source and status:
+            return f'Ubuntu snapshot {source[1]} HTTP {status[1]}'
+        if source:
+            return f'APT fetching Ubuntu snapshot {source[1]}'
+    if line.startswith('Admission matrix integration error: '):
+        # The matrix has already projected Kubernetes details onto its allowlist.
+        return line[:410]
+    category = re.match(r'^(INTEGRATION_ERROR|CONFIGURATION_ERROR|POLICY_REJECTED): ([A-Z][A-Z_]{1,70})$', line)
+    if category:
+        return line
+    return 'unattributed ' + line.partition(':')[0][:52] if line.partition(':')[0] in (
+        'Controller retirement drill failed','CI verification failed','Authenticated bundle content failed',
+        'ERROR','Error','error','INTEGRATION_ERROR','CONFIGURATION_ERROR','POLICY_REJECTED') else 'unattributed tool error'
+
+
 def report_ci(note, selected=None):
     """Keep each native notice below GitHub's 4096-byte check annotation limit."""
     groups = {name: {'profile':name, 'cases':{}, 'capacity':[], 'diagnostics':[]}
@@ -101,14 +128,17 @@ def report_ci(note, selected=None):
             group['lastCompleted'] = result['completed'][-1:] if result['completed'] else []
             continue
         if not line.startswith('{'):
-            if len(group['diagnostics']) < 6:
-                group['diagnostics'].append(line[:550])
+            safe = public_diagnostic(line)
+            if safe not in group['diagnostics'] and len(group['diagnostics']) < 8:
+                group['diagnostics'].append(safe)
             continue
         doc = json.loads(line)
         schema = doc.get('schema')
         if schema == 'experimental-envelope-admission-case/v1':
             group['cases'][doc['case']] = [doc['observed'], doc['control']]
-            if not doc['matched'] and len(group['diagnostics']) < 6:
+            if doc.get('detail', '').startswith('phase=recovery '):
+                group.setdefault('recovery', {})[doc['case']] = doc['detail'][:280]
+            if doc['matched'] is False and len(group['diagnostics']) < 8:
                 group['diagnostics'].append(doc['case'] + ' ' + doc.get('detail','')[:360])
         elif schema == 'experimental-envelope-admission-summary/v1':
             group['candidate'] = doc['candidate']
@@ -129,8 +159,11 @@ def report_ci(note, selected=None):
             continue
         cases = group.pop('cases')
         diagnostics = group.pop('diagnostics')
+        recovery = group.pop('recovery', {})
         group.pop('profile')
         notice(name, 'outcome', group)
+        if recovery:
+            notice(name, 'recovery', {'cases': recovery})
         if diagnostics:
             notice(name, 'diagnostics', {'messages':[msg[:430] for msg in diagnostics]})
         batch = {}

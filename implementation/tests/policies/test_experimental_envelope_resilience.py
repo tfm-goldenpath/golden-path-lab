@@ -74,6 +74,29 @@ class ControllerFixture:
 
 
 class ResilienceTests(unittest.TestCase):
+    def test_recovery_keeps_first_result_and_never_retries_semantic_or_unknown_errors(self):
+        semantic = ('admission webhook "policy.sigstore.dev" denied the request: validation failed: '
+                    'failed policy: gp-envelope-a: failed evaluating rego policy for type results: policy is not compliant')
+        refused = ('failed calling webhook "policy.sigstore.dev": Post "https://webhook.gp-envelope-system.svc:443/validate": '
+                   'dial tcp 10.96.5.2:443: connect: connection refused')
+        service = {'spec':{'clusterIP':'10.96.5.2','ports':[{'port':443}]}}
+        for message, observed, control, cause in [
+                (semantic, 'POLICY_REJECTED', 'policy.sigstore.dev', 'policy is not compliant'),
+                (refused, 'INTEGRATION_ERROR', 'apiserver/webhook-endpoints', 'connection refused'),
+                ('unexpected private string', 'INTEGRATION_ERROR', 'unattributed', 'unattributed')]:
+            with self.subTest(case=control):
+                matrix = Mock(webhook='policy.sigstore.dev')
+                matrix.cip = {'metadata':{'name':'gp-envelope-a'}}
+                matrix.diagnostic = resilience.short_diagnostic
+                with patch.object(resilience, 'probe', return_value=result(7, message)) as call:
+                    with self.assertRaisesRegex(RuntimeError,'controller-restored'):
+                        resilience.after_restore(matrix, 'controller-restored', service)
+                call.assert_called_once_with(matrix,'controller-restored')
+                row = matrix.record.call_args.args
+                self.assertEqual(row[:4],('controller-restored','ACCEPT',observed,control))
+                for detail in ('phase=recovery', 'Pod CREATE', 'exit=7', 'attempt=1', 'elapsedMs=', cause):
+                    self.assertIn(detail, row[4])
+
     def test_outage_requires_named_hook_and_verified_service_socket(self):
         service = {'spec':{'clusterIP':'10.96.5.2', 'ports':[{'port':443}]}}
         prefix = 'failed calling webhook "policy.sigstore.dev": failed to call webhook: '

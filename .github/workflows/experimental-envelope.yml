@@ -9,7 +9,7 @@ on:
         type: choice
         required: true
         default: all
-        options: [all, selection, producer, controller]
+        options: [all, selection, producer, controller, admission]
 
 permissions:
   contents: read
@@ -201,7 +201,10 @@ jobs:
         run: python3 implementation/tests/integration/experimental-envelope-capacity.py controller after
 
   admission:
-    if: github.head_ref == 'test/experimental-admission-compatibility'
+    needs: [scope, controller]
+    if: >-
+      !cancelled() && !failure() && needs.scope.result == 'success' &&
+      contains(fromJSON(needs.scope.outputs.lanes), 'admission')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -226,16 +229,7 @@ jobs:
             note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
             (set -o noclobber; : > "$note")
             capacity() {
-              python3 - "$1" "$2" "$(docker info --format '{{.DockerRootDir}}')" <<'PYTHON'
-            import json, os, sys
-            points = {}
-            for name in (os.getcwd(), '/tmp', sys.argv[3]):
-                device = os.stat(name).st_dev
-                info = os.statvfs(name)
-                entry = points.setdefault(device, {'paths': [], 'freeBytes': info.f_bavail * info.f_frsize, 'freeInodes': info.f_favail})
-                entry['paths'].append(name)
-            print(json.dumps({'profile': sys.argv[1], 'checkpoint': sys.argv[2], 'filesystems': list(points.values())}, separators=(',', ':')))
-            PYTHON
+              python3 implementation/tests/integration/experimental-envelope-capacity.py "$1" "$2"
             }
             status=0
             for profile in fixed node java; do
@@ -243,9 +237,10 @@ jobs:
               result=0
               bash implementation/tests/integration/experimental-envelope-admission.sh --profile "$profile" 2>&1 |
                 awk -v note="$note" -v profile="$profile" '
-                /^(#[0-9]+ [0-9.]+ )?(E: |W: Failed to fetch |Err:)|^Admission matrix integration error:|^CI verification failed:|^Authenticated bundle content failed:|^Producer checkpoint |^(INTEGRATION_ERROR|CONFIGURATION_ERROR|POLICY_REJECTED):|^ERROR:|^Error:|^error:|^Development (checks|analysis) |^\{"schema" *: *"(experimental-envelope-|evidence-lifecycle-summary)/ {
-                  if (++n <= 90) print profile " " substr($0,1,7000) >> note
-                } {print}' || result=$?
+                /^(#[0-9]+ [0-9.]+ )?(Java APT snapshot |E: |W: Failed to fetch |Err:)|^Admission matrix (integration|primary|recovery) error:|^CI verification failed:|^Authenticated bundle content failed:|^Producer checkpoint |^(INTEGRATION_ERROR|CONFIGURATION_ERROR|POLICY_REJECTED):|^ERROR:|^Error:|^error:|^Development (checks|analysis) |^\{"schema" *: *"(experimental-envelope-|evidence-lifecycle-summary)/ {
+                  if ($0 ~ /^\{"schema"/ || $0 ~ /^Development checks / || ++n <= 36)
+                    print profile " " substr($0,1,7000) >> note
+                }' || result=$?
               capacity "$profile" after >> "$note"
               [[ "$result" == 0 ]] || status=1
               # Never start a second cluster if the last run reports unfinished retirement.
@@ -255,16 +250,18 @@ jobs:
                 exit 1
               fi
             done
+            capacity retirement before >> "$note"
             bash implementation/tests/integration/experimental-controller-trial.sh --retirement-drill 2>&1 |
               awk -v note="$note" '/^Controller retirement drill failed:|^\{"schema": ?"experimental-envelope-retirement/ {
                 print "retirement " substr($0,1,2000) >> note
-              } {print}' || exit 1
+              }' || exit 1
+            capacity retirement after >> "$note"
             # The drill has verified retirement. Exercise the ordinary backend on this exact checkout.
             capacity kyverno before >> "$note"
             bash bin/deliver local --evidence-mode development 2>&1 |
               awk -v note="$note" '/^Development (checks|analysis) |^\{"schema": ?"evidence-lifecycle-summary/ {
                 print "kyverno " substr($0,1,7000) >> note
-              } {print}' || status=1
+              }' || status=1
             capacity kyverno after >> "$note"
             exit "$status"
             TRIAL
