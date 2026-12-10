@@ -13,10 +13,11 @@ import time
 
 
 CASES = ('controller-outage', 'controller-all-pods-stopped', 'controller-restored', 'controller-configuration-restored',
-         'controller-runtime-rejected', 'registry-unavailable',
-         'registry-restored', 'deadline-expired', 'timeout-restored', 'invalid-policy', 'expected-hash-missing')
+         'controller-runtime-rejected', 'registry-webhook-ready', 'registry-unavailable',
+         'registry-restored', 'deadline-webhook-ready', 'deadline-expired', 'timeout-restored', 'invalid-policy', 'expected-hash-missing')
 CONTROLLER_NS = 'gp-envelope-system'
 HELM_RELEASE = 'gp-envelope'
+CIP_VALIDATOR = 'validating.clusterimagepolicy.sigstore.dev'
 HERE = Path(__file__).resolve().parent
 
 
@@ -324,6 +325,73 @@ def container(identifier, name):
     return info[0]
 
 
+def schema_denial(matrix):
+    invalid = {'apiVersion':matrix.cip['apiVersion'], 'kind':'ClusterImagePolicy',
+               'metadata':{'name':'gp-resilience-invalid'}, 'spec':copy.deepcopy(matrix.cip['spec'])}
+    invalid['spec']['images'] = []
+    result = matrix.k('create', '--dry-run=server', '--validate=false', '-f', '-', obj=invalid)
+    text = result.stderr
+    exact = (result.returncode == 1 and text.count('admission webhook "') == 1
+             and f'admission webhook "{CIP_VALIDATOR}" denied the request:' in text
+             and re.search(r'missing field\(s\):\s*spec\.images\b', text) is not None
+             and 'failed calling webhook' not in text)
+    return result, exact
+
+
+def fault_detail(phase, operation, result, start, cause=None):
+    if cause is None:
+        cause = short_diagnostic(result) if result.returncode else 'accepted'
+    cause = re.sub(r'webhook\.gp-envelope-system\.svc', 'webhook-service', cause, flags=re.I)
+    elapsed = round((time.monotonic() - start) * 1000)
+    return f'phase={phase} operation={operation} exit={result.returncode} elapsedMs={elapsed} cause={cause}'
+
+
+def registry_webhook_ready(matrix, case, original):
+    # Prove the API server reaches the freshly restarted TLS listener. Policy
+    # schema requests do not admit a Pod or fill the workload verification cache.
+    if controller_configuration(matrix) != original:
+        raise RuntimeError('Controller configuration changed before the registry fault')
+    workload_hook, = original['webhook'][1]
+    schema_hook, = matrix.get('validatingwebhookconfiguration', CIP_VALIDATOR)['webhooks']
+    def target(hook):
+        client = hook['clientConfig']
+        service = client['service']
+        return service['namespace'], service['name'], service.get('port', 443), client.get('caBundle')
+    schema_target = target(schema_hook)
+    if (schema_hook['name'] != CIP_VALIDATOR or workload_hook['name'] != matrix.webhook
+            or schema_hook.get('failurePolicy') != 'Fail' or workload_hook.get('failurePolicy') != 'Fail'
+            or schema_target != target(workload_hook)
+            or schema_target[:2] != (CONTROLLER_NS, 'webhook') or not schema_target[3]):
+        raise RuntimeError('Policy and workload validators do not share the verified fail-closed service')
+    # A named denial distinguishes the schema handler from API schema validation
+    # or a skipped webhook. Follow it with the original prepared spec dry-run.
+    live = matrix.get('clusterimagepolicy.policy.sigstore.dev', matrix.cip['metadata']['name'])
+    if live['metadata']['uid'] != matrix.cip['metadata']['uid'] or live['spec'] != matrix.cip['spec']:
+        raise RuntimeError('Live policy differs from preparation before registry fault')
+    start = time.monotonic()
+    denial, exact = schema_denial(matrix)
+    if not exact:
+        matrix.record(case, 'ACCEPT', 'INTEGRATION_ERROR', 'unattributed',
+                      fault_detail('pre-interruption', 'CIP-CREATE-invalid-dry-run', denial, start))
+        return False
+    start = time.monotonic()
+    original_policy = {'apiVersion':live['apiVersion'], 'kind':'ClusterImagePolicy', 'spec':live['spec'],
+                       'metadata':{k:live['metadata'][k] for k in ('name', 'uid', 'resourceVersion')}}
+    result = matrix.k('replace', '--dry-run=server', '-f', '-', '-o', 'json', obj=original_policy)
+    try:
+        echoed = json.loads(result.stdout) if not result.returncode else None
+    except ValueError:
+        echoed = None
+    ready = (not result.returncode and isinstance(echoed, dict) and isinstance(echoed.get('metadata'), dict)
+             and echoed['metadata'].get('uid') == live['metadata']['uid'] and echoed.get('spec') == matrix.cip['spec'])
+    cause = None if result.returncode else ('named-schema-denial-and-prepared-policy-accepted' if ready
+                                            else 'returned-policy-identity-or-spec-mismatch')
+    matrix.record(case, 'ACCEPT', 'ACCEPT' if ready else 'INTEGRATION_ERROR',
+                  'sigstore/CIP-schema' if ready else 'unattributed',
+                  fault_detail('pre-interruption', 'CIP-REPLACE-prepared-dry-run', result, start, cause))
+    return ready
+
+
 @contextmanager
 def interrupted_registry(matrix, *, pause):
     original_fixture(matrix)
@@ -336,17 +404,19 @@ def interrupted_registry(matrix, *, pause):
     if (original['State']['Status'] != 'running' or original['HostConfig']['AutoRemove']
             or original['HostConfig']['RestartPolicy']['Name'] not in ('', 'no')):
         raise ValueError('Expected an owned restartable registry without automatic restart')
+    original_config = controller_configuration(matrix)
+    with stopped_controller(matrix):
+        pass
+    if not registry_webhook_ready(matrix, 'deadline-webhook-ready' if pause else 'registry-webhook-ready', original_config):
+        yield False
+        return
     expected = 'paused' if pause else 'exited'
     try:
         interrupt = ['pause'] if pause else ['stop', '--time', '5']
         checked(run('docker', *interrupt, identifier), 'interrupt owned registry')
         if container(identifier, name)['State']['Status'] != expected:
             raise RuntimeError('Registry fault could not be established')
-        # Drain the previous verifier and wait for its replacement while Zot
-        # cannot serve requests. Its process cache cannot answer the next probe.
-        with stopped_controller(matrix):
-            pass
-        yield
+        yield True
     finally:
         status = container(identifier, name)['State']['Status']
         if status == expected:
@@ -365,18 +435,30 @@ def interrupted_registry(matrix, *, pause):
 
 
 def registry_outage(matrix):
-    with interrupted_registry(matrix, pause=False):
+    with interrupted_registry(matrix, pause=False) as ready:
+        if not ready:
+            return
+        start = time.monotonic()
         result = probe(matrix, 'registry-unavailable')
         registry_host = matrix.image.split('/', 1)[0]
         # A generic timeout or unrelated webhook denial cannot establish that
         # the validator attempted this registry.
-        exact = (result.stderr.count('admission webhook "') == 1 and
-                 'admission webhook "' + matrix.webhook + '" denied the request' in result.stderr and
-                 re.search(r'dial tcp ' + re.escape(registry_host) + r': connect: (connection refused|no route to host)',
-                           result.stderr) is not None)
-        matrix.record('registry-unavailable', 'INTEGRATION_ERROR', 'INTEGRATION_ERROR' if result.returncode else 'ACCEPT',
-                      'sigstore/owned-registry-transport' if result.returncode and exact else 'unattributed',
-                      'registry stopped; verifier restarted; named transport failure=' + str(exact))
+        text = result.stderr
+        selected = (text.count('admission webhook "') == 1
+                    and f'admission webhook "{matrix.webhook}" denied the request:' in text)
+        registry_dial = r'dial tcp ' + re.escape(registry_host) + r': connect: '
+        exact = (selected and result.returncode == 1
+                 and not re.search(r'failed calling webhook|policy is not compliant|x509:', text, re.I)
+                 and re.search(registry_dial + r'(?:connection refused|no route to host)\b', text) is not None)
+        response = ('selected-denial' if selected else 'webhook-call' if 'failed calling webhook' in text
+                    else 'accepted' if not result.returncode else 'unattributed')
+        dial = 'owned-registry' if re.search(registry_dial, text) else 'other' if 'dial tcp ' in text else 'absent'
+        cause = short_diagnostic(result) if result.returncode else 'accepted'
+        observed, control = restored_decision(matrix, result, None)
+        matrix.record('registry-unavailable', 'INTEGRATION_ERROR', observed,
+                      'sigstore/owned-registry-transport' if exact else control,
+                      fault_detail('registry-stopped', 'Pod-CREATE-dry-run', result, start,
+                                   f'{response} dial={dial} {cause}'))
     after_restore(matrix, 'registry-restored')
 
 
@@ -388,7 +470,9 @@ def deadline_expired(matrix):
     if len(hooks) != 1 or not 1 <= hooks[0]['timeoutSeconds'] <= 30:
         raise ValueError('Expected a bounded, deployed webhook deadline')
     seconds = hooks[0]['timeoutSeconds']
-    with interrupted_registry(matrix, pause=True):
+    with interrupted_registry(matrix, pause=True) as ready:
+        if not ready:
+            return
         start = time.monotonic()
         # The client deadline exceeds the maximum server-side webhook deadline.
         result = matrix.k('--request-timeout=36s', 'create', '--dry-run=server', '-f', '-',
@@ -403,19 +487,14 @@ def deadline_expired(matrix):
                  and endpoint_ready(matrix))
         matrix.record('deadline-expired', 'INTEGRATION_ERROR', 'INTEGRATION_ERROR' if result.returncode else 'ACCEPT',
                       'apiserver/webhook-deadline' if result.returncode and exact else 'unattributed',
-                      f'configured={seconds}s observed={elapsed:.2f}s named-webhook-deadline={exact}')
+                      f'phase=registry-paused operation=Pod-CREATE-dry-run exit={result.returncode} '
+                      f'elapsedMs={round(elapsed * 1000)} deadlineSeconds={seconds} '
+                      + ('cause=' + short_diagnostic(result) if result.returncode else 'cause=accepted'))
     after_restore(matrix, 'timeout-restored')
 
 
 def invalid_policy(matrix):
-    invalid = {'apiVersion':matrix.cip['apiVersion'], 'kind':'ClusterImagePolicy',
-               'metadata':{'name':'gp-resilience-invalid'}, 'spec':copy.deepcopy(matrix.cip['spec'])}
-    invalid['spec']['images'] = []
-    result = matrix.k('create', '--dry-run=server', '--validate=false', '-f', '-', obj=invalid)
-    text = result.stderr
-    exact = (text.count('admission webhook "') == 1 and
-             'admission webhook "validating.clusterimagepolicy.sigstore.dev" denied the request' in text
-             and re.search(r'missing field\(s\):\s*spec\.images\b', text) is not None)
+    result, exact = schema_denial(matrix)
     matrix.record('invalid-policy', 'POLICY_REJECTED', 'POLICY_REJECTED' if result.returncode and exact
                   else ('INTEGRATION_ERROR' if result.returncode else 'ACCEPT'),
                   'sigstore/CIP-schema' if exact else 'unattributed', 'dry-run submitted an empty image list')

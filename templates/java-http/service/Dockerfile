@@ -8,8 +8,8 @@ COPY src/ ./src/
 RUN mvn -B -ntp --strict-checksums -Dmaven.repo.local=/build/repository verify \
     && find repository -type f \( -name '*.jar' -o -name '*.pom' \) -print0 | sort -z | xargs -0 sha256sum > build-artifacts.sha256
 FROM ${JAVA_RUNTIME_IMAGE}
-# Only the dated Ubuntu snapshot authenticates the package index. The official
-# pool supplies the two .deb payloads identified by that signed index.
+# Each dated Ubuntu snapshot authenticates its own package index. The official
+# pool supplies only the hash-pinned .deb payloads for that transaction.
 RUN <<'UBUNTU_SNAPSHOT'
 set -eu
 export LC_ALL=C DEBIAN_FRONTEND=noninteractive
@@ -17,12 +17,8 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 chmod 0755 "$work"
 mkdir "$work/empty-sources"
-snapshot=20261109T000000Z
-version=2.8.4ubuntu0.1
-printf '%s\ttype:index\n%s\ttype:deb\n' \
-    "https://snapshot.ubuntu.com/ubuntu/$snapshot/" 'https://archive.ubuntu.com/ubuntu/' > "$work/mirrors"
-printf 'deb [arch=amd64 target=Packages signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] mirror+file:%s noble-security main\n' \
-    "$work/mirrors" > "$work/snapshot.list"
+apt_snapshot=20261109T000000Z
+glibc_snapshot=20261210T150000Z
 snapshot_apt() {
     timeout -k 5s 60s apt-get -o Acquire::Retries=0 -o Acquire::https::Timeout=15 \
         -o Acquire::Languages=none -o Dir::Etc::sourcelist="$work/snapshot.list" \
@@ -57,9 +53,10 @@ stage() {
       unattributed:124:*) cause=timeout ;;
       unattributed:127:*) cause=missing-tool ;;
       unattributed:66:verify-payload) cause=missing-deb ;;
+      unattributed:67:verify-payload) cause=unexpected-deb ;;
       unattributed:65:installed-version) cause=wrong-installed-version ;;
     esac
-    echo "Java APT diagnostic phase=$phase exit=$status cause=$cause attempt=$attempt/2" >&2
+    echo "Java APT diagnostic phase=$phase exit=$status cause=$cause attempt=$attempt/2 material=$material" >&2
     return "$status"
 }
 for tool in apt-get timeout dpkg-query sha256sum awk; do
@@ -68,38 +65,60 @@ for tool in apt-get timeout dpkg-query sha256sum awk; do
         exit 127
     }
 done
-for attempt in 1 2; do
-    # The unpatched APT must not resume partial content from an earlier attempt.
-    attempt_dir="$work/attempt-$attempt"
-    mkdir -p "$attempt_dir/lists/partial" "$attempt_dir/archives/partial"
-    echo "Java APT snapshot $snapshot noble-security/main amd64 acquisition $attempt/2"
-    if stage index snapshot_apt --error-on=any update && stage packages snapshot_apt -y --no-install-recommends \
-            --download-only --reinstall --only-upgrade install "apt=$version" "libapt-pkg6.0t64=$version"; then
-        break
-    else
-        status=$?
-    fi
-    [ "$attempt" -lt 2 ] || exit "$status"
-    case "$cause" in
-        http-408|http-429|http-500|http-502|http-503|http-504|timeout|transport) ;;
-        *) exit "$status" ;;
-    esac
-done
-verify_payloads() {
-    for pkg in apt libapt-pkg6.0t64; do [ -f "${pkg}_${version}_amd64.deb" ] || return 66; done
-    printf '%s  %s\n' \
-        ad2ea7f107f250ba88b0bfdba31812a341e3247589647aa2b03b9dc4e8abf8ed "apt_${version}_amd64.deb" \
-        a50f3e68a793f90b05f44a4b5f2f59f3ec7687e39b5d8bbd1da44c84671fa3d6 "libapt-pkg6.0t64_${version}_amd64.deb" | sha256sum --check
-}
+verify_payloads() (
+    cd "$attempt_dir/archives" || exit 1
+    while read -r hash file; do [ -f "$file" ] || exit 66; done < "$work/$material.sha256"
+    # The fresh cache must contain exactly the allowlisted files, including dependencies.
+    set -- ./*.deb
+    [ "$#" -eq "$package_count" ] || exit 67
+    sha256sum --check "$work/$material.sha256"
+)
 installed_versions() {
-    for pkg in apt libapt-pkg6.0t64; do
-        [ "$(dpkg-query -W -f='${Status} ${Version}' "$pkg")" = "install ok installed $version" ] || return 65
+    for pin do
+        [ "$(dpkg-query -W -f='${Status} ${Version}' "${pin%%=*}")" = "install ok installed ${pin#*=}" ] || return 65
     done
 }
-cd "$attempt_dir/archives"
-stage verify-payload verify_payloads
-stage install snapshot_apt -y --no-download --only-upgrade --no-install-recommends install "apt=$version" "libapt-pkg6.0t64=$version"
-stage installed-version installed_versions
+update_pinned_packages() {
+    material=$1
+    snapshot=$2
+    shift 2
+    package_count=$#
+    cat > "$work/$material.sha256"
+    printf '%s\ttype:index\n%s\ttype:deb\n' \
+        "https://snapshot.ubuntu.com/ubuntu/$snapshot/" 'https://archive.ubuntu.com/ubuntu/' > "$work/mirrors"
+    printf 'deb [arch=amd64 target=Packages signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] mirror+file:%s noble-security main\n' \
+        "$work/mirrors" > "$work/snapshot.list"
+    for attempt in 1 2; do
+        # The unpatched APT must not resume partial content from an earlier attempt.
+        attempt_dir="$work/$material/attempt-$attempt"
+        mkdir -p "$attempt_dir/lists/partial" "$attempt_dir/archives/partial"
+        echo "Java APT snapshot $snapshot noble-security/main amd64 acquisition $attempt/2"
+        if stage index snapshot_apt --error-on=any update && stage packages snapshot_apt -y --no-install-recommends --no-remove \
+                --download-only --reinstall --only-upgrade install "$@"; then
+            break
+        else
+            status=$?
+        fi
+        [ "$attempt" -lt 2 ] || exit "$status"
+        case "$cause" in
+            http-408|http-429|http-500|http-502|http-503|http-504|timeout|transport) ;;
+            *) exit "$status" ;;
+        esac
+    done
+    stage verify-payload verify_payloads
+    stage install snapshot_apt -y --no-download --no-remove --only-upgrade --no-install-recommends install "$@"
+    stage installed-version installed_versions "$@"
+    echo "Java APT verified material=$material"
+}
+update_pinned_packages apt "$apt_snapshot" apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2.8.4ubuntu0.1 <<'APT_HASHES'
+ad2ea7f107f250ba88b0bfdba31812a341e3247589647aa2b03b9dc4e8abf8ed  apt_2.8.4ubuntu0.1_amd64.deb
+a50f3e68a793f90b05f44a4b5f2f59f3ec7687e39b5d8bbd1da44c84671fa3d6  libapt-pkg6.0t64_2.8.4ubuntu0.1_amd64.deb
+APT_HASHES
+update_pinned_packages glibc "$glibc_snapshot" libc-bin=2.39-0ubuntu8.13 libc6=2.39-0ubuntu8.13 locales=2.39-0ubuntu8.13 <<'GLIBC_HASHES'
+12b06e00f91375635149b5f6a20da4bb85da6f916a57128dbb429653764fb18b  libc-bin_2.39-0ubuntu8.13_amd64.deb
+e6fe66bfd5bbb40043020611458689937464965f928832128bb952deb6c4e37f  libc6_2.39-0ubuntu8.13_amd64.deb
+235236bc5c63de7e79a1ae940a808b3e3418ea631fb9ecbe8dab7358965e64aa  locales_2.39-0ubuntu8.13_all.deb
+GLIBC_HASHES
 UBUNTU_SNAPSHOT
 ARG BUILD_COMMIT=unknown
 LABEL org.opencontainers.image.title="independent-java" \

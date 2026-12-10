@@ -37,12 +37,12 @@ def prepare(profile, work, sha):
         '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', 'Initialize ' + profile + ' validation fixture')
 
 
-def java_snapshot_status():
+def java_snapshot_status(material):
     # Distinguish runner HTTP reachability from the build's authenticated APT transaction.
     dockerfile = (ENGINE / 'templates/java-http/service/Dockerfile').read_text()
-    dates = re.findall(r'^snapshot=([0-9]{8}T[0-9]{6}Z)$', dockerfile, re.M)
+    dates = re.findall(r'^' + re.escape(material) + r'_snapshot=([0-9]{8}T[0-9]{6}Z)$', dockerfile, re.M)
     if len(dates) != 1:
-        raise ValueError('Expected one dated Java snapshot in the reviewed template')
+        raise ValueError('Expected one dated Java snapshot per material in the reviewed template')
     url = f'https://snapshot.ubuntu.com/ubuntu/{dates[0]}/dists/noble-security/InRelease'
     proc = subprocess.run(['curl', '-q', '--silent', '--proto', '=https', '--proto-redir', '=https',
                            '--location', '--max-redirs', '2', '--connect-timeout', '5', '--max-time', '15',
@@ -98,8 +98,8 @@ apt_diagnostic = re.compile(
     r'Java APT diagnostic (?:phase=(?:index|packages|verify-payload|install|installed-version) '
     r'exit=(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]) cause=(?:signature|checksum|tls|'
     r'http-(?:401|403|404|410|408|429|500|502|503|504)|version-unavailable|dependency|missing-method|'
-    r'transport|repository-metadata|unattributed|timeout|missing-tool|missing-deb|wrong-installed-version) '
-    r'attempt=[12]/2|phase=preflight exit=127 cause=missing-tool tool=(?:apt-get|timeout|dpkg-query|sha256sum|awk))')
+    r'transport|repository-metadata|unattributed|timeout|missing-tool|missing-deb|unexpected-deb|wrong-installed-version) '
+    r'attempt=[12]/2(?: material=(?:apt|glibc))?|phase=preflight exit=127 cause=missing-tool tool=(?:apt-get|timeout|dpkg-query|sha256sum|awk))')
 install_operation = re.compile(
     r'prepare-envelopes|render-(?:selected|native)-policy|install-(?:native-policies|selected-policy)|'
     r'wait-selected-policy-ready|opt-in-namespace|native-readiness-negative|authorized-readiness-positive|'
@@ -159,7 +159,7 @@ def blocking_analysis(line):
 def public_diagnostic(line):
     """Publish transport status and controlled harness messages, never arbitrary tool output."""
     plain = re.sub(r'^#[0-9]+ [0-9.]+ ', '', line)
-    if apt_diagnostic.fullmatch(plain):
+    if apt_diagnostic.fullmatch(plain) or re.fullmatch(r'Java APT verified material=(?:apt|glibc)', plain):
         return plain
     command = re.fullmatch(r'INTEGRATION_ERROR: ((?:docker|kubectl|kind|helm|cosign|curl)-[a-z]{2,12}) exit=(-?[0-9]{1,3}) (.*)', line)
     if command:
@@ -243,7 +243,7 @@ def report_ci(note, selected=None):
                 continue
         if not line.startswith('{'):
             safe = public_diagnostic(line)
-            if safe.startswith('Java APT diagnostic '):
+            if safe.startswith(('Java APT diagnostic ', 'Java APT verified ')):
                 if safe not in group.setdefault('apt', []):
                     group['apt'].append(safe)
                 continue
@@ -256,6 +256,8 @@ def report_ci(note, selected=None):
             group.setdefault('attempts', []).append(doc)
         elif schema == 'experimental-envelope-admission-case/v1':
             group['cases'][doc['case']] = [doc['observed'], doc['control']]
+            if doc['case'] in ('registry-unavailable', 'deadline-expired', 'registry-webhook-ready', 'deadline-webhook-ready'):
+                group.setdefault('availability', {})[doc['case']] = doc.get('detail', '')[:280]
             if doc.get('detail', '').startswith('phase=recovery '):
                 group.setdefault('recovery', {})[doc['case']] = doc['detail'][:280]
             if doc['matched'] is False and len(group['diagnostics']) < 8:
@@ -282,7 +284,7 @@ def report_ci(note, selected=None):
         recovery = group.pop('recovery', {})
         if 'blockingAnalysis' in group:
             notice(name, 'blockingAnalysis', group.pop('blockingAnalysis'))
-        for section in ('installation', 'apt', 'attempts', 'downloads'):
+        for section in ('installation', 'apt', 'attempts', 'downloads', 'availability'):
             if section in group:
                 notice(name, section, {'observations': group.pop(section)})
         group.pop('profile')
@@ -322,10 +324,11 @@ def main():
             prepare(profile, work, sha)
             report['fixture'] = profile
             if profile == 'java':
-                try:
-                    report['runnerSnapshotRequest'] = java_snapshot_status()
-                except (OSError, ValueError, subprocess.SubprocessError) as error:
-                    report['runnerSnapshotRequest'] = {'diagnostic': type(error).__name__}
+                for material, key in (('apt', 'runnerSnapshotRequest'), ('glibc', 'runnerGlibcSnapshotRequest')):
+                    try:
+                        report[key] = java_snapshot_status(material)
+                    except (OSError, ValueError, subprocess.SubprocessError) as error:
+                        report[key] = {'diagnostic': type(error).__name__}
             status = supervise(profile, work, report)
             report['matrixStarted'] = (work / 'matrix-started').is_file()
             receipt = report['lifecycle']

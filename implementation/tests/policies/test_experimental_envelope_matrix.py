@@ -207,6 +207,13 @@ class NoticeTests(unittest.TestCase):
         self.assertIsNone(summary['findings'][1]['fixed'])
         self.assertEqual(next(n for n in notices if n['section']=='outcome')['evidence-lifecycle-summary']['functionalExitStatus'],1)
 
+    def test_projection_preserves_which_pinned_material_failed(self):
+        module = m.module('profile_material_report', m.HERE / 'experimental-envelope-profile.py')
+        message = 'Java APT diagnostic phase=verify-payload exit=66 cause=unexpected-deb attempt=2/2 material=glibc'
+        self.assertEqual(module.public_diagnostic('#9 2.45 '+message), message)
+        self.assertEqual(module.public_diagnostic('#7 0.6 Java APT verified material=apt'), 'Java APT verified material=apt')
+        self.assertNotIn('private', module.public_diagnostic(message + ' private'))
+
     def test_many_cases_leave_room_for_lifecycle(self):
         import contextlib
         import io
