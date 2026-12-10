@@ -34,6 +34,11 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(m.classify(result(message),'gp-envelope-pods-ephemeralcontainers','EPHEMERAL:'),m.ERROR)
         self.assertEqual(m.classify(result(message.replace(m.ACTOR,'admin')),'RBAC','cannot patch'),m.ERROR)
 
+    def test_diagnostic_hides_query_payload_and_extra_lines(self):
+        message = 'registry at https://localhost:5000/path?token=secrethere returned invalid data: {"key":"private"}\nfollow-up'
+        self.assertEqual(m.short_diagnostic(result(message)), 'registry at https://localhost:5000/path?')
+        self.assertLessEqual(len(m.short_diagnostic(result('reason ' * 200))), 280)
+
     def test_workload_rbac_uses_the_run_time_account_and_its_groups(self):
         matrix = object.__new__(m.Matrix)
         matrix.kube = '/fixture/kubeconfig'
@@ -72,3 +77,28 @@ class MatrixTests(unittest.TestCase):
         self.assertEqual(m.protected_spec(state),m.protected_spec(updated))
         for changed in [{**updated,'spec':{'replicas':1}}, {**updated,'metadata':{**updated['metadata'],'uid':'2'}}]:
             self.assertNotEqual(m.protected_spec(state),m.protected_spec(changed))
+
+
+class NoticeTests(unittest.TestCase):
+    def test_many_cases_leave_room_for_lifecycle(self):
+        import contextlib
+        import io
+        import json
+        import tempfile
+        module = m.module('experimental_profile_report', m.HERE / 'experimental-envelope-profile.py')
+        with tempfile.TemporaryDirectory() as work:
+            note = Path(work) / 'note'
+            lines = ['fixed ' + json.dumps({'schema':'experimental-envelope-admission-case/v1',
+                     'case':'test-' + str(i), 'observed':'ACCEPT','control':'server-dry-run','matched':True})
+                     for i in range(25)]
+            lines.append('fixed ' + json.dumps({'schema':'evidence-lifecycle-summary/v1',
+                         'mode':'development','retained':False,'cleanupStatus':0}))
+            note.write_text('\n'.join(lines))
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                module.report_ci(note)
+        messages = output.getvalue().splitlines()
+        self.assertEqual(len(messages),1)
+        group = json.loads(messages[0].split('fixed::')[1])
+        self.assertEqual(len(group['cases']),25)
+        self.assertFalse(group['evidence-lifecycle-summary']['retained'])

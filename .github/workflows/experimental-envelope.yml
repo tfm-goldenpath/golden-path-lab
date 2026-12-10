@@ -266,10 +266,7 @@ jobs:
         run: |
           note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
           if [[ -s "$note" && ! -L "$note" ]]; then
-            while IFS= read -r line; do
-              line=${line//$'\r'/}
-              printf '::notice title=Admission trial::%s\n' "${line//%/%25}"
-            done < "$note"
+            python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note"
             rm -- "$note"
           else
             echo '::error title=Admission trial::No profile summary was produced.'

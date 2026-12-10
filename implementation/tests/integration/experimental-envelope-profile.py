@@ -75,6 +75,42 @@ def supervise(profile, work, report):
                 signal.signal(sig, old)
 
 
+def report_ci(note):
+    """Emit one native annotation per profile so GitHub's notice limit cannot drop the final outcomes."""
+    groups = {name: {'profile':name, 'cases':{}, 'capacity':[], 'diagnostics':[]}
+              for name in ('fixed', 'node', 'java', 'retirement')}
+    for raw in note.read_text().splitlines():
+        if raw.startswith('{'):
+            observation = json.loads(raw)
+            groups[observation['profile']]['capacity'].append(observation)
+            continue
+        name, _, line = raw.partition(' ')
+        if name not in groups:
+            raise ValueError('Unknown profile in CI note')
+        group = groups[name]
+        if not line.startswith('{'):
+            if len(group['diagnostics']) < 6:
+                group['diagnostics'].append(line[:550])
+            continue
+        doc = json.loads(line)
+        schema = doc.get('schema')
+        if schema == 'experimental-envelope-admission-case/v1':
+            group['cases'][doc['case']] = [doc['observed'], doc['control']]
+            if not doc['matched'] and len(group['diagnostics']) < 6:
+                group['diagnostics'].append(doc['case'] + ' ' + doc.get('detail','')[:360])
+        elif schema == 'experimental-envelope-admission-summary/v1':
+            group['candidate'] = doc['candidate']
+            group['matrixStatus'] = doc['integrationStatus']
+            group['notExecuted'] = doc['notExecuted']
+        elif schema in ('experimental-envelope-profile/v1', 'evidence-lifecycle-summary/v1', 'experimental-envelope-retirement/v1'):
+            group[schema.split('/')[0]] = doc
+    for name, group in groups.items():
+        if group['cases'] or group['capacity'] or group['diagnostics'] or len(group) > 4:
+            content = json.dumps(group,separators=(',',':'),ensure_ascii=True)
+            print('::notice title=Admission ' + name + '::' + content.replace('%','%25'))
+
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('profile', choices=('fixed', 'node', 'java'))
@@ -117,4 +153,7 @@ def main():
 
 
 if __name__ == '__main__':
-    sys.exit(main())
+    if len(sys.argv) == 3 and sys.argv[1] == '--report-ci':
+        report_ci(Path(sys.argv[2]))
+    else:
+        sys.exit(main())

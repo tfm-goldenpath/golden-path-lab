@@ -84,6 +84,17 @@ def missing_decision(result, webhook, policy, requirement):
     return REJECT
 
 
+def short_diagnostic(result):
+    # Keep one public Kubernetes error line. Drop payloads, query strings,
+    # long encoded values and any inline certificate/key material.
+    lines = result.stderr.splitlines()
+    line = next((line for line in lines if line.strip()), '')
+    line = re.sub(r'(https?://[^\s?]+)\?[^\s]*', r'\1?[redacted]', line)
+    line = re.split(r'-----BEGIN|[\[{]|(?:request body|object:|policy data:)', line, maxsplit=1, flags=re.I)[0]
+    line = re.sub(r'[A-Za-z0-9+/=_-]{100,}', '[omitted]', line)
+    return ' '.join(line.split())[:280]
+
+
 def controller_reference(obj, kind):
     matches = [r for r in obj['metadata'].get('ownerReferences', []) if r.get('controller') and r.get('kind') == kind]
     if len(matches) != 1:
@@ -107,6 +118,9 @@ class Matrix:
         receipt = lifecycle.inspect(self.state)
         state = self.file('state.json')
         owner = receipt['owner']
+        producer = lifecycle.regular_json(Path(receipt['rootDirectory']) / 'producer.json')
+        if os.getpgrp() != producer['processGroup'] or not lifecycle.live(producer['owner']):
+            raise ValueError('Admission matrix is outside the active M1 producer group')
         if (receipt['mode'] != 'development' or os.environ['GP_RUN_MODE'] != 'development'
                 or os.environ['GP_RUN_RECOVERY'] != '0' or str(owner['pid']) != os.environ.get('GP_RUN_SUPERVISOR_PID')
                 or not lifecycle.live(owner)):
@@ -188,13 +202,14 @@ class Matrix:
         row = dict(case=case, expected=expected, observed=observed, control=control,
                    matched=observed != PENDING and observed == expected and control != 'unattributed')
         if detail:
-            row['detail'] = str(detail)[:220]
+            row['detail'] = str(detail)[:280]
         self.rows[case] = row
         print(json.dumps({'schema':'experimental-envelope-admission-case/v1','profile':self.profile,**row},separators=(',',':')), flush=True)
 
     def decision(self, name, result, expected, control, marker):
         observed = classify(result,control,marker)
-        self.record(name,expected,observed,control if observed != ERROR else 'unattributed', 'kubectl exit ' + str(result.returncode))
+        detail = short_diagnostic(result) if observed != expected else 'kubectl exit ' + str(result.returncode)
+        self.record(name,expected,observed,control if observed != ERROR else 'unattributed', detail)
 
     def baseline(self):
         steps = self.file('delivery-steps.json')
@@ -225,20 +240,27 @@ class Matrix:
         update = copy.deepcopy(deployment)
         update['metadata'].setdefault('annotations',{})['tfm-goldenpath.dev/experimental-probe'] = 'authorized-update'
         self.decision('authorized-deployment-update',self.k('replace','--dry-run=server','-f','-',actor=True,obj=update),ACCEPT,'server-dry-run','')
-        for case, resource, name, expected in (
-                ('actor-cannot-change-policy','clusterimagepolicies.policy.sigstore.dev',self.cip['metadata']['name'],'clusterimagepolicies'),
-                ('actor-cannot-change-expectations','validatingadmissionpolicies.admissionregistration.k8s.io','gp-envelope-pods','validatingadmissionpolicies'),
-                ('actor-cannot-change-namespace','namespaces',NAMESPACE,'namespaces')):
-            patch = ('patch', resource, name, '--dry-run=server', '--type=merge', '-p',
-                     '{"metadata":{"annotations":{"tfm-goldenpath.dev/experimental-probe":"rbac"}}}')
-            marker = 'cannot patch resource "' + expected + '"'
-            self.decision(case,self.k(*patch,actor=True),REJECT,'RBAC',marker)
+        for case, resource, name, endpoint in (
+                ('actor-cannot-change-policy', 'clusterimagepolicies', self.cip['metadata']['name'],
+                 '/apis/policy.sigstore.dev/v1beta1/clusterimagepolicies/'),
+                ('actor-cannot-change-expectations', 'validatingadmissionpolicies', 'gp-envelope-pods',
+                 '/apis/admissionregistration.k8s.io/v1/validatingadmissionpolicies/'),
+                ('actor-cannot-change-namespace', 'namespaces', NAMESPACE, '/api/v1/namespaces/')):
+            # kubectl patch starts with a GET, which is independently forbidden
+            # to these identities. The raw dry-run PUT tests the update verb.
+            changed = self.get(resource, name)
+            changed['metadata'].setdefault('annotations', {})['tfm-goldenpath.dev/experimental-probe'] = 'rbac'
+            put = ('replace', '--raw', endpoint + name + '?dryRun=All', '-f', '-')
+            marker = 'cannot update resource "' + resource + '"'
+            self.decision(case,self.k(*put,actor=True,obj=changed),REJECT,'RBAC',marker)
             if case in ('actor-cannot-change-policy','actor-cannot-change-expectations'):
-                # The live Pods and the client that created their Deployment can
-                # use different Kubernetes service accounts.
-                observed = classify(self.k(*patch,workload=True), 'RBAC', marker, principal=self.workload_user)
+                # Probe the identity of the actual Pods as well as the separate
+                # service account which requested their Deployment.
+                attempted = self.k(*put,workload=True,obj=changed)
+                observed = classify(attempted, 'RBAC', marker, principal=self.workload_user)
+                detail = self.workload_user if observed == REJECT else short_diagnostic(attempted)
                 self.record(case.replace('actor-', 'workload-', 1), REJECT, observed,
-                            'RBAC' if observed != ERROR else 'unattributed', self.workload_user)
+                            'RBAC' if observed != ERROR else 'unattributed', detail)
         other = self.pod('envelope-cross-namespace')
         other['metadata']['namespace'] = 'default'
         self.decision('actor-outside-namespace',self.create(other),REJECT,'RBAC','cannot create resource "pods"')
@@ -305,7 +327,8 @@ class Matrix:
                 else:
                     observed = ACCEPT if res.returncode == 0 else ERROR
                     expected = ACCEPT
-                self.record(mode,expected,observed,self.webhook if observed != ERROR else 'unattributed',current['classicManifestDigest'])
+                detail = current['classicManifestDigest'] if observed == expected else short_diagnostic(res)
+                self.record(mode,expected,observed,self.webhook if observed != ERROR else 'unattributed',detail)
         finally:
             restored = fixture('restore')
             if not restored['originalRestored']:
