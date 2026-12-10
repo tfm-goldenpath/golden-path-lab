@@ -1,5 +1,32 @@
 # Experimental immutable-envelope authorization — 1 November 2026
 
+<a id="local-envelope"></a>
+## Local experimental envelope authorization — December 2026
+
+The owner authorized an opt-in implementation and a compatibility trial on maintained Kubernetes. The [Kyverno 1.20 statement-byte NO_GO](kyverno-cel-migration.md#m2-1) still applies to that original contract. Here trusted preparation selects the complete classic OCI DSSE blob. Repacking or re-signing can require a new preparation. Every replacement image needs four independent associations. A later unselected statement does not revoke the prepared delivery.
+
+Run these commands from the repository root on Linux AMD64 with the locked Cosign, Node, schema dependencies and Docker. Use a fresh private working directory. The trusted configuration names the local public key, trusted root, source, image, admission context and namespace. Associations name one canonical bundle and one classic envelope per requirement. Preparation verifies their signatures, subject, contents and correspondence and returns the SHA-256 needed by the renderer. The administrator retains that value in the trusted run context.
+
+```bash
+catalog_sha256=$(node src/envelope-authorization.mjs prepare "$config" "$associations" "$work/catalog.json" | jq -er .catalogSha256)
+node src/envelope-authorization.mjs validate "$work/catalog.json" "$catalog_sha256"
+node src/envelope-policy.mjs "$work/catalog.json" "$catalog_sha256" "$image"
+bash implementation/tests/integration/install-envelope-tester.sh "$work/tools"
+mkdir -m 700 "$work/runs"
+python3 implementation/tests/integration/experimental-envelope-crypto.py \
+  --tester "$work/tools/tester" --scratch-parent "$work/runs" --fixture synthetic
+```
+
+The last command exercises an isolated registry, the official tester, real local signatures and labelled synthetic predicates. Its development lifecycle retires owned resources after checking the result. If retirement fails, use the state path printed by the supervisor with `experimental-envelope-crypto.py --recover ABS_STATE`. The output catalog and downloaded tools from the explicit commands belong to the caller. No development dossier is produced. The PR links outcomes for each exact revision. Workload enforcement, hosted identity and adoption require separate decisions and tests.
+
+The producer trial runs the same tester against the outputs of a real development delivery. It requires the complete pinned development environment. The seven mandatory checks must pass before any signed result can authorize admission.
+
+```bash
+bash implementation/tests/integration/experimental-envelope-delivery.sh --tester "$work/tools/tester"
+```
+
+## Historical investigation — November 2026
+
 **INCONCLUSIVE overall; minimal selection works, GO_LOCAL is not established.**
 No currently maintained Kubernetes combination could be established from the
 inspected official support/install/test sources. This is a support-evidence gap,

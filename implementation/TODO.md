@@ -31,7 +31,7 @@ and deferred manual measurement/calibration scope are not reopened.
 
 ### Next implementation increment
 
-Review the [M2.1 decision](../docs/EN/maintainers/kyverno-cel-migration.md#m2-1). Reopen implementation only when a supported verifier can select authenticated original statement bytes under the approved contract. M3 candidate finalization remains gated.
+Review [M2.1](../docs/EN/maintainers/kyverno-cel-migration.md#m2-1) for original statement bytes. The owner separately authorized a [classic envelope implementation and compatibility trial](../docs/EN/maintainers/immutable-envelope-authorization.md#local-envelope). Review the experimental contract, observed compatibility, upstream support and adoption separately. M3 candidate finalization remains gated.
 
 M1's merged [stack report](https://github.com/tfm-goldenpath/golden-path-lab/pull/86) records exact CI and delivery revisions. The [post-merge run](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48308444665) passed shared checks and failed Maven dependency or plugin resolution during bounded Java service tests. Product acceptance, custody and release remain pending.
 

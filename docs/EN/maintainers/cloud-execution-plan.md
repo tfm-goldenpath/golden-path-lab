@@ -2,7 +2,7 @@
 
 [Español](../../ES/maintainers/cloud-execution-plan.md) · [Current decisions](../../../implementation/TODO.md#current-decisions-and-actions) · [Repository map](repository-map.md)
 
-M1 merged through PRs #84–86 at `1c76f81`. The owner authorized M2 to begin. On 9 December 2026, M2.1 found that Kyverno 1.20.0 cannot select the original signed statement fixed by trusted preparation. M2 stops at gate A pending review. [M2.1 decision and gate matrix](kyverno-cel-migration.md#m2-1) · [Retention modes and cleanup](../legitimate-delivery.md#evidence-and-retirement).
+M1 merged through PRs #84–86 at `1c76f81`. The owner authorized M2 to begin. On 9 December 2026, M2.1 found that Kyverno 1.20.0 cannot select the original signed statement fixed by trusted preparation. M2 stops at gate A pending review. [M2.1 decision and gate matrix](kyverno-cel-migration.md#m2-1) · [Retention modes and cleanup](../legitimate-delivery.md#evidence-and-retirement). The owner subsequently authorized an isolated [envelope implementation and maintained-Kubernetes trial](immutable-envelope-authorization.md#local-envelope). The default backend and adoption are separately gated.
 
 The required `tests` job uses the documentation profile only for an exact, exclusively guide-only change. Code, configuration, mixed changes and unknown comparisons select the full suite. Ordinary CI verifies functional reports, writes a summary for the evaluated SHA and uploads no artifacts. GitHub retains console logs according to repository settings. To validate a single local development delivery on the pinned Actions devcontainer, use the Lane A workflow with the explicit purpose below. The campaign option retains its historical behavior.
 

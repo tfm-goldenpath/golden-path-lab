@@ -1,152 +1,165 @@
 #!/usr/bin/env bash
 # One legitimate quotes-node delivery; no scenario dispatch or measurements.
-set -Eeuo pipefail
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../implementation" && pwd -P)
-engine_root="$root/../src"
-if [[ "${1:-}" == init ]]; then
-  shift
-  exec node "$engine_root/consumer.mjs" init "$root/.." "$@"
-fi
-if [[ "${1:-}" == quality ]]; then
-  shift
-  exec node "$engine_root/quality-gate.mjs" "$root/.." "$@"
-fi
-consumer_root=''; evidence_mode=development
-original_args=("$@")
-if [[ "${1:-}" == local || "${1:-}" == check ]]; then
-  requested_phase=$1; shift
-  while (( $# )); do
-    case "$1" in
-      --consumer)
-        [[ $# -ge 2 && -z "$consumer_root" ]] || { echo 'Expected one consumer path' >&2; exit 2; }
-        consumer_root=$(realpath -e -- "$2")
-        [[ "$(realpath -m -s -- "$2")" == "$consumer_root" ]] || { echo 'Symlinked consumer root' >&2; exit 2; }
-        shift 2 ;;
-      --evidence-mode)
-        [[ $# -ge 2 && -z "${evidence_mode_seen:-}" && "$requested_phase" == local ]] || { echo 'Invalid evidence mode option' >&2; exit 2; }
-        evidence_mode=$2; evidence_mode_seen=1; shift 2 ;;
-      *) echo 'Use --help for supported invocation.' >&2; exit 2 ;;
-    esac
-  done
-  [[ "$evidence_mode" == development || "$evidence_mode" == candidate ]] || { echo 'Evidence mode must be development or candidate' >&2; exit 2; }
-  if [[ "$requested_phase" == check ]]; then
-    [[ -n "$consumer_root" ]] || { echo 'check requires --consumer PATH' >&2; exit 2; }
-    node "$engine_root/consumer.mjs" capture "$root/.." "$consumer_root"
-    exec bash "$engine_root/check-environment.sh" --delivery
+
+# A trusted integration driver may source these two stages to inspect live,
+# authorized outputs before M1 retires them. Sourcing alone performs no work.
+delivery_run_through_authorization() {
+  set -Eeuo pipefail
+  root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../implementation" && pwd -P)
+  engine_root="$root/../src"
+  if [[ "${1:-}" == init ]]; then
+    shift
+    exec node "$engine_root/consumer.mjs" init "$root/.." "$@"
   fi
-  set -- local
-fi
-cd "$root"
-if [[ "${1:-}" == --help ]]; then
-  printf 'Usage: bash bin/deliver local [--consumer PATH] [--evidence-mode development|candidate]\ncleanup ABSOLUTE_DELIVERY_DIRECTORY\ninit DEST [--profile PROFILE] --repository HTTPS_URL --engine-commit FULL_SHA\ncheck --consumer PATH\nquality --consumer PATH [--output FRESH_DIRECTORY] | quality --verify DIRECTORY\nLocal delivery only. Development is the default: no archive, owned outputs retire after checks. Candidate retains originals for explicit finalization. Fresh state required; resume is unsupported.\n'
-  exit 0
-fi
-[[ $# == 1 && "$1" == local || $# == 2 && "$1" == cleanup ]] || { echo 'Use --help for supported invocation.' >&2; exit 2; }
-mode=local; phase=$1; execution_profile=delivery-v1
-[[ -z "$consumer_root" ]] || execution_profile=consumer-v1
-source "$root/versions.env"
-for module in context admission local-environment delivery attestations workload local-delivery; do
-  source "$engine_root/lib/$module.sh"
-done
-context_init
-if [[ "$phase" == local ]]; then
-  [[ -z "${GP_STATE_DIR:-}" ]] || { echo 'Delivery resume is unsupported; GP_STATE_DIR cannot select prior state.' >&2; exit 1; }
+  if [[ "${1:-}" == quality ]]; then
+    shift
+    exec node "$engine_root/quality-gate.mjs" "$root/.." "$@"
+  fi
+  consumer_root=''; evidence_mode=development
+  original_args=("$@")
+  if [[ "${1:-}" == local || "${1:-}" == check ]]; then
+    requested_phase=$1; shift
+    while (( $# )); do
+      case "$1" in
+        --consumer)
+          [[ $# -ge 2 && -z "$consumer_root" ]] || { echo 'Expected one consumer path' >&2; exit 2; }
+          consumer_root=$(realpath -e -- "$2")
+          [[ "$(realpath -m -s -- "$2")" == "$consumer_root" ]] || { echo 'Symlinked consumer root' >&2; exit 2; }
+          shift 2 ;;
+        --evidence-mode)
+          [[ $# -ge 2 && -z "${evidence_mode_seen:-}" && "$requested_phase" == local ]] || { echo 'Invalid evidence mode option' >&2; exit 2; }
+          evidence_mode=$2; evidence_mode_seen=1; shift 2 ;;
+        *) echo 'Use --help for supported invocation.' >&2; exit 2 ;;
+      esac
+    done
+    [[ "$evidence_mode" == development || "$evidence_mode" == candidate ]] || { echo 'Evidence mode must be development or candidate' >&2; exit 2; }
+    if [[ "$requested_phase" == check ]]; then
+      [[ -n "$consumer_root" ]] || { echo 'check requires --consumer PATH' >&2; exit 2; }
+      node "$engine_root/consumer.mjs" capture "$root/.." "$consumer_root"
+      exec bash "$engine_root/check-environment.sh" --delivery
+    fi
+    set -- local
+  fi
+  cd "$root"
+  if [[ "${1:-}" == --help ]]; then
+    printf 'Usage: bash bin/deliver local [--consumer PATH] [--evidence-mode development|candidate]\ncleanup ABSOLUTE_DELIVERY_DIRECTORY\ninit DEST [--profile PROFILE] --repository HTTPS_URL --engine-commit FULL_SHA\ncheck --consumer PATH\nquality --consumer PATH [--output FRESH_DIRECTORY] | quality --verify DIRECTORY\nLocal delivery only. Development is the default: no archive, owned outputs retire after checks. Candidate retains originals for explicit finalization. Fresh state required; resume is unsupported.\n'
+    exit 0
+  fi
+  [[ $# == 1 && "$1" == local || $# == 2 && "$1" == cleanup ]] || { echo 'Use --help for supported invocation.' >&2; exit 2; }
+  mode=local; phase=$1; execution_profile=delivery-v1
+  [[ -z "$consumer_root" ]] || execution_profile=consumer-v1
+  source "$root/versions.env"
+  for module in context admission local-environment delivery attestations workload local-delivery; do
+    source "$engine_root/lib/$module.sh"
+  done
+  context_init
+  if [[ "$phase" == local ]]; then
+    [[ -z "${GP_STATE_DIR:-}" ]] || { echo 'Delivery resume is unsupported; GP_STATE_DIR cannot select prior state.' >&2; exit 1; }
+    [[ -z "${DELIVERY_CACHE_FROM:-}" && -z "${GP_REUSE_VULNERABILITY_DB:-}" ]] || fail 'Measurement/manual cache controls are not delivery configuration.'
+    [[ "${GP_NODE_IMAGE:-$SERVICE_NODE_IMAGE}" == "$SERVICE_NODE_IMAGE" ]] || fail 'This profile uses the pinned quotes-node base.'
+    if [[ "${GP_RUN_SUPERVISOR_PID:-}" != "$PPID" ]]; then
+      [[ -z "${GP_VULNERABILITY_SNAPSHOT_ROOT:-}" ]] || { echo 'Lifecycle runs own their snapshot storage; GP_VULNERABILITY_SNAPSHOT_ROOT is incompatible. An immutable GP_VULNERABILITY_DB input remains supported.' >&2; exit 2; }
+      [[ "$(realpath -m -- "$root/.tmp/runs")" == "$root/.tmp/runs" ]] || { echo 'Symlinked lifecycle parent' >&2; exit 1; }
+      mkdir -p -- "$root/.tmp/runs"
+      exec python3 "$engine_root/evidence-lifecycle.py" supervise --parent "$root/.tmp/runs" --kind delivery --mode "$evidence_mode" -- bash "$engine_root/run-delivery.sh" "${original_args[@]}"
+    fi
+  elif [[ -f "$2/evidence-lifecycle.json" || -L "$2/evidence-lifecycle.json" ]]; then
+    if [[ "${GP_RUN_SUPERVISOR_PID:-}" != "$PPID" || "${GP_RUN_RECOVERY:-}" != 1 ]]; then
+      exec python3 "$engine_root/evidence-lifecycle.py" recover "$2" -- bash "$engine_root/run-delivery.sh" cleanup "$2"
+    fi
+  fi
+  build_context=services/quotes-node
+  if [[ -n "$consumer_root" ]]; then service_root="$consumer_root/service"; build_context="$service_root"; fi
+  if [[ "$phase" == cleanup ]]; then
+    load_delivery_state "$2"
+    cleanup_code=0
+    environment_cleanup || cleanup_code=$?
+    environment_capacity after-cleanup || { [[ "$cleanup_code" != 0 ]] || cleanup_code=1; }
+    # An abrupt interruption may precede the EXIT report. Retain it as failure,
+    # never resume the unfinished stages or replace an existing result/package.
+    if [[ ! -f "$state_dir/result.json" ]]; then delivery_result 1 "$cleanup_code"; fi
+    if [[ "${evidence_mode:-legacy}" == legacy ]]; then
+      delivery_package || { [[ "$cleanup_code" != 0 ]] || cleanup_code=1; }
+    else
+      original_functional=$(jq -er .exitStatus "$state_dir/result.json")
+      if [[ -f "$state_dir/finalization.json" && ! -L "$state_dir/finalization.json" ]]; then
+        original_functional=$(jq -er '.functionalExitStatus // .exitStatus' "$state_dir/finalization.json")
+      fi
+      delivery_finalize "$original_functional" "$cleanup_code" 0
+      [[ "$original_functional" == 0 ]] || exit "$original_functional"
+    fi
+    exit "$cleanup_code"
+  fi
+  [[ -z "${GP_STATE_DIR:-}" ]] || fail 'Delivery resume is unsupported; GP_STATE_DIR cannot select prior state.'
   [[ -z "${DELIVERY_CACHE_FROM:-}" && -z "${GP_REUSE_VULNERABILITY_DB:-}" ]] || fail 'Measurement/manual cache controls are not delivery configuration.'
   [[ "${GP_NODE_IMAGE:-$SERVICE_NODE_IMAGE}" == "$SERVICE_NODE_IMAGE" ]] || fail 'This profile uses the pinned quotes-node base.'
-  if [[ "${GP_RUN_SUPERVISOR_PID:-}" != "$PPID" ]]; then
-    [[ -z "${GP_VULNERABILITY_SNAPSHOT_ROOT:-}" ]] || { echo 'Lifecycle runs own their snapshot storage; GP_VULNERABILITY_SNAPSHOT_ROOT is incompatible. An immutable GP_VULNERABILITY_DB input remains supported.' >&2; exit 2; }
-    [[ "$(realpath -m -- "$root/.tmp/runs")" == "$root/.tmp/runs" ]] || { echo 'Symlinked lifecycle parent' >&2; exit 1; }
-    mkdir -p -- "$root/.tmp/runs"
-    exec python3 "$engine_root/evidence-lifecycle.py" supervise --parent "$root/.tmp/runs" --kind delivery --mode "$evidence_mode" -- bash "$engine_root/run-delivery.sh" "${original_args[@]}"
-  fi
-elif [[ -f "$2/evidence-lifecycle.json" || -L "$2/evidence-lifecycle.json" ]]; then
-  if [[ "${GP_RUN_SUPERVISOR_PID:-}" != "$PPID" || "${GP_RUN_RECOVERY:-}" != 1 ]]; then
-    exec python3 "$engine_root/evidence-lifecycle.py" recover "$2" -- bash "$engine_root/run-delivery.sh" cleanup "$2"
-  fi
-fi
-build_context=services/quotes-node
-if [[ -n "$consumer_root" ]]; then service_root="$consumer_root/service"; build_context="$service_root"; fi
-if [[ "$phase" == cleanup ]]; then
-  load_delivery_state "$2"
-  cleanup_code=0
-  environment_cleanup || cleanup_code=$?
-  environment_capacity after-cleanup || { [[ "$cleanup_code" != 0 ]] || cleanup_code=1; }
-  # An abrupt interruption may precede the EXIT report. Retain it as failure,
-  # never resume the unfinished stages or replace an existing result/package.
-  if [[ ! -f "$state_dir/result.json" ]]; then delivery_result 1 "$cleanup_code"; fi
-  if [[ "${evidence_mode:-legacy}" == legacy ]]; then
-    delivery_package || { [[ "$cleanup_code" != 0 ]] || cleanup_code=1; }
-  else
-    original_functional=$(jq -er .exitStatus "$state_dir/result.json")
-    if [[ -f "$state_dir/finalization.json" && ! -L "$state_dir/finalization.json" ]]; then
-      original_functional=$(jq -er '.functionalExitStatus // .exitStatus' "$state_dir/finalization.json")
+  state_dir="$GP_RUN_STATE"; private="$GP_RUN_PRIVATE"; delivery_initialized=0
+  exec 3>&1 4>&2
+  log_pid=
+  on_exit() {
+    local functional_code=$? code cleanup_code=0 retention_code=0
+    code=$functional_code
+    trap - EXIT
+    trap '' INT TERM
+    if [[ "$delivery_initialized" == 0 ]]; then
+      # No protected operation can run before state initialization returns.
+      # A failed local write does not create Docker or external resources.
+      [[ "$code" != 0 ]] || code=1
+      touch "$state_dir/.resources-retired" || cleanup_code=1
+      delivery_finalize "$code" "$cleanup_code" 0 || true
+      printf 'Delivery initialization failed (exit %s); no infrastructure was attempted.\n' "$code" >&2
+      exit "$code"
     fi
-    delivery_finalize "$original_functional" "$cleanup_code" 0
-    [[ "$original_functional" == 0 ]] || exit "$original_functional"
-  fi
-  exit "$cleanup_code"
-fi
-[[ -z "${GP_STATE_DIR:-}" ]] || fail 'Delivery resume is unsupported; GP_STATE_DIR cannot select prior state.'
-[[ -z "${DELIVERY_CACHE_FROM:-}" && -z "${GP_REUSE_VULNERABILITY_DB:-}" ]] || fail 'Measurement/manual cache controls are not delivery configuration.'
-[[ "${GP_NODE_IMAGE:-$SERVICE_NODE_IMAGE}" == "$SERVICE_NODE_IMAGE" ]] || fail 'This profile uses the pinned quotes-node base.'
-state_dir="$GP_RUN_STATE"; private="$GP_RUN_PRIVATE"; delivery_initialized=0
-exec 3>&1 4>&2
-log_pid=
-on_exit() {
-  local functional_code=$? code cleanup_code=0 retention_code=0
-  code=$functional_code
-  trap - EXIT
-  trap '' INT TERM
-  if [[ "$delivery_initialized" == 0 ]]; then
-    # No protected operation can run before state initialization returns.
-    # A failed local write does not create Docker or external resources.
-    [[ "$code" != 0 ]] || code=1
-    touch "$state_dir/.resources-retired" || cleanup_code=1
-    delivery_finalize "$code" "$cleanup_code" 0 || true
-    printf 'Delivery initialization failed (exit %s); no infrastructure was attempted.\n' "$code" >&2
+    # These routines explicitly propagate every failure; protected stages above
+    # are never called from a conditional that suppresses Bash errexit.
+    environment_cleanup || cleanup_code=$?
+    environment_capacity after-cleanup || { [[ "$cleanup_code" != 0 ]] || cleanup_code=1; }
+    [[ "$code" != 0 || "$cleanup_code" == 0 ]] || code=$cleanup_code
+    delivery_result "$code" "$cleanup_code" || { retention_code=1; [[ "$code" != 0 ]] || code=1; }
+    # Close and reap tee before hashing run.log; packaging cannot mutate its input.
+    exec 1>&3 2>&4
+    [[ -z "$log_pid" ]] || wait "$log_pid" || { retention_code=1; [[ "$code" != 0 ]] || code=1; }
+    delivery_finalize "$functional_code" "$cleanup_code" "$retention_code" || { [[ "$code" != 0 ]] || code=1; }
+    printf 'Delivery exit %s. Functional exit %s; cleanup %s. Mode: %s.\n' "$code" "$functional_code" "$cleanup_code" "$evidence_mode"
+    [[ "$evidence_mode" != candidate && "$cleanup_code" == 0 ]] || printf 'Retained originals/recovery: %s\n' "$state_dir"
     exit "$code"
-  fi
-  # These routines explicitly propagate every failure; protected stages above
-  # are never called from a conditional that suppresses Bash errexit.
-  environment_cleanup || cleanup_code=$?
-  environment_capacity after-cleanup || { [[ "$cleanup_code" != 0 ]] || cleanup_code=1; }
-  [[ "$code" != 0 || "$cleanup_code" == 0 ]] || code=$cleanup_code
-  delivery_result "$code" "$cleanup_code" || { retention_code=1; [[ "$code" != 0 ]] || code=1; }
-  # Close and reap tee before hashing run.log; packaging cannot mutate its input.
-  exec 1>&3 2>&4
-  [[ -z "$log_pid" ]] || wait "$log_pid" || { retention_code=1; [[ "$code" != 0 ]] || code=1; }
-  delivery_finalize "$functional_code" "$cleanup_code" "$retention_code" || { [[ "$code" != 0 ]] || code=1; }
-  printf 'Delivery exit %s. Functional exit %s; cleanup %s. Mode: %s.\n' "$code" "$functional_code" "$cleanup_code" "$evidence_mode"
-  [[ "$evidence_mode" != candidate && "$cleanup_code" == 0 ]] || printf 'Retained originals/recovery: %s\n' "$state_dir"
-  exit "$code"
+  }
+  trap on_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  create_delivery_state
+  delivery_initialized=1
+  exec > >(tee "$state_dir/run.log") 2>&1
+  log_pid=$!
+  # Direct stage calls preserve fail-stop behavior within all shared operations.
+  delivery_step source capture_delivery_source
+  delivery_step environment environment_check
+  delivery_step unitTests delivery_service_tests
+  delivery_step workflowPolicy delivery_workflow_policy
+  delivery_step versions delivery_versions
+  delivery_step environmentCreate environment_create
+  delivery_step buildSource delivery_source_recheck
+  delivery_step build delivery_build "$build_context" '' '' '' "$execution_profile"
+  load_delivery_context
+  delivery_step storageAfterBuild environment_capacity after-build
+  delivery_step namespaces environment_namespaces
+  delivery_step manifest delivery_render_manifests tfm-golden
+  delivery_step manifestPolicy delivery_check_manifest
+  delivery_step vulnerabilityPolicy delivery_analyze
+  delivery_step sourceRecheck delivery_source_recheck
+  delivery_step evidence attestations_verify_delivery
+  delivery_step authorization attestations_authorize_results
 }
-trap on_exit EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
-create_delivery_state
-delivery_initialized=1
-exec > >(tee "$state_dir/run.log") 2>&1
-log_pid=$!
-# Direct stage calls preserve fail-stop behavior within all shared operations.
-delivery_step source capture_delivery_source
-delivery_step environment environment_check
-delivery_step unitTests delivery_service_tests
-delivery_step workflowPolicy delivery_workflow_policy
-delivery_step versions delivery_versions
-delivery_step environmentCreate environment_create
-delivery_step buildSource delivery_source_recheck
-delivery_step build delivery_build "$build_context" '' '' '' "$execution_profile"
-load_delivery_context
-delivery_step storageAfterBuild environment_capacity after-build
-delivery_step namespaces environment_namespaces
-delivery_step manifest delivery_render_manifests tfm-golden
-delivery_step manifestPolicy delivery_check_manifest
-delivery_step vulnerabilityPolicy delivery_analyze
-delivery_step sourceRecheck delivery_source_recheck
-delivery_step evidence attestations_verify_delivery
-delivery_step authorization attestations_authorize_results
-delivery_step admission environment_admission
-delivery_step deploy workload_deploy "$state_dir/admission.log"
-delivery_step rollout workload_rollout tfm-golden
-delivery_step deployedDigest workload_image tfm-golden
-delivery_step http workload_http tfm-golden
+
+delivery_run_workload() {
+  delivery_step admission environment_admission
+  delivery_step deploy workload_deploy "$state_dir/admission.log"
+  delivery_step rollout workload_rollout tfm-golden
+  delivery_step deployedDigest workload_image tfm-golden
+  delivery_step http workload_http tfm-golden
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  delivery_run_through_authorization "$@"
+  delivery_run_workload
+fi
