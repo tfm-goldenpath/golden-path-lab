@@ -166,6 +166,18 @@ class NoticeTests(unittest.TestCase):
             'Ubuntu snapshot 20261109T000000Z HTTP 502')
         self.assertNotIn('SECRET', module.public_diagnostic('Error: ::warning:: Authorization: Bearer SECRET'))
 
+    def test_ci_reports_installation_and_apt_without_tool_payload(self):
+        module = m.module('profile_diagnostics', m.HERE / 'experimental-envelope-profile.py')
+        message = 'Java APT diagnostic phase=index exit=100 cause=http-502 attempt=2/2'
+        self.assertEqual(module.public_diagnostic('#11 0.123 ' + message), message)
+        self.assertNotIn('private', module.public_diagnostic(message + ' private'))
+        raw = {'operation':'authorized-readiness-positive', 'exit':1, 'observed':'INTEGRATION_ERROR',
+               'control':'unattributed', 'diagnostic':'connection refused private'}
+        clean = module.install_observation('Experimental admission ' + json.dumps(raw))
+        self.assertEqual(clean['diagnostic'], 'connection refused')
+        raw['operation'] = 'private'
+        self.assertIsNone(module.install_observation('Experimental admission ' + json.dumps(raw)))
+
     def test_many_cases_leave_room_for_lifecycle(self):
         import contextlib
         import io

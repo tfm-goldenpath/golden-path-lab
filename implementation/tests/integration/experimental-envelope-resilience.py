@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import tempfile
 import time
@@ -19,35 +20,11 @@ HELM_RELEASE = 'gp-envelope'
 HERE = Path(__file__).resolve().parent
 
 
-# Project stderr onto known public status phrases. A free-form webhook message
-# can carry a whole admission object, an Authorization header or a signed URL.
-# A bounded fingerprint permits correlating unknown errors without exposing it.
-PUBLIC_CAUSES = re.compile(
-    r'failed calling webhook|conversion webhook|admission webhook|ValidatingAdmissionPolicy|'
-    r'policy\.sigstore\.dev|webhook\.gp-envelope-system\.svc|'
-    r'certificate signed by unknown authority|certificate has expired|not yet valid|'
-    r'certificate is valid for|tls handshake timeout|tls: bad certificate|x509|'
-    r'no endpoints available for service|connection refused|connection reset by peer|'
-    r'no route to host|i/o timeout|context deadline exceeded|timed out|unexpected EOF|'
-    r'EOF|service unavailable|serviceunavailable|internalerror|internal error|'
-    r'request canceled|unauthorized|forbidden|notfound|not found|'
-    r'connection to the server|failed to fetch|failed to get|failed to resolve|'
-    r'failed policy|policy is not compliant|no matching (?:clusterimagepolic(?:y|ies)|policies|attestations|signatures)|'
-    r'no policies matched|empty authorities|no signatures found|policy cache|cache (?:sync|not synced)|'
-    r'denied (?:the )?request|failed evaluating rego policy|validation failed|'
-    r'IMAGE_REPOSITORY|RUNTIME|HOST_PATH|EPHEMERAL|HTTP [45][0-9]{2}|'
-    r'status code[: ]+[45][0-9]{2}', re.I)
+backend_diagnostic = runpy.run_path(str(HERE.parents[2] / 'src/envelope-controller.py'))['public_diagnostic']
 
 
 def short_diagnostic(result):
-    raw = result.stderr[:8192]
-    # Emit only literals from the vocabulary, never object fields or fragments
-    # of untrusted addresses. Preserve order and include the nested root cause.
-    phrases = list(dict.fromkeys(match.group() for match in PUBLIC_CAUSES.finditer(raw)))
-    if not phrases:
-        digest = hashlib.sha256(raw.encode('utf-8', 'replace')).hexdigest()[:16]
-        return 'unattributed (stderr fingerprint ' + digest + ')' if raw else 'unattributed (empty stderr)'
-    return ' / '.join(phrases[:4] + (phrases[-4:] if len(phrases) >= 8 else phrases[4:]))[:280]
+    return backend_diagnostic(result.stderr)
 
 
 def checked(result, operation):

@@ -33,7 +33,7 @@ and deferred manual measurement/calibration scope are not reopened.
 
 Review [M2.1](../docs/EN/maintainers/kyverno-cel-migration.md#m2-1) for original statement bytes. The owner separately authorized a [classic envelope implementation and compatibility trial](../docs/EN/maintainers/immutable-envelope-authorization.md#local-envelope). Review the experimental contract, observed compatibility, upstream support and adoption separately. M3 candidate finalization remains gated.
 
-Recovery of the first legitimate request after complete controller loss and an independent Java delivery through HTTP are under exact-candidate validation in [#90](https://github.com/tfm-goldenpath/golden-path-lab/pull/90). Local compatibility, official support and default adoption each need their own decision.
+On `417072ff` the fixed delivery recovered on the first legitimate request after complete controller loss and passed both registry and deadline recovery. The observed cause of Java build failures, current Node regression and exact candidate results are tracked in [#90](https://github.com/tfm-goldenpath/golden-path-lab/pull/90). Independent Java delivery through HTTP, official support and default adoption remain separate review gates.
 
 The [real producer trial](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48505205666) verified the selected and incorrect E with all four genuine producer outputs. The [local backend](https://github.com/tfm-goldenpath/golden-path-lab/pull/89) and its consumer matrix remain under review. Original pre-issuance F13, independently prepared L01 replacement, hosted trust, declared support and human adoption are separate gates.
 

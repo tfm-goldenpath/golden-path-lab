@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import runpy
 import signal
 import subprocess
 import sys
@@ -34,6 +35,21 @@ def prepare(profile, work, sha):
     git(consumer, 'add', '--', '.')
     git(consumer, '-c', 'user.name=Local validation fixture', '-c', 'user.email=fixture@example.invalid',
         '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', 'Initialize ' + profile + ' validation fixture')
+
+
+def java_snapshot_status():
+    # Distinguish runner HTTP reachability from the build's authenticated APT transaction.
+    dockerfile = (ENGINE / 'templates/java-http/service/Dockerfile').read_text()
+    dates = re.findall(r'^snapshot=([0-9]{8}T[0-9]{6}Z)$', dockerfile, re.M)
+    if len(dates) != 1:
+        raise ValueError('Expected one dated Java snapshot in the reviewed template')
+    url = f'https://snapshot.ubuntu.com/ubuntu/{dates[0]}/dists/noble-security/InRelease'
+    proc = subprocess.run(['curl', '-q', '--silent', '--proto', '=https', '--proto-redir', '=https',
+                           '--location', '--max-redirs', '2', '--connect-timeout', '5', '--max-time', '15',
+                           '--output', '/dev/null', '--write-out', '%{http_code}', url],
+                          capture_output=True, text=True, timeout=20)
+    return {'snapshot': dates[0], 'resource': 'noble-security/InRelease', 'curlExit': proc.returncode,
+            'httpStatus': proc.stdout if re.fullmatch(r'[0-9]{3}', proc.stdout) else 'unknown'}
 
 
 def supervise(profile, work, report):
@@ -75,8 +91,50 @@ def supervise(profile, work, report):
                 signal.signal(sig, old)
 
 
+# The backend and CI use the same public cause vocabulary. This module has
+# no installation or cluster side effects when loaded.
+backend = runpy.run_path(str(ENGINE / 'src/envelope-controller.py'))
+apt_diagnostic = re.compile(
+    r'Java APT diagnostic (?:phase=(?:index|packages|verify-payload|install|installed-version) '
+    r'exit=(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]) cause=(?:signature|checksum|tls|'
+    r'http-(?:401|403|404|410|408|429|500|502|503|504)|version-unavailable|dependency|missing-method|'
+    r'transport|repository-metadata|unattributed|timeout|missing-tool|missing-deb|wrong-installed-version) '
+    r'attempt=[12]/2|phase=preflight exit=127 cause=missing-tool tool=(?:apt-get|timeout|dpkg-query|sha256sum|awk))')
+install_operation = re.compile(
+    r'prepare-envelopes|render-(?:selected|native)-policy|install-(?:native-policies|selected-policy)|'
+    r'wait-selected-policy-ready|opt-in-namespace|native-readiness-negative|authorized-readiness-positive|'
+    r'(?:wait|inspect|validate)-gp-envelope-(?:pods|deployments|pods-ephemeralcontainers)')
+
+
+def safe_cause(value):
+    if re.fullmatch(r'completed|response exceeds diagnostic limit|unattributed [(](?:empty stderr|stderr fingerprint [a-f0-9]{16})[)]', value):
+        return value
+    return backend['public_diagnostic'](value)
+
+
+def install_observation(line):
+    try:
+        observation = json.loads(line.removeprefix('Experimental admission '))
+        if (not install_operation.fullmatch(observation['operation']) or type(observation['exit']) is not int
+                or not 0 <= observation['exit'] <= 255 or observation['observed'] not in
+                ('ACCEPT', 'POLICY_REJECTED', 'INTEGRATION_ERROR') or observation['control'] not in
+                ('gp-envelope-deployments', 'policy.sigstore.dev', 'apiserver/webhook-call',
+                 'restricted-actor/admission', 'unattributed')):
+            return None
+        return {key: observation[key] for key in ('operation', 'exit', 'observed', 'control')} | {
+            'diagnostic': safe_cause(observation['diagnostic'])}
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
 def public_diagnostic(line):
     """Publish transport status and controlled harness messages, never arbitrary tool output."""
+    plain = re.sub(r'^#[0-9]+ [0-9.]+ ', '', line)
+    if apt_diagnostic.fullmatch(plain):
+        return plain
+    command = re.fullmatch(r'INTEGRATION_ERROR: ((?:docker|kubectl|kind|helm|cosign|curl)-[a-z]{2,12}) exit=(-?[0-9]{1,3}) (.*)', line)
+    if command:
+        return f'INTEGRATION_ERROR: {command[1]} exit={command[2]} ' + safe_cause(command[3])
     if line.startswith('Development analysis '):
         result = json.loads(line.removeprefix('Development analysis '))
         if result.get('status') in ('PASS', 'ERROR', 'FAIL') and isinstance(result.get('count'), int):
@@ -127,8 +185,18 @@ def report_ci(note, selected=None):
             group['stopped'] = result['stopped']
             group['lastCompleted'] = result['completed'][-1:] if result['completed'] else []
             continue
+        if line.startswith('Experimental admission '):
+            record = install_observation(line)
+            if record and (record['operation'] in ('native-readiness-negative', 'authorized-readiness-positive')
+                           or record['exit'] != 0):
+                group.setdefault('installation', {})[record['operation']] = record
+            continue
         if not line.startswith('{'):
             safe = public_diagnostic(line)
+            if safe.startswith('Java APT diagnostic '):
+                if safe not in group.setdefault('apt', []):
+                    group['apt'].append(safe)
+                continue
             if safe not in group['diagnostics'] and len(group['diagnostics']) < 8:
                 group['diagnostics'].append(safe)
             continue
@@ -160,6 +228,9 @@ def report_ci(note, selected=None):
         cases = group.pop('cases')
         diagnostics = group.pop('diagnostics')
         recovery = group.pop('recovery', {})
+        for section in ('installation', 'apt'):
+            if section in group:
+                notice(name, section, {'observations': group.pop(section)})
         group.pop('profile')
         notice(name, 'outcome', group)
         if recovery:
@@ -196,6 +267,11 @@ def main():
             report['engineSha'] = sha
             prepare(profile, work, sha)
             report['fixture'] = profile
+            if profile == 'java':
+                try:
+                    report['runnerSnapshotRequest'] = java_snapshot_status()
+                except (OSError, ValueError, subprocess.SubprocessError) as error:
+                    report['runnerSnapshotRequest'] = {'diagnostic': type(error).__name__}
             status = supervise(profile, work, report)
             report['matrixStarted'] = (work / 'matrix-started').is_file()
             receipt = report['lifecycle']

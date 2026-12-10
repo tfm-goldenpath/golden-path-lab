@@ -137,24 +137,29 @@ test('Java runtime bootstrap retries only transient snapshot acquisition with fr
   fs.writeFileSync(join(temp, 'apt-get'), [
     '#!/bin/sh', 'printf "%s\\n" "$*" >> "$CALLS"', 'printf "%s\\n" "$DIAGNOSTIC" >&2', 'exit 100',
   ].join('\n'), {mode:0o700});
-  for (const [diagnostic, attempts] of [
-    ['E: Failed to fetch https://snapshot.ubuntu.com/fixed  502  Bad Gateway', 2],
-    ['E: Hash Sum mismatch after 503  Service Unavailable', 1],
-    ['E: The repository is not signed', 1],
-    ['E: unknown repository error', 1],
+  for (const [diagnostic, attempts, cause] of [
+    ['E: Failed to fetch mirror+file:/fixture  502  Bad Gateway\nE: The repository does not have a Release file', 2, 'http-502'],
+    ['E: Hash Sum mismatch after 503  Service Unavailable', 1, 'checksum'],
+    ['W: GPG error: NO_PUBKEY with 503  Service Unavailable', 1, 'signature'],
+    ['E: The repository is not signed', 1, 'repository-metadata'],
+    ['E: Version xyz for apt was not found', 1, 'version-unavailable'],
+    ['E: Certificate verification failed', 1, 'tls'],
+    ['E: unknown repository error\n::warning::PRIVATE_CANARY', 1, 'unattributed'],
   ]) {
     fs.writeFileSync(calls, '');
     const proc = spawnSync('sh', ['-s'], {input:script, encoding:'utf8', env:{
       ...process.env, PATH:temp + ':' + process.env.PATH, TMPDIR:temp, CALLS:calls, DIAGNOSTIC:diagnostic,
     }});
     assert.equal(proc.status, 100, proc.stderr);
-    assert.ok(proc.stderr.includes(diagnostic));
     const commands = fs.readFileSync(calls, 'utf8').trim().split('\n');
     assert.equal(commands.length, attempts);
+    const summaries = proc.stderr.trim().split('\n');
+    assert.equal(summaries.length, attempts);
     for (const [index, command] of commands.entries()) {
       assert.match(command, /Acquire::Retries=0/);
       assert.match(command, /--error-on=any update$/);
       assert.ok(command.includes('/attempt-' + (index + 1) + '/lists'));
+      assert.equal(summaries[index], 'Java APT diagnostic phase=index exit=100 cause=' + cause + ' attempt=' + (index + 1) + '/2');
     }
     assert.deepEqual(fs.readdirSync(temp).sort(), ['apt-calls', 'apt-get']);
   }

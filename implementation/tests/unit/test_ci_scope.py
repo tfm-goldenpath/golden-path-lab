@@ -30,6 +30,16 @@ class ScopeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 scope.envelope_jobs([], 'unknown')
 
+    def test_workflow_uses_the_plan_for_future_prs_and_manual_runs(self):
+        workflow = (script.parents[2] / '.github/workflows/experimental-envelope.yml').read_text()
+        self.assertIn('  workflow_dispatch:', workflow)
+        self.assertIn('  pull_request:', workflow)
+        self.assertNotIn('github.head_ref', workflow)
+        for job in scope.ENVELOPE_JOBS:
+            block = workflow.split('\n  ' + job + ':\n', 1)[1].split('    runs-on:', 1)[0]
+            self.assertIn('scope', block)
+            self.assertIn("contains(fromJSON(needs.scope.outputs.lanes), '" + job + "')", block)
+
     def test_unknown_mixed_and_missing_baselines_require_full_validation(self):
         for paths in ([], None, ['docs/guide.md', 'src/code.py'], ['docs/tool.py'],
                       ['.github/workflows/ci.yml'], ['unknown.md'], ['docs/EN/new-runtime-input.md']):
