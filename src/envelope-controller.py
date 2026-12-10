@@ -300,7 +300,7 @@ class Cluster:
                 require(value['metadata']['labels'].get(OWNER) == self.run_id, 'refusing foreign CRD')
                 require(not self.get(crd)['items'], 'remove the run-owned policy/trust instances before retiring the CRD')
                 owned_crds.append(crd)
-        releases = json.loads(run(*self.helm, 'list', '--all', '--filter', '^' + RELEASE + '$', '-o', 'json')) if ns else []
+        releases = json.loads(run(*self.helm, 'list', '--filter', '^' + RELEASE + '$', '-o', 'json')) if ns else []
         for kind, name in HELM_CLUSTER_OBJECTS:
             obj = self.get(kind, name)
             if obj:
