@@ -84,40 +84,58 @@ environment_admission() {
   fi
 }
 
+# Wrap individual external commands and the kubectl adapters k/actor only.
+# Their stdout remains available to the caller. M1 owns the private stderr file.
+envelope_checked_step() {
+  local operation=$1 status
+  shift
+  if "$@" 2>"$envelope_stderr"; then
+    if [[ "$operation" == authorized-readiness-positive ]]; then
+      python3 "$engine_root/envelope-controller.py" diagnose "$operation" 0 "${name:-}" < /dev/null
+    fi
+    return 0
+  else
+    status=$?
+  fi
+  python3 "$engine_root/envelope-controller.py" diagnose "$operation" "$status" "${name:-}" < "$envelope_stderr" || true
+  return "$status"
+}
+
 # Preparation, installation and opt-in run inside the same owned development
 # cluster. The protected namespace remains empty until both enforcers are live.
 local_install_envelope_admission() {
-  local namespace=tfm-golden catalog hash selected name native resource
+  local namespace=tfm-golden catalog hash selected name= native resource envelope_stderr status
   [[ "$mode" == local && "$evidence_mode" == development && "$cluster" == "tfm-$id" ]] || fail 'Experimental admission requires the owned development cluster.'
-  node "$engine_root/envelope-publication.mjs" "$state_dir" "$namespace" "$cluster" > "$state_dir/envelope-publication.json"
-  catalog=$(jq -er .catalog "$state_dir/envelope-publication.json")
-  hash=$(jq -er .catalogSha256 "$state_dir/envelope-publication.json")
-  selected=$(jq -er .image "$state_dir/envelope-publication.json")
+  envelope_stderr=$(mktemp "$private/envelope-install-XXXXXXXX.stderr")
+  envelope_checked_step prepare-envelopes node "$engine_root/envelope-publication.mjs" "$state_dir" "$namespace" "$cluster" > "$state_dir/envelope-publication.json"
+  catalog=$(envelope_checked_step read-catalog-receipt jq -er .catalog "$state_dir/envelope-publication.json")
+  hash=$(envelope_checked_step read-catalog-hash jq -er .catalogSha256 "$state_dir/envelope-publication.json")
+  selected=$(envelope_checked_step read-image-receipt jq -er .image "$state_dir/envelope-publication.json")
   [[ "$catalog" == "$state_dir/envelope-catalog.json" && "$selected" == "$image" ]] || fail 'Delivery image or catalog changed.'
-  jq -e --arg ns "$namespace" --arg context "$cluster" '.admission == {namespace:$ns,context:$context}' "$catalog" >/dev/null
-  node "$engine_root/envelope-policy.mjs" "$catalog" "$hash" "$selected" > "$state_dir/envelope-cip.json"
-  node "$engine_root/envelope-runtime.mjs" "$catalog" "$hash" > "$state_dir/envelope-runtime.json"
-  name=$(jq -er .metadata.name "$state_dir/envelope-cip.json")
+  envelope_checked_step compare-admission-context jq -e --arg ns "$namespace" --arg context "$cluster" '.admission == {namespace:$ns,context:$context}' "$catalog" >/dev/null
+  envelope_checked_step render-selected-policy node "$engine_root/envelope-policy.mjs" "$catalog" "$hash" "$selected" > "$state_dir/envelope-cip.json"
+  envelope_checked_step render-native-policy node "$engine_root/envelope-runtime.mjs" "$catalog" "$hash" > "$state_dir/envelope-runtime.json"
+  name=$(envelope_checked_step read-policy-name jq -er .metadata.name "$state_dir/envelope-cip.json")
+  # This command reports sanitized installer-stage failures from its individual tools.
   python3 "$engine_root/envelope-controller.py" install "$state_dir" > "$state_dir/envelope-controller-installed.json"
-  k create -f "$state_dir/envelope-runtime.json"
-  k create -f "$state_dir/envelope-cip.json"
-  k wait "--for=condition=Ready" --timeout=90s "clusterimagepolicy/$name"
+  envelope_checked_step install-native-policies k create -f "$state_dir/envelope-runtime.json"
+  envelope_checked_step install-selected-policy k create -f "$state_dir/envelope-cip.json"
+  envelope_checked_step wait-selected-policy-ready k wait "--for=condition=Ready" --timeout=90s "clusterimagepolicy/$name"
   for native in gp-envelope-pods gp-envelope-deployments gp-envelope-pods-ephemeralcontainers; do
     resource="validatingadmissionpolicy/$native"
-    k wait '--for=jsonpath={.status.observedGeneration}=1' --timeout=60s "$resource"
-    k get "$resource" -o json | jq -e '(.status.observedGeneration == .metadata.generation) and ((.status.typeChecking.expressionWarnings // []) | length == 0)' >/dev/null
+    envelope_checked_step "wait-$native" k wait '--for=jsonpath={.status.observedGeneration}=1' --timeout=60s "$resource"
+    envelope_checked_step "inspect-$native" k get "$resource" -o json > "$private/envelope-native.json"
+    envelope_checked_step "validate-$native" jq -e '(.status.observedGeneration == .metadata.generation) and ((.status.typeChecking.expressionWarnings // []) | length == 0)' "$private/envelope-native.json" >/dev/null
   done
-  k label namespace "$namespace" policy.sigstore.dev/include=true
+  envelope_checked_step opt-in-namespace k label namespace "$namespace" policy.sigstore.dev/include=true
   # Prove the native deployment binding is effective for the real actor with a
   # single harmless dry-run mismatch. Keep integration failures distinct.
-  jq 'del(.spec.template.spec.securityContext.seccompProfile)' "$state_dir/tfm-golden.json" > "$private/envelope-readiness.json"
-  if actor "$namespace" create --dry-run=server -f "$private/envelope-readiness.json" > "$private/envelope-readiness.log" 2>&1; then
-    fail 'Native workload readiness check admitted a missing required seccomp profile.'
-  fi
-  grep -F 'gp-envelope-deployments' "$private/envelope-readiness.log" >/dev/null &&
-    grep -F 'RUNTIME: restricted namespaces and RuntimeDefault seccomp required' "$private/envelope-readiness.log" >/dev/null ||
+  envelope_checked_step build-readiness-probe jq 'del(.spec.template.spec.securityContext.seccompProfile)' "$state_dir/tfm-golden.json" > "$private/envelope-readiness.json"
+  status=0
+  actor "$namespace" create --dry-run=server -f "$private/envelope-readiness.json" > /dev/null 2>"$envelope_stderr" || status=$?
+  python3 "$engine_root/envelope-controller.py" diagnose native-readiness-negative "$status" "$name" < "$envelope_stderr" ||
     fail 'Readiness denial could not be attributed to the expected native deployment control.'
-  actor "$namespace" create --dry-run=server -f "$state_dir/tfm-golden.json" >/dev/null
+  envelope_checked_step authorized-readiness-positive actor "$namespace" create --dry-run=server -f "$state_dir/tfm-golden.json" >/dev/null
 }
 
 environment_cleanup() {

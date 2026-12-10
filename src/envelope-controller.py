@@ -61,14 +61,100 @@ def require(condition, message):
         raise ValueError(message)
 
 
+# Project stderr onto known public status phrases. A free-form webhook message
+# can carry a whole admission object, an Authorization header or a signed URL.
+# A bounded fingerprint permits correlating unknown errors without exposing it.
+PUBLIC_CAUSES = re.compile(
+    r'failed calling webhook|conversion webhook|admission webhook|ValidatingAdmissionPolicy|'
+    r'policy\.sigstore\.dev|webhook\.gp-envelope-system\.svc|'
+    r'certificate signed by unknown authority|certificate has expired|not yet valid|'
+    r'certificate is valid for|tls handshake timeout|tls: bad certificate|x509|'
+    r'no endpoints available for service|connection refused|connection reset by peer|'
+    r'no route to host|i/o timeout|context deadline exceeded|timed out|unexpected EOF|'
+    r'EOF|service unavailable|serviceunavailable|internalerror|internal error|'
+    r'request canceled|unauthorized|forbidden|notfound|not found|'
+    r'connection to the server|failed to fetch|failed to get|failed to resolve|'
+    r'failed policy|policy is not compliant|no matching (?:clusterimagepolic(?:y|ies)|policies|attestations|signatures)|'
+    r'no policies matched|empty authorities|no signatures found|policy cache|cache (?:sync|not synced)|'
+    r'denied (?:the )?request|failed evaluating rego policy|validation failed|'
+    r'IMAGE_REPOSITORY|RUNTIME|HOST_PATH|EPHEMERAL|HTTP [45][0-9]{2}|'
+    r'status code[: ]+[45][0-9]{2}', re.I)
+
+
+def public_diagnostic(stderr):
+    raw = stderr[:8192]
+    # Emit only literals from the vocabulary, never object fields or fragments
+    # of untrusted addresses. Preserve order and include the nested root cause.
+    phrases = list(dict.fromkeys(match.group() for match in PUBLIC_CAUSES.finditer(raw)))
+    if not phrases:
+        digest = hashlib.sha256(raw.encode('utf-8', 'replace')).hexdigest()[:16]
+        return 'unattributed (stderr fingerprint ' + digest + ')' if raw else 'unattributed (empty stderr)'
+    return ' / '.join(phrases[:4] + (phrases[-4:] if len(phrases) >= 8 else phrases[4:]))[:280]
+
+
+def readiness_report(stage, code, stderr, expected_policy=''):
+    # The probe label is selected by the coordinator. Do not copy raw argv,
+    # registry inputs, policy objects, or response text into the public record.
+    require(re.fullmatch(r'[a-z0-9-]{1,80}', stage), 'invalid admission operation label')
+    require(isinstance(code, int) and 0 <= code <= 255, 'invalid command exit status')
+    native = ("ValidatingAdmissionPolicy 'gp-envelope-deployments' with binding 'gp-envelope-deployments' "
+              "denied request: RUNTIME: restricted namespaces and RuntimeDefault seccomp required")
+    exact_native = (stderr.count('ValidatingAdmissionPolicy ') == 1 and native in stderr and
+                    not re.search(r'admission webhook|failed calling webhook|internal error', stderr, re.I))
+    exact_selected = (re.fullmatch(r'gp-envelope-[0-9a-f]{40}', expected_policy)
+                      and stderr.count('admission webhook "' + HOOK + '" denied the request:') == 1
+                      and re.findall(r'failed policy: ([a-z0-9.-]+)', stderr) == [expected_policy]
+                      and 'policy is not compliant' in stderr
+                      and not re.search(r'failed calling|timeout|connection refused|x509:', stderr, re.I))
+    category, enforcing = 'INTEGRATION_ERROR', 'unattributed'
+    if code == 0:
+        category, enforcing = 'ACCEPT', 'restricted-actor/admission'
+    elif exact_native:
+        category, enforcing = 'POLICY_REJECTED', 'gp-envelope-deployments'
+    elif exact_selected:
+        category, enforcing = 'POLICY_REJECTED', HOOK
+    elif ('denied the request' not in stderr and 'denied request' not in stderr
+          and stderr.count('failed calling webhook "' + HOOK + '"') == 1):
+        enforcing = 'apiserver/webhook-call'
+    elif re.fullmatch(r'CONFIGURATION_ERROR: [A-Z_]{1,70}\s*', stderr):
+        category = 'CONFIGURATION_ERROR'
+    return {'operation': stage, 'exit':code, 'observed':category, 'control':enforcing,
+            'diagnostic':public_diagnostic(stderr) if code else 'completed'}
+
+
+def emit_diagnostic():
+    parser = argparse.ArgumentParser(description='Emit a bounded local admission diagnostic')
+    parser.add_argument('stage')
+    parser.add_argument('code', type=int)
+    parser.add_argument('expected_policy', nargs='?', default='')
+    args = parser.parse_args(sys.argv[2:])
+    # Do not attribute a denial using incomplete input.
+    require(re.fullmatch(r'[a-z0-9-]{1,80}', args.stage) and 0 <= args.code <= 255, 'invalid diagnostic operation or exit status')
+    raw = sys.stdin.buffer.read(8193)
+    if len(raw) > 8192:
+        report = {'operation':args.stage, 'exit':args.code, 'observed':'INTEGRATION_ERROR',
+                  'control':'unattributed', 'diagnostic':'response exceeds diagnostic limit'}
+    else:
+        report = readiness_report(args.stage, args.code, raw.decode(errors='replace'), args.expected_policy)
+    print('Experimental admission ' + json.dumps(report, separators=(',',':')), file=sys.stderr, flush=True)
+    return 1 if args.stage == 'native-readiness-negative' and report['control'] != 'gp-envelope-deployments' else 0
+
+
 def run(*args, data=None, timeout=70):
     # Helm connection and driver environment must never override the owned kubeconfig.
     env = {k: v for k, v in os.environ.items() if not k.startswith('HELM_') and k != 'COSIGN_REPOSITORY'}
     env['KIND_EXPERIMENTAL_PROVIDER'] = 'docker'
-    result = subprocess.run(args, input=data, capture_output=True, timeout=timeout, env=env)
+    # Include the operation but never echo kubeconfig paths, patches, or auth arguments.
+    verbs = ('install', 'uninstall', 'template', 'create', 'get', 'patch', 'wait', 'rollout', 'scale',
+             'delete', 'inspect', 'config', 'logs', 'list', 'verify', 'version')
+    operation = Path(args[0]).name + '-' + next((arg for arg in args[1:] if arg in verbs), 'request')
+    try:
+        result = subprocess.run(args, input=data, capture_output=True, timeout=timeout, env=env)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f'{operation} exit=124 timed out after {timeout}s') from None
     if result.returncode:
-        detail = result.stderr.decode(errors='replace')[-1600:].strip()
-        raise RuntimeError(f'{Path(args[0]).name} failed ({result.returncode}): {detail}')
+        detail = public_diagnostic(result.stderr[:8192].decode(errors='replace'))
+        raise RuntimeError(f'{operation} exit={result.returncode} {detail}')
     return result.stdout
 
 
@@ -383,6 +469,8 @@ def main():
 
 if __name__ == '__main__':
     try:
+        if sys.argv[1:2] == ['diagnose']:
+            sys.exit(emit_diagnostic())
         main()
     except (ValueError, KeyError, OSError, RuntimeError, subprocess.TimeoutExpired) as error:
         sys.exit(f'INTEGRATION_ERROR: {error}')

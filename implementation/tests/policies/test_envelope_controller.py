@@ -3,6 +3,7 @@ import copy
 import io
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 import unittest
 import tarfile
@@ -34,6 +35,51 @@ class EnvelopeControllerTests(unittest.TestCase):
         self.pod = {'spec': {'containers': [{'name': 'webhook', 'image': backend.IMAGE}]},
                     'status': {'containerStatuses': [{'name': 'webhook', 'ready': True, 'imageID': backend.REPO + '@' + backend.PLATFORM}]}}
         self.version = json.dumps({'gitVersion': backend.BINARY_VERSION, 'gitCommit': backend.COMMIT, 'platform': 'linux/amd64'}, indent=2)
+
+    def test_readiness_uses_exact_native_denial_and_preserves_ambiguous_failures(self):
+        message = ("Error from server (Forbidden): ValidatingAdmissionPolicy 'gp-envelope-deployments' "
+                   "with binding 'gp-envelope-deployments' denied request: "
+                   "RUNTIME: restricted namespaces and RuntimeDefault seccomp required")
+        classify = lambda code, text: backend.readiness_report('native-readiness-negative', code, text)
+        self.assertEqual(classify(1,message)['control'],'gp-envelope-deployments')
+        for wrong in [message.replace("binding 'gp-envelope-deployments'", "binding 'other'"),
+                      message + ' admission webhook "other" denied the request', message + '\n' + message]:
+            report = classify(1,wrong)
+            self.assertEqual((report['control'],report['observed']),('unattributed','INTEGRATION_ERROR'))
+        self.assertEqual(classify(0,message)['observed'],'ACCEPT')
+
+    def test_readiness_cli_checks_negative_result_before_accepting_positive(self):
+        command = ['python3', str(ROOT/'src/envelope-controller.py'), 'diagnose', 'native-readiness-negative']
+        for code, text in [(0,''),(1,'Internal error occurred: connection refused'),(1,'x' * 8193)]:
+            proc = subprocess.run(command + [str(code)],input=text,text=True,capture_output=True)
+            self.assertNotEqual(proc.returncode,0)
+            report = json.loads(proc.stderr.removeprefix('Experimental admission '))
+            self.assertEqual(report['exit'],code)
+            self.assertEqual(report['operation'],'native-readiness-negative')
+
+    def test_shell_step_preserves_command_status_without_echoing_credentials(self):
+        with tempfile.TemporaryDirectory() as work:
+            script = 'source "$1"; engine_root=$2; envelope_stderr="$3/private"; target() { echo "failed calling webhook: connection refused Bearer secret ::warning::injected" >&2; return 33; }; envelope_checked_step authorized-readiness-positive target'
+            proc = subprocess.run(['bash','-c',script,'test',str(ROOT/'src/lib/local-delivery.sh'),
+                                   str(ROOT/'src'),work],capture_output=True,text=True)
+            self.assertEqual(proc.returncode,33)
+            self.assertEqual(proc.stdout,'')
+            report = json.loads(proc.stderr.removeprefix('Experimental admission '))
+            self.assertEqual((report['operation'],report['exit'],report['observed']),
+                             ('authorized-readiness-positive',33,'INTEGRATION_ERROR'))
+            self.assertIn('connection refused',report['diagnostic'])
+            for secret in ('Bearer','secret','::warning','injected'):
+                self.assertNotIn(secret,proc.stderr)
+
+    def test_installer_reports_verb_with_safe_stderr_and_bounded_timeout(self):
+        cmd = ['kubectl','--kubeconfig','/private','patch','deployment','-p','private patch']
+        failure = subprocess.CompletedProcess(cmd,7,b'',b'connection refused; token=private')
+        with patch.object(backend.subprocess,'run',return_value=failure), self.assertRaises(RuntimeError) as raised:
+            backend.run(*cmd)
+        self.assertEqual(str(raised.exception),'kubectl-patch exit=7 connection refused')
+        with patch.object(backend.subprocess,'run',side_effect=subprocess.TimeoutExpired(cmd,5)), self.assertRaises(RuntimeError) as raised:
+            backend.run(*cmd,timeout=5)
+        self.assertEqual(str(raised.exception),'kubectl-patch exit=124 timed out after 5s')
 
     def test_only_the_two_unconditional_chart_templates_are_excluded(self):
         members = {'templates/crds/clusterimagepolicy.yaml': b'old cip',
