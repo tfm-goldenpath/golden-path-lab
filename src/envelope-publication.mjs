@@ -17,7 +17,7 @@ const readJSON = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 
 // M1 records the process start time and boot ID. Check both as well as ancestry
 // so copied environment variables cannot resume publications after retirement.
-function activeSupervisor(owner) {
+export function activeSupervisor(owner) {
   if (process.env.GP_RUN_RECOVERY !== '0' || !Number.isSafeInteger(owner.pid) || owner.pid <= 1
       || fs.readFileSync('/proc/sys/kernel/random/boot_id','utf8').trim() !== owner.bootId) return false;
   for (let pid = process.ppid; pid > 1;) {

@@ -1,0 +1,326 @@
+#!/usr/bin/env python3
+"""Observe the opted-in controller in a single active development delivery."""
+import argparse
+import copy
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+NAMESPACE = 'tfm-golden'
+ACTOR = 'system:serviceaccount:tfm-golden:deployer'
+CONTROL_NS = 'gp-envelope-system'
+ACCEPT = 'ACCEPT'
+REJECT = 'POLICY_REJECTED'
+ERROR = 'INTEGRATION_ERROR'
+PENDING = 'NOT_EXECUTED'
+BASE_CASES = ('deployment-create', 'rollout', 'generated-pods', 'deployed-digest', 'http', 'pod-create',
+              'authorized-deployment-update', 'actor-cannot-change-policy', 'actor-cannot-change-expectations',
+              'actor-cannot-change-namespace', 'actor-outside-namespace')
+DEFENSE_CASES = ('mutable-reference', 'unprepared-digest', 'restricted-container', 'host-path',
+                 'ephemeral-rbac', 'ephemeral-runtime', 'rejected-update', 'live-update-intact',
+                 'concurrent-authorized', 'repeated-authorized')
+EVIDENCE_CASES = ('duplicate', 'reverse', 'omit-signature', 'omit-sbom', 'omit-provenance', 'omit-results',
+                  'original-inventory-restored')
+AUTH_CASES = ('corrupt-results', 'foreign-results', 'unselected-fail', 'unselected-fail-first', 'verified-originals-restored')
+# Distinct oracles that cannot be inferred from the delivery's selected originals.
+UNEXERCISED = {'F13-pre-issuance': 'Delivery emits the results bundle before installing this backend.',
+               'L01-second-image': 'Needs a second independently authenticated image and four trusted associations.',
+               'selected-fail-with-unselected-pass': 'A failing real delivery stops before issuing results. The synthetic oracle is recorded separately.',
+               'hosted-wrong-issuer': 'This delivery uses its own local development key.',
+               'interrupted-admission': 'Requires separate supervised interruption and recovery.',
+               'incomplete-cleanup': 'Requires separate retirement-failure injection.'}
+TYPES = {'signature':'https://sigstore.dev/cosign/sign/v1', 'sbom':'https://cyclonedx.org/bom',
+         'provenance':'https://slsa.dev/provenance/v1', 'results':'https://tfm-goldenpath.dev/attestations/verification-results/v1'}
+
+
+def module(name, file):
+    spec = importlib.util.spec_from_file_location(name, file)
+    result = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(result)
+    return result
+
+
+def as_json(result):
+    if result.returncode:
+        raise ValueError('Kubernetes could not return the requested object')
+    return json.loads(result.stdout)
+
+
+def classify(result, control, marker, *, principal=ACTOR):
+    """Only a single named policy/binding or the exact RBAC decision is a rejection."""
+    if result.returncode == 0:
+        return ACCEPT
+    text = result.stderr
+    if re.search(r'failed calling webhook|timed? out|context deadline exceeded|connection refused|Internal error|certificate signed by unknown|failed to fetch', text, re.I):
+        return ERROR
+    if control == 'RBAC':
+        return REJECT if f'User "{principal}" cannot ' in text and marker in text and 'is forbidden:' in text and 'denied the request' not in text else ERROR
+    vap = re.findall(r"ValidatingAdmissionPolicy '([^']+)' with binding '([^']+)' denied request: ([^\n]+)", text)
+    if vap:
+        return REJECT if len(vap) == 1 and vap[0][:2] == (control, control) and vap[0][2].startswith(marker) and 'admission webhook' not in text else ERROR
+    return ERROR
+
+
+def missing_decision(result, webhook, policy, requirement):
+    if result.returncode == 0:
+        return ACCEPT
+    text = result.stderr
+    if text.count('admission webhook "' + webhook + '" denied the request:') != 1:
+        return ERROR
+    if re.findall(r'failed policy: ([a-z0-9.-]+)', text) != [policy]:
+        return ERROR
+    matches = re.findall(r'no matching attestations with type (\S+?), checked the following predicateTypes:', text)
+    if matches != [TYPES[requirement]] or re.search(r'connection refused|timeout|failed fetching|unauthorized|x509:|ValidatingAdmissionPolicy', text, re.I):
+        return ERROR
+    return REJECT
+
+
+def controller_reference(obj, kind):
+    matches = [r for r in obj['metadata'].get('ownerReferences', []) if r.get('controller') and r.get('kind') == kind]
+    if len(matches) != 1:
+        raise ValueError('Ambiguous workload owner')
+    return matches[0]
+
+
+def protected_spec(obj):
+    return [obj['metadata']['uid'], obj['metadata']['generation'], obj['spec']]
+
+
+class Matrix:
+    namespace = NAMESPACE
+
+    def __init__(self, profile):
+        self.profile = profile
+        self.rows = {}
+        self.state = Path(os.environ['GP_RUN_STATE'])
+        backend = module('envelope_matrix_controller', ROOT / 'src/envelope-controller.py')
+        lifecycle = backend.lifecycle
+        receipt = lifecycle.inspect(self.state)
+        state = self.file('state.json')
+        owner = receipt['owner']
+        if (receipt['mode'] != 'development' or os.environ['GP_RUN_MODE'] != 'development'
+                or os.environ['GP_RUN_RECOVERY'] != '0' or str(owner['pid']) != os.environ.get('GP_RUN_SUPERVISOR_PID')
+                or not lifecycle.live(owner)):
+            raise ValueError('An active development delivery is required')
+        if (not re.fullmatch(r'delivery-[a-f0-9]{32}', receipt['runId']) or state['cluster'] != 'tfm-' + receipt['runId']
+                or receipt['privateDirectory'] != os.environ['GP_RUN_PRIVATE'] or state['private'] != receipt['privateDirectory']):
+            raise ValueError('Run ownership differs from the M1 receipt')
+        # Revalidate the kind node ID, isolated registry, and exact admin kubeconfig
+        # against the live daemon before any lab mutation. M1 retires the copy.
+        scratch = Path(receipt['privateDirectory']) / 'envelope-matrix-context'
+        scratch.mkdir(mode=0o700)
+        self.kube = str(backend.Cluster(receipt,state,scratch).config)
+        expected_profile = 'delivery-v1' if profile == 'fixed' else 'consumer-v1'
+        if (state['profile'] != expected_profile or (profile != 'fixed' and
+                state.get('consumerBinding', {}).get('profile') != profile + '-http-consumer/v1')):
+            raise ValueError('Selected profile differs from trusted delivery')
+        self.cluster = state['cluster']
+        self.image = state['imageRepository'] + '@' + state['digest']
+        self.build_tag = state['buildTag']
+        self.template = self.file('tfm-golden.json')
+        self.catalog = self.file('envelope-catalog.json')
+        publication = self.file('envelope-publication.json')
+        raw = (self.state / 'envelope-catalog.json').read_bytes()
+        if (publication['image'] != self.image or hashlib.sha256(raw).hexdigest() != publication['catalogSha256']
+                or self.catalog['admission'] != {'namespace': NAMESPACE, 'context': self.cluster}):
+            raise ValueError('Prepared input differs from active image or context')
+        expected = 'gp-envelope-' + hashlib.sha256(self.image.encode()).hexdigest()[:40]
+        self.cip = self.get('clusterimagepolicy.policy.sigstore.dev', expected)
+        if self.cip['spec']['images'] != [{'glob':self.image}] or self.cip['spec']['mode'] != 'enforce':
+            raise ValueError('Expected enforcing CIP for the published digest')
+        for kind in ('validatingwebhookconfiguration','mutatingwebhookconfiguration'):
+            backend.check_hook(self.get(kind,backend.HOOK),kind,backend.HOOK)
+        if self.get('namespace',NAMESPACE)['metadata']['labels'].get('policy.sigstore.dev/include') != 'true':
+            raise ValueError('Workload namespace is outside the validating webhook selector')
+        self.webhook = backend.HOOK
+
+    def file(self, name):
+        return json.loads((self.state / name).read_bytes())
+
+    def k(self, *args, actor=False, obj=None):
+        cmd = ['kubectl', '--kubeconfig', self.kube, '--context', 'kind-' + self.cluster, '--request-timeout=30s']
+        if actor:
+            cmd += ['--as', ACTOR]
+        try:
+            return subprocess.run(cmd + list(args), input=json.dumps(obj) if obj is not None else None,
+                                  text=True, capture_output=True, timeout=40)
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(cmd, 124, '', 'Client timed out waiting for apiserver')
+
+    def get(self, *args):
+        return as_json(self.k('get', *args, '-o', 'json'))
+
+    def pod(self, name):
+        return {'apiVersion':'v1', 'kind':'Pod', 'metadata':{'name':name, 'namespace':NAMESPACE},
+                'spec':copy.deepcopy(self.template['spec']['template']['spec'])}
+
+    def create(self, obj, actor=True):
+        return self.k('create', '--dry-run=server', '-f', '-', '-o','json', actor=actor, obj=obj)
+
+    def record(self, case, expected, observed, control, detail=''):
+        if case in self.rows or observed not in (ACCEPT, REJECT, ERROR, PENDING, 'CONFIGURATION_ERROR'):
+            raise ValueError('Invalid or duplicate observation ' + case)
+        row = dict(case=case, expected=expected, observed=observed, control=control,
+                   matched=observed != PENDING and observed == expected and control != 'unattributed')
+        if detail:
+            row['detail'] = str(detail)[:220]
+        self.rows[case] = row
+        print(json.dumps({'schema':'experimental-envelope-admission-case/v1','profile':self.profile,**row},separators=(',',':')), flush=True)
+
+    def decision(self, name, result, expected, control, marker):
+        observed = classify(result,control,marker)
+        self.record(name,expected,observed,control if observed != ERROR else 'unattributed', 'kubectl exit ' + str(result.returncode))
+
+    def baseline(self):
+        steps = self.file('delivery-steps.json')
+        for case, step in [('deployment-create','deploy'),('rollout','rollout'),('deployed-digest','deployedDigest'),('http','http')]:
+            receipt = steps[step]
+            self.record(case,ACCEPT,ACCEPT if receipt['status'] == 'PASS' and receipt['image'] == self.image else ERROR,'delivery/' + step)
+        deployment = self.get('deployment','quotes-node','-n',NAMESPACE)
+        observed = self.file('deployed-image.json')
+        pods = observed['pods']
+        owned = bool(pods) and observed['status'] == 'PASS' and observed['toImage'] == self.image
+        for index, item in enumerate(pods):
+            pod = self.get('pod',item['name'],'-n',NAMESPACE)
+            replica = controller_reference(pod,'ReplicaSet')
+            rs = self.get('replicaset',replica['name'],'-n',NAMESPACE)
+            owned = owned and pod['metadata']['uid'] == item['uid'] and replica['uid'] == rs['metadata']['uid'] and controller_reference(rs,'Deployment')['uid'] == deployment['metadata']['uid']
+            if index == 0:
+                self.generated_pod = pod['metadata']['name']
+        self.record('generated-pods',ACCEPT,ACCEPT if owned else ERROR,'deployment-replicaset-pod-ownership')
+        self.decision('pod-create',self.create(self.pod('envelope-pod-create')),ACCEPT,'server-dry-run','')
+        update = copy.deepcopy(deployment)
+        update['metadata'].setdefault('annotations',{})['tfm-goldenpath.dev/experimental-probe'] = 'authorized-update'
+        self.decision('authorized-deployment-update',self.k('replace','--dry-run=server','-f','-',actor=True,obj=update),ACCEPT,'server-dry-run','')
+        for case, resource, name, expected in (
+                ('actor-cannot-change-policy','clusterimagepolicies.policy.sigstore.dev',self.cip['metadata']['name'],'clusterimagepolicies'),
+                ('actor-cannot-change-expectations','validatingadmissionpolicies.admissionregistration.k8s.io','gp-envelope-pods','validatingadmissionpolicies'),
+                ('actor-cannot-change-namespace','namespaces',NAMESPACE,'namespaces')):
+            result = self.k('patch',resource,name,'--dry-run=server','--type=merge','-p','{"metadata":{"annotations":{"tfm-goldenpath.dev/experimental-probe":"rbac"}}}',actor=True)
+            self.decision(case,result,REJECT,'RBAC','cannot patch resource "' + expected + '"')
+        other = self.pod('envelope-cross-namespace')
+        other['metadata']['namespace'] = 'default'
+        self.decision('actor-outside-namespace',self.create(other),REJECT,'RBAC','cannot create resource "pods"')
+
+    def defensive(self):
+        for case, reference in [('mutable-reference',self.build_tag),('unprepared-digest',self.image.split('@')[0] + '@sha256:' + '0'*64)]:
+            obj = self.pod('envelope-' + case)
+            obj['spec']['containers'][0]['image'] = reference
+            self.decision(case,self.create(obj),REJECT,'gp-envelope-pods','IMAGE_REPOSITORY:')
+        for case, message in [('restricted-container','RUNTIME:'),('host-path','HOST_PATH:')]:
+            obj = self.pod('envelope-' + case)
+            if case == 'restricted-container':
+                obj['spec']['containers'][0]['securityContext']['readOnlyRootFilesystem'] = False
+            else:
+                obj['spec']['volumes'] = [{'name':'probe','hostPath':{'path':'/nonexistent-golden-path-test','type':'Directory'}}]
+            self.decision(case,self.create(obj),REJECT,'gp-envelope-pods',message)
+        container = self.template['spec']['template']['spec']['containers'][0]
+        body = {'spec':{'ephemeralContainers':[{'name':'envelope-probe','image':self.image,'securityContext':container['securityContext']}]}}
+        for case, restricted, control, marker in [('ephemeral-rbac',True,'RBAC','cannot patch resource "pods/ephemeralcontainers"'),
+                                                  ('ephemeral-runtime',False,'gp-envelope-pods-ephemeralcontainers','EPHEMERAL:')]:
+            result = self.k('-n',NAMESPACE,'patch','pod',self.generated_pod,'--subresource=ephemeralcontainers','--dry-run=server',
+                            '--type=merge','-p',json.dumps(body),actor=restricted)
+            self.decision(case,result,REJECT,control,marker)
+        # Persist only a zero-replica probe, so an unexpected UPDATE acceptance
+        # cannot start the relaxed test template. It belongs to this M1 cluster.
+        fixture = copy.deepcopy(self.template)
+        name = 'envelope-update-probe'
+        fixture['metadata']['name'] = name
+        spec = fixture['spec']
+        spec['replicas'] = 0
+        spec['selector']['matchLabels']['app'] = name
+        spec['template']['metadata']['labels']['app'] = name
+        before = as_json(self.k('create','-f','-','-o','json',obj=fixture,actor=True))
+        field = '/spec/template/spec/containers/0/securityContext/readOnlyRootFilesystem'
+        patch = [{'op':'test','path':'/metadata/uid','value':before['metadata']['uid']},
+                 {'op':'test','path':'/metadata/generation','value':before['metadata']['generation']},
+                 {'op':'test','path':field,'value':True}, {'op':'replace','path':field,'value':False}]
+        result = self.k('patch','deployment',name,'-n',NAMESPACE,'--type=json','-p',json.dumps(patch),actor=True)
+        self.decision('rejected-update',result,REJECT,'gp-envelope-deployments','RUNTIME:')
+        after = self.get('deployment',name,'-n',NAMESPACE)
+        intact = self.rows['rejected-update']['matched'] and protected_spec(before) == protected_spec(after)
+        self.record('live-update-intact',ACCEPT,ACCEPT if intact else ERROR,'persisted-uid-generation-and-spec')
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            requests = list(pool.map(lambda i:self.create(self.pod('envelope-concurrent-' + str(i))),range(2)))
+        self.record('concurrent-authorized',ACCEPT,ACCEPT if all(r.returncode == 0 for r in requests) else ERROR,'two-concurrent-server-dry-runs')
+        self.decision('repeated-authorized',self.create(self.pod('envelope-concurrent-0')),ACCEPT,'repeated-server-dry-run','')
+
+    def evidence(self, helper, cases):
+        def fixture(mode):
+            result = subprocess.run(['node',str(HERE/helper),str(self.state),mode],
+                                    text=True,capture_output=True,timeout=220)
+            if result.returncode:
+                raise ValueError('Failed registry fixture ' + mode + ': ' + result.stderr[:180])
+            return json.loads(result.stdout)
+        fixture('check')
+        try:
+            for mode in cases[:-1]:
+                current = fixture(mode)
+                res = self.create(self.pod('envelope-' + mode))
+                missing = mode[5:] if mode.startswith('omit-') else 'results' if mode in ('corrupt-results','foreign-results') else None
+                if missing:
+                    observed = missing_decision(res, self.webhook, self.cip['metadata']['name'], missing)
+                    expected = REJECT
+                else:
+                    observed = ACCEPT if res.returncode == 0 else ERROR
+                    expected = ACCEPT
+                self.record(mode,expected,observed,self.webhook if observed != ERROR else 'unattributed',current['classicManifestDigest'])
+        finally:
+            restored = fixture('restore')
+            if not restored['originalRestored']:
+                raise ValueError('Original registry inventory was not restored')
+        self.decision(cases[-1],self.create(self.pod('envelope-original-restored')),ACCEPT,'restored-classic-manifest','')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('operation',choices=['observe','unreached'])
+    parser.add_argument('--profile',required=True,choices=['fixed','node','java'])
+    args = parser.parse_args()
+    fault = module('envelope_matrix_resilience',HERE/'experimental-envelope-resilience.py')
+    rotation = module('envelope_matrix_rotation',HERE/'experimental-envelope-rotation.py')
+    cases = list(BASE_CASES)
+    if args.profile == 'fixed':
+        cases += list(DEFENSE_CASES + EVIDENCE_CASES + AUTH_CASES + rotation.CASES + fault.CASES) + list(UNEXERCISED)
+    matrix = None
+    failed = True
+    try:
+        if args.operation == 'unreached':
+            return 1
+        matrix = Matrix(args.profile)
+        matrix.baseline()
+        if args.profile == 'fixed':
+            matrix.defensive()
+            matrix.evidence('experimental-envelope-evidence.mjs', EVIDENCE_CASES)
+            matrix.evidence('experimental-envelope-authentication.mjs', AUTH_CASES)
+            rotation.exercise(matrix, fault.stopped_controller)
+            fault.exercise(matrix)
+        observed_mismatch = any(not row['matched'] and row['observed'] != PENDING for row in matrix.rows.values())
+        required_missing = any(name not in matrix.rows for name in cases if name not in UNEXERCISED)
+        failed = observed_mismatch or required_missing
+        return int(failed)
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError,KeyError,IndexError,TypeError) as error:
+        print('Admission matrix integration error: ' + str(error)[:300],file=sys.stderr)
+        return 1
+    finally:
+        rows = matrix.rows if matrix else {}
+        pending = {name:UNEXERCISED.get(name,'Prerequisite was not observed') for name in cases if name not in rows}
+        pending.update({name:row.get('detail','Prerequisite was not observed') for name,row in rows.items() if row['observed'] == PENDING})
+        summary = {'schema':'experimental-envelope-admission-summary/v1','profile':args.profile,
+                   'candidate':subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip(),
+                   'observed':{name:row['observed'] for name,row in rows.items() if row['observed'] != PENDING},
+                   'notExecuted':pending,'integrationStatus':('FAILED' if failed else 'PARTIAL' if pending else 'OBSERVED'),
+                   'cleanup':'see enclosing evidence-lifecycle-summary/v1'}
+        print(json.dumps(summary,separators=(',',':')),flush=True)
+
+
+if __name__ == '__main__':
+    sys.exit(main())

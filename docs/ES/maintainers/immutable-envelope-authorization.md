@@ -45,6 +45,30 @@ El ciclo de desarrollo retira clúster, registro y materiales privados. Tras una
 
 El workflow experimental selecciona las pruebas a partir del diff de Git e identifica los trabajos omitidos como `NOT_EXECUTED`. Una PR exclusivamente documental ejecuta el selector ligero. Cuando el workflow esté en la rama predeterminada, se podrá repetir la instalación con `gh workflow run experimental-envelope.yml --ref <rama-revisada> -f profile=controller`. El evento de pull request permite probar este stack antes de integrarlo.
 
+### Reproducir la matriz de compatibilidad
+
+Ejecuta cada comando hasta su finalización en el mismo checkout fijado. El controlador de pruebas crea un entorno nuevo por perfil. Los consumidores independientes Node y Java usan su plantilla versionada y fijan el commit candidato del motor. El perfil fijo ejecuta primero la matriz detallada de admisión.
+
+```bash
+bash implementation/tests/integration/experimental-envelope-admission.sh --profile fixed
+bash implementation/tests/integration/experimental-envelope-admission.sh --profile node
+bash implementation/tests/integration/experimental-envelope-admission.sh --profile java
+```
+
+| Ámbito | Oráculo |
+| --- | --- |
+| Bundles locales y blobs OCI clásicos | El tester oficial debe aceptar las cuatro selecciones originales y rechazar un E distinto frente a los mismos candidatos. |
+| quotes-node fijo | Actor restringido, peticiones Pod y Deployment, Pods generados, UPDATE rechazado, controles de evidencia y ejecución, rollout, digest y HTTP. |
+| Node y Java independientes | Configuración y revisión propias del consumidor, mismo commit del motor, controles obligatorios, autorización y observaciones de la carga por perfil. |
+| F13 y L01 | La falta de la identidad esperada es un error de configuración. Retirar resultados ya seleccionados es otro ensayo. L01 exige otro digest de imagen autorizado de forma independiente y verificar el reemplazo. |
+| Identidad hosted del producto | NOT_EXECUTED. Una clave local en Actions ejercita la confianza local. Un ensayo hosted requiere fijar ruta/ref del workflow protegido y commit del repositorio, emitir procedencia nativa para ambos digests, verificar cada bundle con identidad exacta de certificado e issuer GitHub, comprobar transparencia y contrastar la representación autenticada que devuelve admisión. Se deben probar la selección original y otra incorrecta con ese backend. El workflow histórico escribe en el registro y publica imágenes. Su destino y permisos requieren autorización expresa antes de ejecutarlo. |
+
+Cada `ACCEPT` o `POLICY_REJECTED` debe identificar la petición y el componente que aplicó el control. Un fallo del registro, webhook o una denegación ambigua se registra como `INTEGRATION_ERROR`. Los casos sin prerrequisitos observados quedan `NOT_EXECUTED`. La PR indica la combinación y el SHA realmente ensayados, incluidos los resultados desfavorables. Tras la retirada queda el resumen en los logs nativos de GitHub. Los originales eliminados dejan de ser recuperables por esa vía.
+
+El presupuesto prevé un solo clúster activo. M1 reserva 3 GiB y estima 5 GiB de Docker para Node, 7 GiB para Java y 2/4 GiB respectivamente para el escáner. Como estimación de planificación, reserva 1 GiB adicional para el controlador y los blobs clásicos. Al medir espacio libre, cuenta una sola vez cada filesystem compartido. Siguen activos los límites de tiempo y cuota de M1.
+
+El índice firmado oficial lleva la etiqueta v0.15.1. El binario Linux AMD64 de esa imagen declara la versión de módulo `v0.15.1+dirty` y el commit `cc75baab1d34d3bae47bde7bd934bf79e5ca3afc`. El instalador compara el log de arranque y el ID de la imagen en ejecución con esa identidad. La reproducibilidad desde fuentes requeriría su propia prueba.
+
 ## Investigación histórica — noviembre de 2026
 
 **INCONCLUSIVE**. La selección mínima funciona, pero no se demuestra GO_LOCAL.

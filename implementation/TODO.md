@@ -33,6 +33,8 @@ and deferred manual measurement/calibration scope are not reopened.
 
 Review [M2.1](../docs/EN/maintainers/kyverno-cel-migration.md#m2-1) for original statement bytes. The owner separately authorized a [classic envelope implementation and compatibility trial](../docs/EN/maintainers/immutable-envelope-authorization.md#local-envelope). Review the experimental contract, observed compatibility, upstream support and adoption separately. M3 candidate finalization remains gated.
 
+The [real producer trial](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48505205666) verified the selected and incorrect E with all four genuine producer outputs. The [local backend](https://github.com/tfm-goldenpath/golden-path-lab/pull/89) and its consumer matrix remain under review. Original pre-issuance F13, independently prepared L01 replacement, hosted trust, declared support and human adoption are separate gates.
+
 M1's merged [stack report](https://github.com/tfm-goldenpath/golden-path-lab/pull/86) records exact CI and delivery revisions. The [post-merge run](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48308444665) passed shared checks and failed Maven dependency or plugin resolution during bounded Java service tests. Product acceptance, custody and release remain pending.
 
 ### Completed quality increments and historical observations

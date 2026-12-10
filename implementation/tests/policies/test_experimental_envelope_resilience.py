@@ -1,0 +1,135 @@
+"""Synthetic ownership, recovery and attribution regressions. No cluster is used."""
+import copy
+from contextlib import nullcontext
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+
+
+SPEC = importlib.util.spec_from_file_location('envelope_resilience', Path(__file__).parents[1] /
+                                             'integration/experimental-envelope-resilience.py')
+resilience = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(resilience)
+
+
+def result(code=0, stderr=''):
+    return subprocess.CompletedProcess(['fixture'], code, '', stderr)
+
+
+class ControllerFixture:
+    def __init__(self):
+        release = {'meta.helm.sh/release-name':'gp-envelope', 'meta.helm.sh/release-namespace':'gp-envelope-system'}
+        self.meta = {'name':'controller', 'namespace':'gp-envelope-system', 'annotations':release, 'uid':'controller-uid',
+                     'generation':1}
+        self.spec = {'replicas':1, 'template':{'metadata':{'labels':{'controller':'fixture'}}}}
+        self.patches = []
+
+    def get(self, resource, *_args):
+        obj = {'metadata':self.meta, 'spec':self.spec, 'status':{'replicas':self.spec['replicas'],
+               'readyReplicas':self.spec['replicas'], 'observedGeneration':self.meta['generation']}}
+        if resource == 'deployments':
+            return {'items':[copy.deepcopy(obj)]}
+        if resource == 'deployment':
+            return copy.deepcopy(obj)
+        if resource == 'service':
+            return {'metadata':{**self.meta,'uid':'service-uid'}, 'spec':{'selector':{'controller':'fixture'}}}
+        if resource == 'endpointslices.discovery.k8s.io':
+            return {'items':[{'endpoints':[{'conditions':{'ready':bool(self.spec['replicas'])}}]}]}
+        raise AssertionError(resource)
+
+    def k(self, *args):
+        patch_ops = json.loads(args[-1])
+        if patch_ops[:2] != [{'op':'test','path':'/metadata/uid','value':self.meta['uid']},
+                             {'op':'test','path':'/spec','value':self.spec}]:
+            raise AssertionError('Missing preconditions on the exact Deployment')
+        update = patch_ops[2]
+        self.assert_patch(update)
+        self.spec = {**self.spec, 'replicas':update['value']}
+        self.meta['generation'] += 1
+        self.patches.append(self.spec['replicas'])
+        return result()
+
+    @staticmethod
+    def assert_patch(operation):
+        if operation != {'op':'replace','path':'/spec/replicas','value':operation['value']}:
+            raise AssertionError('Changed additional controller state')
+
+
+class ResilienceTests(unittest.TestCase):
+    def test_controller_recovery_after_interruption(self):
+        matrix = ControllerFixture()
+        original = copy.deepcopy(matrix.spec)
+        with self.assertRaisesRegex(ValueError, 'interrupted'):
+            with resilience.stopped_controller(matrix):
+                self.assertEqual(matrix.spec['replicas'], 0)
+                raise ValueError('interrupted')
+        self.assertEqual(matrix.patches, [0, 1])
+        self.assertEqual(matrix.spec, original)
+
+    def test_foreign_replacement_is_never_scaled(self):
+        matrix = ControllerFixture()
+        with self.assertRaisesRegex(RuntimeError, 'identity changed'):
+            with resilience.stopped_controller(matrix):
+                matrix.meta['uid'] = 'another-controller'
+        self.assertEqual(matrix.patches, [0])
+
+    def test_registry_recovery_uses_same_owned_id_for_stop_and_pause(self):
+        for pause in (False, True):
+            with self.subTest(pause=pause), tempfile.TemporaryDirectory() as output:
+                matrix = Mock()
+                matrix.state = Path(output)
+                identifier = 'a' * 64
+                (matrix.state / 'state.json').write_text(json.dumps({'registry':'owned', 'ownedContainers':{'owned':identifier}}))
+                state = {'Status':'running'}
+                info = {'State':state, 'HostConfig':{'AutoRemove':False, 'RestartPolicy':{'Name':'no'}}}
+                def docker(*args):
+                    self.assertEqual(args[0], 'docker')
+                    self.assertEqual(args[-1], identifier)
+                    state['Status'] = {'stop':'exited','pause':'paused','start':'running','unpause':'running'}[args[1]]
+                    return result()
+                with patch.object(resilience, 'container', return_value=info), patch.object(resilience,'run',side_effect=docker) as commands, \
+                        patch.object(resilience,'original_fixture') as verified, patch.object(resilience, 'stopped_controller', return_value=nullcontext()):
+                    with self.assertRaisesRegex(ValueError, 'interrupted'):
+                        with resilience.interrupted_registry(matrix, pause=pause):
+                            self.assertEqual(state['Status'], 'paused' if pause else 'exited')
+                            raise ValueError('interrupted')
+                self.assertEqual(state['Status'], 'running')
+                self.assertEqual(commands.call_count, 2)
+                self.assertEqual(verified.call_count, 2)
+
+    def test_timeout_evidence_requires_server_identity_duration_and_endpoint(self):
+        url = 'https://webhook.gp-envelope-system.svc:443/validate?timeout=10s'
+        diagnostic = f'failed calling webhook "policy.sigstore.dev": Post "{url}": context deadline exceeded'
+        variants = [(diagnostic, 10.1, 1, True), (diagnostic, 2, 1, False), (diagnostic, 10.1, 124, False),
+                    (diagnostic.replace('policy.sigstore.dev','other.example'),10.1,1,False),
+                    ('Client timed out waiting for apiserver',10.1,1,False)]
+        for message, elapsed, code, attributed in variants:
+            with self.subTest(message=message, elapsed=elapsed, code=code):
+                matrix = Mock(webhook='policy.sigstore.dev')
+                matrix.get.return_value = {'items':[{'webhooks':[{'name':matrix.webhook, 'failurePolicy':'Fail',
+                    'timeoutSeconds':10, 'clientConfig':{'service':{'name':'webhook','namespace':'gp-envelope-system'}}}]}]}
+                matrix.k.return_value = result(code, message)
+                with patch.object(resilience, 'interrupted_registry', return_value=nullcontext()), \
+                        patch.object(resilience.time, 'monotonic', side_effect=[100, 100 + elapsed]), \
+                        patch.object(resilience, 'endpoint_ready', return_value=True), patch.object(resilience, 'after_restore'):
+                    resilience.deadline_expired(matrix)
+                self.assertEqual(matrix.record.call_args.args[3] != 'unattributed', attributed)
+
+    def test_invalid_cip_is_submitted_as_admin_dry_run_and_remains_separate_from_workload(self):
+        matrix = Mock()
+        matrix.cip = {'apiVersion':'policy.sigstore.dev/v1beta1', 'spec':{'images':[{'glob':'private@digest'}]}}
+        matrix.k.return_value = result(1, 'admission webhook "validating.clusterimagepolicy.sigstore.dev" denied the request: missing field(s): spec.images')
+        original = copy.deepcopy(matrix.cip)
+        resilience.invalid_policy(matrix)
+        self.assertEqual(matrix.cip, original)
+        self.assertIn('--dry-run=server', matrix.k.call_args.args)
+        self.assertEqual(matrix.k.call_args.kwargs['obj']['spec']['images'], [])
+        self.assertEqual(matrix.record.call_args.args[2:4], ('POLICY_REJECTED', 'sigstore/CIP-schema'))
+
+
+if __name__ == '__main__':
+    unittest.main()

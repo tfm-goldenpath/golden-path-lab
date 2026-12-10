@@ -199,3 +199,75 @@ jobs:
       - name: Measure capacity after controller
         if: always() && hashFiles('implementation/tests/integration/experimental-envelope-capacity.py') != ''
         run: python3 implementation/tests/integration/experimental-envelope-capacity.py controller after
+
+  admission:
+    if: github.head_ref == 'test/experimental-admission-compatibility'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install locked development container launcher
+        run: |
+          output=$(mktemp -d "$RUNNER_TEMP/envelope-launcher.XXXXXXXX")
+          python3 implementation/scripts/lane-a-validation.py launcher --suite demo --output "$output"
+      - name: Exercise the fixed, independent Node and Java profiles sequentially
+        id: profiles
+        uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca
+        with:
+          configFile: .devcontainer/implementation/devcontainer.json
+          push: never
+          inheritEnv: false
+          runCmd: |
+            bash -o pipefail <<'TRIAL'
+            set -eu
+            mkdir -p implementation/.tmp
+            note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
+            (set -o noclobber; : > "$note")
+            capacity() {
+              python3 - "$1" "$2" "$(docker info --format '{{.DockerRootDir}}')" <<'PYTHON'
+            import json, os, sys
+            points = {}
+            for name in (os.getcwd(), '/tmp', sys.argv[3]):
+                device = os.stat(name).st_dev
+                info = os.statvfs(name)
+                entry = points.setdefault(device, {'paths': [], 'freeBytes': info.f_bavail * info.f_frsize, 'freeInodes': info.f_favail})
+                entry['paths'].append(name)
+            print(json.dumps({'profile': sys.argv[1], 'checkpoint': sys.argv[2], 'filesystems': list(points.values())}, separators=(',', ':')))
+            PYTHON
+            }
+            status=0
+            for profile in fixed node java; do
+              capacity "$profile" before >> "$note"
+              result=0
+              bash implementation/tests/integration/experimental-envelope-admission.sh --profile "$profile" 2>&1 |
+                awk -v note="$note" -v profile="$profile" '
+                /^INTEGRATION_ERROR:|^ERROR:|^Error:|^error:|^Development checks |^\{"schema" *: *"(experimental-envelope-|evidence-lifecycle-summary)/ {
+                  if (++n <= 90) print profile " " substr($0,1,7000) >> note
+                } {print}' || result=$?
+              capacity "$profile" after >> "$note"
+              [[ "$result" == 0 ]] || status=1
+              # Never start a second cluster if the last run reports unfinished retirement.
+              last=$(awk -v prefix="$profile " 'index($0,prefix "{\"schema\":\"experimental-envelope-profile/v1\"") == 1 {last=substr($0,length(prefix)+1)} END {print last}' "$note")
+              if ! jq -en --argjson report "$last" '$report.lifecycle.cleanupStatus == 0 and $report.lifecycle.retentionStatus == 0 and $report.lifecycle.retained == false' >/dev/null; then
+                echo "$profile retirement unresolved; stopping profiles" >> "$note"
+                exit 1
+              fi
+            done
+            exit "$status"
+            TRIAL
+      - name: Publish bounded case and lifecycle observations
+        if: always()
+        run: |
+          note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          if [[ -s "$note" && ! -L "$note" ]]; then
+            while IFS= read -r line; do
+              line=${line//$'\r'/}
+              printf '::notice title=Admission trial::%s\n' "${line//%/%25}"
+            done < "$note"
+            rm -- "$note"
+          else
+            echo '::error title=Admission trial::No profile summary was produced.'
+            exit 1
+          fi

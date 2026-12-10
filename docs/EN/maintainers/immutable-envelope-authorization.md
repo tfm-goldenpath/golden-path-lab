@@ -45,6 +45,30 @@ The ordinary development lifecycle retires the whole owned cluster, registry and
 
 The experimental workflow selects checks from the Git diff and reports omitted jobs as `NOT_EXECUTED`. A documentation-only PR runs the lightweight selector. On repositories where the workflow is present on the default branch, reproduce the installation trial with `gh workflow run experimental-envelope.yml --ref <reviewed-branch> -f profile=controller`. The pull-request trigger exercises the stack while the workflow awaits its first merge.
 
+### Reproduce the compatibility matrix
+
+Run each command to completion in the same pinned candidate checkout. The driver creates a fresh environment per profile. Its independent Node and Java consumers use the corresponding committed template and pin the candidate engine commit. Run the fixed profile first to exercise the detailed admission matrix.
+
+```bash
+bash implementation/tests/integration/experimental-envelope-admission.sh --profile fixed
+bash implementation/tests/integration/experimental-envelope-admission.sh --profile node
+bash implementation/tests/integration/experimental-envelope-admission.sh --profile java
+```
+
+| Scope | Oracle |
+| --- | --- |
+| Canonical local bundles and classic OCI layers | The official tester must accept the four original selections and reject a different selected E on the same candidate set. |
+| Fixed quotes-node | Restricted actor, Pod and Deployment requests, generated Pods, rejected updates, evidence and runtime controls, rollout, deployed digest and HTTP. |
+| Independent Node and Java | Separate consumer configuration and source revision; same engine commit; real mandatory checks, authorization and workload observations per profile. |
+| F13 and L01 | Missing expected identity is a configuration error. Removing a previously selected results envelope is a distinct case. L01 requires a second, independently authorized image digest and verified replacement. |
+| Hosted product identity | NOT_EXECUTED. A local key in Actions exercises local trust. For a separately authorized hosted trial, bind the protected workflow path/ref and exact repository commit, issue native provenance for both image digests, verify each bundle with the exact certificate identity and GitHub issuer, check transparency and compare the selected authenticated representation returned by admission. Both the original and a wrong selection must run through the hosted backend. The historical workflow requests registry writes and publishes images; a release decision must explicitly authorize the destination and permissions before executing that route. |
+
+An `ACCEPT` or `POLICY_REJECTED` observation must identify the request and its enforcing component. Registry or webhook failures and ambiguous denials are `INTEGRATION_ERROR`. Missing prerequisites leave dependent cases `NOT_EXECUTED`. The current PR lists the combination and exact tested SHA, including adverse observations. Development receipts can be retired after cleanup. GitHub's native logs provide a bounded summary; they cannot restore deleted originals.
+
+Capacity planning uses one active cluster, the M1 3 GiB reserve and its existing profile allowances (5 GiB for Docker on Node, 7 GiB for Java, 2/4 GiB respectively for scanner storage). Allow an additional 1 GiB for the controller and classic layers as a planning estimate. Bytes shared between workspace, scanner and Docker filesystems must be counted only once. The normal M1 lifetime and quota guards remain active.
+
+The official signed index is labeled v0.15.1. The Linux AMD64 binary in that image records module version `v0.15.1+dirty` and commit `cc75baab1d34d3bae47bde7bd934bf79e5ca3afc`. The installer compares the startup log and runtime image ID with this artifact identity. Source reproducibility requires separate evidence.
+
 ## Historical investigation — November 2026
 
 **INCONCLUSIVE overall; minimal selection works, GO_LOCAL is not established.**

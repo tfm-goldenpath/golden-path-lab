@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# One experimental admission run; the caller schedules profiles sequentially.
+set -Eeuo pipefail
+umask 077
+probe_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
+if [[ $# == 2 && $1 == --profile ]]; then
+  exec python3 "$probe_dir/experimental-envelope-profile.py" "$2"
+fi
+# This internal invocation is the direct child of the M1 supervisor.
+[[ $# == 3 && $1 == --delivery-child && ${GP_RUN_SUPERVISOR_PID:-} == "$PPID" &&
+   ${GP_RUN_MODE:-} == development && ${GP_RUN_RECOVERY:-} == 0 ]] || {
+  echo 'Usage: experimental-envelope-admission.sh --profile fixed|node|java' >&2
+  exit 2
+}
+probe_profile=$2
+probe_workspace=$3
+[[ $probe_workspace == /tmp/gp-envelope-profile.* && $probe_workspace == "$(realpath -e -- "$probe_workspace")" &&
+   $(dirname -- "$probe_workspace") == /tmp && $(stat -c '%u:%a' -- "$probe_workspace") == "$UID:700" ]] || exit 2
+printf '%s\n' "$(basename -- "$GP_RUN_ROOT")" > "$probe_workspace/run-id"
+case "$probe_profile" in
+  fixed) consumer_args=() ;;
+  node|java) consumer_args=(--consumer "$probe_workspace/consumer") ;;
+  *) exit 2 ;;
+esac
+source "$probe_dir/../../../src/run-delivery.sh"
+delivery_run_through_authorization local --admission-backend experimental-envelope --evidence-mode development "${consumer_args[@]}"
+delivery_run_workload
+touch -- "$probe_workspace/matrix-started"
+python3 "$probe_dir/experimental-envelope-matrix.py" observe --profile "$probe_profile"
