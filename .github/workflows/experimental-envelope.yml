@@ -9,7 +9,7 @@ on:
         type: choice
         required: true
         default: all
-        options: [all, selection, producer, controller]
+        options: [all, selection, producer, controller, admission]
 
 permissions:
   contents: read
@@ -199,3 +199,101 @@ jobs:
       - name: Measure capacity after controller
         if: always() && hashFiles('implementation/tests/integration/experimental-envelope-capacity.py') != ''
         run: python3 implementation/tests/integration/experimental-envelope-capacity.py controller after
+
+  admission:
+    needs: [scope, controller]
+    if: >-
+      !cancelled() && !failure() && needs.scope.result == 'success' &&
+      contains(fromJSON(needs.scope.outputs.lanes), 'admission')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Install locked development container launcher
+        run: |
+          output=$(mktemp -d "$RUNNER_TEMP/envelope-launcher.XXXXXXXX")
+          python3 implementation/scripts/lane-a-validation.py launcher --suite demo --output "$output"
+      - name: Exercise the fixed, independent Node and Java profiles sequentially
+        id: profiles
+        uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca
+        with:
+          configFile: .devcontainer/implementation/devcontainer.json
+          push: never
+          inheritEnv: false
+          runCmd: |
+            bash -o pipefail <<'TRIAL'
+            set -eu
+            mkdir -p implementation/.tmp
+            note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
+            (set -o noclobber; : > "$note")
+            capacity() {
+              python3 implementation/tests/integration/experimental-envelope-capacity.py "$1" "$2"
+            }
+            status=0
+            for profile in fixed node java; do
+              capacity "$profile" before >> "$note"
+              result=0
+              bash implementation/tests/integration/experimental-envelope-admission.sh --profile "$profile" 2>&1 |
+                awk -v note="$note" -v profile="$profile" '
+                /^Java test (summary|diagnostic) / {
+                  if (profile == "java" && length($0) <= 2048 && ++java_seen[$3] <= 4)
+                    print profile " " $0 >> note
+                  next
+                }
+                /^(#[0-9]+ [0-9.]+ )?(Java APT (snapshot|diagnostic|verified) |E: |W: Failed to fetch |Err:)|^Admission matrix (integration|primary|recovery) error:|^CI verification failed:|^Authenticated bundle content failed:|^Experimental (admission|download) |^Producer checkpoint |^(INTEGRATION_ERROR|CONFIGURATION_ERROR|POLICY_REJECTED):|^ERROR:|^Error:|^error:|^Development (checks|analysis) |^\{"schema" *: *"(experimental-envelope-|evidence-lifecycle-summary)/ {
+                  if ($0 ~ /^\{"schema"/ || $0 ~ /^Development (checks|analysis) |^Experimental (admission|download) |Java APT (diagnostic|verified) / || ++n <= 36)
+                    print profile " " substr($0,1,7000) >> note
+                }' || result=$?
+              capacity "$profile" after >> "$note"
+              [[ "$result" == 0 ]] || status=1
+              # Never start a second cluster if the last run reports unfinished retirement.
+              last=$(awk -v prefix="$profile " 'index($0,prefix "{\"schema\":\"experimental-envelope-profile/v1\"") == 1 {last=substr($0,length(prefix)+1)} END {print last}' "$note")
+              if ! jq -en --argjson report "$last" '$report.lifecycle.cleanupStatus == 0 and $report.lifecycle.retentionStatus == 0 and $report.lifecycle.retained == false' >/dev/null; then
+                echo "$profile retirement unresolved; stopping profiles" >> "$note"
+                exit 1
+              fi
+            done
+            capacity retirement before >> "$note"
+            retirement_status=0
+            bash implementation/tests/integration/experimental-controller-trial.sh --retirement-drill 2>&1 |
+              awk -v note="$note" '/^Controller retirement drill failed:|^\{"schema": ?"experimental-envelope-retirement/ {
+                print "retirement " substr($0,1,2000) >> note
+              }' || retirement_status=$?
+            capacity retirement after >> "$note"
+            [[ "$retirement_status" == 0 ]] || exit "$retirement_status"
+            # The drill has verified retirement. Exercise the ordinary backend on this exact checkout.
+            capacity kyverno before >> "$note"
+            bash bin/deliver local --evidence-mode development 2>&1 |
+              awk -v note="$note" '/^Development (checks|analysis) |^\{"schema": ?"evidence-lifecycle-summary/ {
+                print "kyverno " substr($0,1,7000) >> note
+              }' || status=1
+            capacity kyverno after >> "$note"
+            exit "$status"
+            TRIAL
+      - name: Report fixed workload admission
+        if: always()
+        run: |
+          note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          test -s "$note" && test ! -L "$note"
+          python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" fixed
+      - name: Report independent Node consumer
+        if: always()
+        run: |
+          note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          test -s "$note" && test ! -L "$note"
+          python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" node
+      - name: Report independent Java consumer
+        if: always()
+        run: |
+          note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          test -s "$note" && test ! -L "$note"
+          python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" java
+      - name: Report retirement and default backend regression
+        if: always()
+        run: |
+          note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          test -s "$note" && test ! -L "$note"
+          python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" retirement kyverno
+          rm -- "$note"

@@ -1,0 +1,309 @@
+"""Admission diagnostic and receipt oracles, independent of a container runtime."""
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import unittest
+from unittest.mock import patch
+from contextlib import redirect_stdout
+import io
+
+FILE = Path(__file__).parents[1] / 'integration/experimental-envelope-matrix.py'
+spec = importlib.util.spec_from_file_location('envelope_matrix', FILE)
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+
+
+def result(text, status=1):
+    return subprocess.CompletedProcess(['kubectl'],status,'',text)
+
+
+class MatrixTests(unittest.TestCase):
+    def test_controller_list_is_typed_namespaced_and_empty_only_on_success(self):
+        matrix = object.__new__(m.Matrix)
+        response = lambda obj:subprocess.CompletedProcess([],0,json.dumps(obj),'')
+        cases = [('pods','PodList','v1','/api/v1/namespaces/gp-envelope-system/pods'),
+                 ('replicasets','ReplicaSetList','apps/v1','/apis/apps/v1/namespaces/gp-envelope-system/replicasets'),
+                 ('endpointslices','EndpointSliceList','discovery.k8s.io/v1',
+                  '/apis/discovery.k8s.io/v1/namespaces/gp-envelope-system/endpointslices?labelSelector=kubernetes.io%2Fservice-name%3Dwebhook')]
+        for collection,kind,version,path in cases:
+            with self.subTest(collection=collection):
+                document = {'apiVersion':version,'kind':kind,'items':[]}
+                with patch.object(matrix,'k',return_value=response(document)) as client:
+                    self.assertEqual(matrix.system_get(collection)['items'],[])
+                    client.assert_called_once_with('get','--raw',path)
+                for invalid in [{**document,'kind':'List'}, {**document,'items':None},
+                                {**document,'items':[{'metadata':{'uid':'x','namespace':'tfm-golden'}}]}]:
+                    with patch.object(matrix,'k',return_value=response(invalid)), self.assertRaises(ValueError):
+                        matrix.system_get(collection)
+
+    def test_readonly_retry_preserves_forbidden_and_unavailable_diagnostics(self):
+        matrix = object.__new__(m.Matrix)
+        unavailable = result('Error from server: conversion webhook: no endpoints available for service "webhook"')
+        success = subprocess.CompletedProcess([],0,'{"metadata":{"uid":"cip"}}','')
+        with patch.object(matrix,'k',side_effect=[unavailable,success]) as client, patch.object(m.time,'sleep') as delay:
+            self.assertEqual(matrix.get('clusterimagepolicy','policy')['metadata']['uid'],'cip')
+            self.assertEqual(client.call_count,2)
+            delay.assert_called_once()
+        denied = result('Error from server (Forbidden): cannot list Pods')
+        with patch.object(matrix,'k',return_value=denied) as client, self.assertRaisesRegex(RuntimeError,'pods/.*Forbidden'):
+            matrix.system_get('pods')
+        self.assertEqual(client.call_count,1)
+
+    def test_exact_native_policy_and_binding(self):
+        message = "Error from server (Forbidden): ValidatingAdmissionPolicy 'gp-envelope-pods' with binding 'gp-envelope-pods' denied request: RUNTIME: restricted container security context required"
+        args = ('gp-envelope-pods','RUNTIME:')
+        self.assertEqual(m.classify(result(message), *args),m.REJECT)
+        for changed in [message.replace('binding \'gp-envelope-pods','binding \'other'),message + '\n' + message,
+                        message + '\nInternal error',message.replace('RUNTIME:','IMAGE_REPOSITORY:'),'timeout']:
+            self.assertEqual(m.classify(result(changed), *args),m.ERROR)
+        self.assertEqual(m.classify(result('',0), *args),m.ACCEPT)
+
+    def test_rbac_is_distinct_from_enforcement(self):
+        message = 'pods "p" is forbidden: User "' + m.ACTOR + '" cannot patch resource "pods/ephemeralcontainers" in API group "" in the namespace "tfm-golden"'
+        self.assertEqual(m.classify(result(message),'RBAC','cannot patch resource "pods/ephemeralcontainers"'),m.REJECT)
+        self.assertEqual(m.classify(result(message),'gp-envelope-pods-ephemeralcontainers','EPHEMERAL:'),m.ERROR)
+        self.assertEqual(m.classify(result(message.replace(m.ACTOR,'admin')),'RBAC','cannot patch'),m.ERROR)
+
+    def test_diagnostic_hides_query_payload_and_extra_lines(self):
+        message = ('Error from server: failed calling webhook "policy.sigstore.dev": '
+                   'Post "https://user:password@webhook.gp-envelope-system.svc:443/?token=private": '
+                   'x509: certificate signed by unknown authority\n::warning::sensitive\r'
+                   '\x1b[31mBearer secret_token {"data":"secret-body"}')
+        detail = m.short_diagnostic(result(message))
+        self.assertIn('certificate signed by unknown authority', detail)
+        for hidden in ('private','password','warning','Bearer','secret','\n','\r','\x1b','::'):
+            self.assertNotIn(hidden, detail)
+        self.assertLessEqual(len(m.short_diagnostic(result('reason ' * 200)).encode()), 280)
+
+    def test_checked_kubernetes_response_includes_operation_exit_and_safe_cause(self):
+        with self.assertRaisesRegex(RuntimeError, r'read Pod.*exit 23.*connection refused'):
+            m.as_json(result('dial tcp: connection refused', 23), 'read Pod')
+        with self.assertRaisesRegex(ValueError, 'read Pod.*invalid JSON'):
+            m.as_json(result('', 0), 'read Pod')
+
+    def test_report_preserves_primary_error_when_recovery_also_fails(self):
+        try:
+            try:
+                raise RuntimeError('primary probe failed')
+            finally:
+                raise RuntimeError('restore failed')
+        except RuntimeError as err:
+            with patch.object(m.sys,'stderr', new_callable=io.StringIO) as stream:
+                m.report_errors(err)
+        lines = stream.getvalue().splitlines()
+        self.assertEqual(len(lines), 2)
+        self.assertIn('primary', lines[0])
+        self.assertIn('primary probe failed', lines[0])
+        self.assertIn('recovery/cleanup', lines[1])
+        self.assertIn('restore failed', lines[1])
+
+    def test_external_command_diagnostics_do_not_repeat_credentials_or_objects(self):
+        message = 'kubectl failed (4): TLS handshake timeout token=abc ::warning::hi\n{"secret":"body"}'
+        with patch.object(m.sys,'stderr', new_callable=io.StringIO) as stream:
+            m.report_errors(RuntimeError(message))
+        self.assertIn('kubectl exit=4 TLS handshake timeout',stream.getvalue())
+        for secret in ('abc','::warning','body'):
+            self.assertNotIn(secret,stream.getvalue())
+
+    def test_runtime_negative_changes_only_readonly_field(self):
+        matrix = object.__new__(m.Matrix)
+        matrix.template = {'spec':{'template':{'spec':{'containers':[{'image':'prepared','securityContext':
+                           {'readOnlyRootFilesystem':True}}]}}}}
+        with patch.object(matrix,'create',return_value=result('')) as create, patch.object(matrix,'decision') as decision:
+            matrix.runtime_negative('java-runtime-rejected')
+        submitted = create.call_args.args[0]
+        self.assertFalse(submitted['spec']['containers'][0]['securityContext']['readOnlyRootFilesystem'])
+        self.assertTrue(matrix.pod('java-runtime-restored')['spec']['containers'][0]['securityContext']['readOnlyRootFilesystem'])
+        self.assertEqual(submitted['spec']['containers'][0]['image'],'prepared')
+        self.assertEqual(decision.call_args.args[2:],(m.REJECT,'gp-envelope-pods','RUNTIME:'))
+
+    def test_workload_rbac_uses_the_run_time_account_and_its_groups(self):
+        matrix = object.__new__(m.Matrix)
+        matrix.kube = '/fixture/kubeconfig'
+        matrix.cluster = 'tfm-delivery-fixture'
+        matrix.workload_user = 'system:serviceaccount:tfm-golden:app-account'
+        with patch.object(m.subprocess, 'run', return_value=result('')) as run:
+            matrix.k('get', 'pod', workload=True)
+        flags = run.call_args.args[0]
+        self.assertIn(matrix.workload_user, flags)
+        self.assertTrue({'--as-group=system:serviceaccounts', '--as-group=system:authenticated',
+                         '--as-group=system:serviceaccounts:tfm-golden'} <= set(flags))
+        self.assertNotIn(m.ACTOR, flags)
+        with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+            matrix.k('get', 'pod', actor=True, workload=True)
+
+    def test_missing_requires_matching_one_policy_webhook_and_type(self):
+        policy = 'gp-envelope-a'
+        text = 'admission webhook "policy.sigstore.dev" denied the request: validation failed: failed policy: ' + policy + ': spec.containers[0].image\nno matching attestations with type ' + m.TYPES['sbom'] + ', checked the following predicateTypes: example'
+        identify = lambda message:m.missing_decision(result(message),'policy.sigstore.dev',policy,'sbom')
+        self.assertEqual(identify(text),m.REJECT)
+        for other in [text.replace('gp-envelope-a','another'),text.replace(m.TYPES['sbom'],m.TYPES['provenance']),text + ' timeout',text.replace('policy.sigstore.dev','other')]:
+            self.assertEqual(identify(other),m.ERROR)
+
+    def test_unattributed_failure_does_not_confirm_expected_integration_failure(self):
+        matrix = object.__new__(m.Matrix)
+        matrix.rows = {}; matrix.profile = 'fixed'
+        with redirect_stdout(io.StringIO()) as output:
+            matrix.record('outage',m.ERROR,m.ERROR,'unattributed')
+        self.assertFalse(json.loads(output.getvalue())['matched'])
+        with self.assertRaises(ValueError):
+            matrix.record('outage',m.ERROR,m.ERROR,'controller')
+
+    def test_intact_update_checks_uid_generation_and_spec(self):
+        state = {'metadata':{'uid':'1','generation':1,'resourceVersion':'2'},'spec':{'replicas':0}}
+        updated = {**state,'metadata':{**state['metadata'],'resourceVersion':'3'}}
+        self.assertEqual(m.protected_spec(state),m.protected_spec(updated))
+        for changed in [{**updated,'spec':{'replicas':1}}, {**updated,'metadata':{**updated['metadata'],'uid':'2'}}]:
+            self.assertNotEqual(m.protected_spec(state),m.protected_spec(changed))
+
+
+class NoticeTests(unittest.TestCase):
+    def test_native_diagnostics_keep_snapshot_status_and_hide_untrusted_values(self):
+        module = m.module('profile_filter', m.HERE / 'experimental-envelope-profile.py')
+        self.assertEqual(module.public_diagnostic(
+            '#8 W: Failed to fetch https://snapshot.ubuntu.com/ubuntu/20261109T000000Z/private?token=SECRET  502 Bad Gateway'),
+            'Ubuntu snapshot 20261109T000000Z HTTP 502')
+        self.assertNotIn('SECRET', module.public_diagnostic('Error: ::warning:: Authorization: Bearer SECRET'))
+
+    def test_ci_reports_installation_and_apt_without_tool_payload(self):
+        module = m.module('profile_diagnostics', m.HERE / 'experimental-envelope-profile.py')
+        message = 'Java APT diagnostic phase=index exit=100 cause=http-502 attempt=2/2'
+        self.assertEqual(module.public_diagnostic('#11 0.123 ' + message), message)
+        self.assertNotIn('private', module.public_diagnostic(message + ' private'))
+        raw = {'operation':'authorized-readiness-positive', 'exit':1, 'observed':'INTEGRATION_ERROR',
+               'control':'unattributed', 'diagnostic':'connection refused private'}
+        clean = module.install_observation('Experimental admission ' + json.dumps(raw))
+        self.assertEqual(clean['diagnostic'], 'connection refused')
+        raw.update(operation='render-selected-policy', observed='CONFIGURATION_ERROR', diagnostic='unattributed (empty stderr)')
+        self.assertEqual(module.install_observation('Experimental admission ' + json.dumps(raw))['observed'],
+                         'CONFIGURATION_ERROR')
+        raw['operation'] = 'private'
+        self.assertIsNone(module.install_observation('Experimental admission ' + json.dumps(raw)))
+
+    def test_rejected_scan_retains_only_bounded_public_findings_and_original_exit(self):
+        import tempfile
+        module = m.module('experimental_profile_report', m.HERE / 'experimental-envelope-profile.py')
+        row = {'id':'CVE-2026-123456', 'package':'org.example:artifact', 'installed':'1.2.3',
+               'fixed':'1.3.0', 'severity':'CRITICAL', 'ecosystem':'jar', 'advisorySource':'ghsa',
+               'severitySource':'nvd', 'Description':'PRIVATE_TOKEN', 'URL':'https://user:PRIVATE_TOKEN@host'}
+        bad = {**row, 'id':'::error::PRIVATE_TOKEN', 'package':'https://user@host/PRIVATE_TOKEN',
+               'fixed':'1.2\n::warning::PRIVATE_TOKEN', 'advisorySource':'https://github.com/token/PRIVATE_TOKEN'}
+        data = {'scanner':'trivy', 'status':'BLOCKED', 'count':8, 'truncated':True, 'findings':[row, bad] + [row]*6}
+        with tempfile.TemporaryDirectory() as work:
+            note = Path(work) / 'note'
+            lifecycle = {'schema':'evidence-lifecycle-summary/v1', 'functionalExitStatus':1, 'cleanupStatus':0, 'retained':False}
+            note.write_text('java Development analysis ' + json.dumps(data) + '\njava ' + json.dumps(lifecycle))
+            output = io.StringIO()
+            with redirect_stdout(output):
+                module.report_ci(note, ['java'])
+        self.assertNotIn('PRIVATE_TOKEN', output.getvalue())
+        notices = [json.loads(msg.split('java::')[1]) for msg in output.getvalue().splitlines()]
+        summary = next(n for n in notices if n['section']=='blockingAnalysis')
+        self.assertEqual((summary['status'], summary['count'], len(summary['findings']), summary['truncated']),('BLOCKED',8,6,True))
+        self.assertEqual(summary['findings'][0]['advisorySource'],'ghsa')
+        self.assertEqual(summary['findings'][0]['severitySource'],'nvd')
+        self.assertIsNone(summary['findings'][1]['id'])
+        self.assertIsNone(summary['findings'][1]['fixed'])
+        self.assertEqual(next(n for n in notices if n['section']=='outcome')['evidence-lifecycle-summary']['functionalExitStatus'],1)
+
+    def test_java_test_projection_preserves_safe_classifications(self):
+        module = m.module('profile_java_projection', m.HERE / 'experimental-envelope-profile.py')
+        for phase, category in (('preparation','insufficient-capacity'), ('execution','out-of-memory'),
+                                ('download','dependency-resolution'), ('tests','assertion-failure'),
+                                ('verification','invalid-report'), ('execution','unknown')):
+            with self.subTest(category=category):
+                data = {'phase':phase, 'category':category, 'reason':'::error::PRIVATE',
+                        'diagnostic':{'surefire':'verified', 'tests':3, 'assertionsFailed':1,
+                                      'truncated':True, 'coordinate':'org.example:PRIVATE:1.0'}}
+                kind, item = module.java_test_observation('Java test diagnostic '+json.dumps(data))
+                self.assertEqual((kind, item['phase'], item['category']), ('diagnostic', phase, category))
+                self.assertEqual(item['diagnostic'], {'surefire':'verified', 'tests':3, 'assertionsFailed':1,
+                                                       'truncated':True})
+        data = {'phase':'tests','category':'success','processExitCode':0,'commandExitCode':0,
+                'collection':'complete','cleanup':'complete','temporaries':'retired'}
+        for key, bad in (('commandExitCode', True), ('processExitCode', -500), ('phase', ['tests']),
+                         ('category','::warning::PRIVATE'), ('cleanup', 'closed')):
+            self.assertIsNone(module.java_test_observation('Java test summary '+json.dumps({**data, key:bad})))
+        for line in ('Java test diagnostic []', 'Java test summary {', '::error title=Java test summary::{}',
+                     'Java test diagnostic '+json.dumps({**data, 'padding':'x'*2048})):
+            self.assertIsNone(module.java_test_observation(line))
+
+    def test_java_test_failure_survives_workflow_filter_and_retirement(self):
+        import tempfile
+        module = m.module('profile_java_ci', m.HERE / 'experimental-envelope-profile.py')
+        # Execute the workflow's actual capture filter, including its limit for incidental messages.
+        workflow = (m.ROOT / '.github/workflows/experimental-envelope.yml').read_text()
+        capture = workflow.split("""awk -v note="$note" -v profile="$profile" '""", 1)[1].split("' || result=$?", 1)[0]
+        diagnostic = {'phase':'download','category':'dependency-resolution', 'reason':'::error::PRIVATE',
+                      'diagnostic':{'surefire':'missing', 'log':'examined','coordinate':'org.example:PRIVATE:1'}}
+        summary = {**diagnostic, 'processExitCode':1, 'commandExitCode':1, 'cleanup':'complete',
+                   'temporaries':'retired', 'collection':'complete'}
+        lifecycle = {'schema':'evidence-lifecycle-summary/v1', 'functionalExitStatus':1, 'cleanupStatus':0, 'retained':False}
+        lines = ['Error: PRIVATE']*45 + ['::error title=Java test summary::PRIVATE', 'Java test summary '+'x'*2050,
+                 'Java test diagnostic '+json.dumps(diagnostic), 'Java test summary '+json.dumps(summary)]
+        # Repeated cleanup or producer lines must not replace the first diagnosis or flood the notice.
+        lines.extend(['Java test summary '+json.dumps({**summary, 'category':'cleanup-failure'})]*8)
+        lines.append(json.dumps(lifecycle))
+        with tempfile.TemporaryDirectory() as work:
+            note = Path(work) / 'note'
+            subprocess.run(['awk','-v','profile=java','-v','note='+str(note),capture],
+                           input='\n'.join(lines),text=True,check=True)
+            self.assertEqual(note.read_text().count('java Java test summary'), 4)
+            output = io.StringIO()
+            with redirect_stdout(output):
+                module.report_ci(note, ['java'])
+        notices = output.getvalue().splitlines()
+        self.assertNotIn('PRIVATE', output.getvalue())
+        self.assertTrue(all(len(line.encode()) < 4096 for line in notices))
+        published = [json.loads(line.split('java::')[1]) for line in notices]
+        tests = next(r['observations'] for r in published if r['section'] == 'javaTests')
+        self.assertEqual(tests['diagnostic'], {'phase':'download','category':'dependency-resolution',
+                                               'diagnostic':{'surefire':'missing','log':'examined'}})
+        self.assertEqual(tests['summary'], {**tests['diagnostic'], 'processExitCode':1, 'commandExitCode':1,
+                                            'cleanup':'complete', 'temporaries':'retired','collection':'complete'})
+        self.assertEqual(next(r for r in published if r['section']=='outcome')['evidence-lifecycle-summary'], lifecycle)
+
+    def test_projection_preserves_which_pinned_material_failed(self):
+        module = m.module('profile_material_report', m.HERE / 'experimental-envelope-profile.py')
+        message = 'Java APT diagnostic phase=verify-payload exit=66 cause=unexpected-deb attempt=2/2 material=glibc'
+        self.assertEqual(module.public_diagnostic('#9 2.45 '+message), message)
+        self.assertEqual(module.public_diagnostic('#7 0.6 Java APT verified material=apt'), 'Java APT verified material=apt')
+        self.assertNotIn('private', module.public_diagnostic(message + ' private'))
+
+    def test_installer_attempt_records_the_admin_operation_and_timing(self):
+        module = m.module('profile_install_attempt', m.HERE / 'experimental-envelope-profile.py')
+        receipt = {'operation':'selected-policy-dry-run-2', 'exit':0, 'observed':'ACCEPT',
+                   'control':'admin/CIP-dry-run', 'diagnostic':'completed', 'attempt':2, 'durationMs':93, 'totalMs':1217}
+        self.assertEqual(module.install_observation('Experimental admission ' + json.dumps(receipt)), receipt)
+        receipt['totalMs'] = 'untrusted'
+        self.assertIsNone(module.install_observation('Experimental admission ' + json.dumps(receipt)))
+
+    def test_many_cases_leave_room_for_lifecycle(self):
+        import contextlib
+        import io
+        import json
+        import tempfile
+        module = m.module('experimental_profile_report', m.HERE / 'experimental-envelope-profile.py')
+        with tempfile.TemporaryDirectory() as work:
+            note = Path(work) / 'note'
+            lines = ['fixed ' + json.dumps({'schema':'experimental-envelope-admission-case/v1',
+                     'case':'test-' + str(i), 'observed':'ACCEPT','control':'server-dry-run','matched':True})
+                     for i in range(25)]
+            lines.append('fixed ' + json.dumps({'schema':'evidence-lifecycle-summary/v1',
+                         'mode':'development','retained':False,'cleanupStatus':0}))
+            lines.append('fixed Development checks ' + json.dumps({'status':'ERROR','completed':['one'] * 80,
+                                                                   'stopped':['actual-stage']}))
+            lines.append('node Development checks ' + json.dumps({'status':'PASS','completed':[],'stopped':[]}))
+            note.write_text('\n'.join(lines))
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                module.report_ci(note, ['fixed'])
+        messages = output.getvalue().splitlines()
+        groups = [json.loads(msg.split('fixed::')[1]) for msg in messages]
+        self.assertLess(len(messages), 10)
+        self.assertTrue(all(len(msg.encode()) < 4096 for msg in messages))
+        self.assertEqual(sum(len(group.get('cases',{})) for group in groups),25)
+        self.assertFalse(groups[0]['evidence-lifecycle-summary']['retained'])
+        self.assertEqual(groups[0]['stopped'],['actual-stage'])
+        self.assertEqual(groups[0]['lastCompleted'],['one'])
