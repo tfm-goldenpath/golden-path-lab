@@ -231,11 +231,43 @@ def check_pod(pod, log):
 
 
 def fetch_verified(url, digest, path):
-    run('curl', '--fail', '--silent', '--show-error', '--location', '--proto', '=https', '--proto-redir', '=https',
-        '--max-filesize', '4194304', '--max-time', '45', '--retry', '2', '--output', path, url, timeout=150)
-    data = path.read_bytes()
-    require(hashlib.sha256(data).hexdigest() == digest, f'checksum mismatch for {path.name}')
-    return data
+    # All callers pass fixed release components in this delivery's private scratch.
+    # Three GETs of at most 40 seconds, with 1s/2s backoff. Each uses a fresh
+    # file. The installer only sees a complete HTTP 200 response with the pin.
+    component = path.name
+    require(component in {'policy-controller-0.10.8.tgz','sigstore-trusted-root.json',
+                          *(filename for filename, _ in CRDS.values()),
+                          *(filename for filename, _ in RBAC.values())}, 'unknown release component')
+    for attempt in range(1, 4):
+        with tempfile.NamedTemporaryFile(dir=path.parent) as body:
+            cmd = ['curl', '--disable', '--fail', '--silent', '--show-error', '--location', '--max-redirs', '5',
+                   '--proto', '=https', '--proto-redir', '=https', '--connect-timeout', '8', '--max-time', '40',
+                   '--max-filesize', '4194304', '--write-out', '%{http_code}', '--output', body.name, url]
+            try:
+                reply = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=45)
+                code = reply.returncode if reply.returncode >= 0 else 128 - reply.returncode
+                http = int(reply.stdout) if re.fullmatch(rb'[0-5][0-9]{2}', reply.stdout) else None
+            except subprocess.TimeoutExpired:
+                code, http = 124, None
+            verified = code == 0 and http == 200
+            if verified:
+                data = body.read()
+                result = 'verified' if hashlib.sha256(data).hexdigest() == digest else 'checksum-mismatch'
+            else:
+                # A transfer timeout/refusal or truncated body can precede a
+                # final HTTP response. A 403/404 or certificate error is final.
+                http_transient = code == 22 and http is not None and (http in (408, 429) or 500 <= http < 600)
+                transport_transient = code in (7, 18, 28, 52, 56, 124) and (http in (None, 0) or 200 <= http < 400)
+                result = 'retry' if attempt < 3 and (http_transient or transport_transient) else 'failed'
+        report = {'component':component, 'attempt':attempt, 'exit':code, 'http':http, 'result':result}
+        print('Experimental download ' + json.dumps(report, separators=(',',':')), file=sys.stderr, flush=True)
+        if result == 'verified':
+            with path.open('xb') as destination:
+                destination.write(data)
+            return data
+        if result != 'retry':
+            raise RuntimeError(f'{component} GET attempt={attempt} exit={code} HTTP={http} {result}')
+        time.sleep(attempt)
 
 
 def chart_without_legacy_crds(original, destination):

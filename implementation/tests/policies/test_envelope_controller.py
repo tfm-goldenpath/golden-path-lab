@@ -81,6 +81,50 @@ class EnvelopeControllerTests(unittest.TestCase):
             backend.run(*cmd,timeout=5)
         self.assertEqual(str(raised.exception),'kubectl-patch exit=124 timed out after 5s')
 
+    def test_official_download_retries_only_observed_transient_outcomes(self):
+        data = b'official pinned fixture'
+        digest = backend.hashlib.sha256(data).hexdigest()
+        component = 'sigstore-trusted-root.json'
+        cases = [
+            ([(22,503),(22,429),(0,200)], True, ['retry','retry','verified']),
+            ([(7,0),(28,0),(0,200)], True, ['retry','retry','verified']),
+            ([(22,504)] * 3, False, ['retry','retry','failed']),
+            ([(22,403)], False, ['failed']), ([(22,404)], False, ['failed']),
+            ([(60,0)], False, ['failed']), ([(0,206)], False, ['failed']),
+            ([(0,200)], False, ['checksum-mismatch'])]
+        for replies, success, outcomes in cases:
+            with self.subTest(replies=replies, outcomes=outcomes), tempfile.TemporaryDirectory() as work:
+                destination = Path(work)/component
+                attempts = iter(replies)
+                def respond(command, **kwargs):
+                    self.assertEqual(command[0:2], ['curl','--disable'])
+                    self.assertEqual(command[-1], backend.ROOT_URL)
+                    self.assertNotIn('--retry', command)
+                    body = Path(command[command.index('--output')+1])
+                    code, http = next(attempts)
+                    body.write_bytes(data if not code and outcomes[-1] != 'checksum-mismatch' else b'partial')
+                    return subprocess.CompletedProcess(command, code, f'{http:03d}'.encode(),
+                                                       b'untrusted token ::warning::payload')
+                with patch.object(backend.subprocess,'run',side_effect=respond) as run, \
+                        patch.object(backend.time,'sleep') as delay, \
+                        patch.object(backend.sys,'stderr', new_callable=io.StringIO) as log:
+                    if success:
+                        self.assertEqual(backend.fetch_verified(backend.ROOT_URL,digest,destination),data)
+                        self.assertEqual(destination.read_bytes(),data)
+                    else:
+                        with self.assertRaises((ValueError,RuntimeError)):
+                            backend.fetch_verified(backend.ROOT_URL,digest,destination)
+                        self.assertFalse(destination.exists())
+                self.assertEqual(run.call_count,len(replies))
+                self.assertEqual(delay.call_count,len(replies)-1)
+                rows = [json.loads(line.removeprefix('Experimental download ')) for line in log.getvalue().splitlines()]
+                self.assertEqual([r['result'] for r in rows],outcomes)
+                self.assertEqual([r['attempt'] for r in rows],list(range(1,len(replies)+1)))
+                self.assertEqual([(r['exit'],r['http']) for r in rows],replies)
+                self.assertTrue(all(r['component']==component for r in rows))
+                self.assertNotIn('warning',log.getvalue())
+                self.assertNotIn('untrusted',log.getvalue())
+
     def test_only_the_two_unconditional_chart_templates_are_excluded(self):
         members = {'templates/crds/clusterimagepolicy.yaml': b'old cip',
                    'templates/crds/trustroots.yaml': b'old roots',
