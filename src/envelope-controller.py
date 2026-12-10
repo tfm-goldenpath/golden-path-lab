@@ -190,7 +190,7 @@ class Cluster:
                 and view(original) == expected, 'kubeconfig does not match the live owned kind node')
         self.kubectl = ['kubectl', '--kubeconfig', self.config, '--context', context, '--request-timeout=60s']
         self.helm = ['helm', '--kubeconfig', self.config, '--kube-context', context, '--namespace', SYSTEM]
-        nodes = self.get('nodes')['items']
+        nodes = self.list_items('nodes')
         require(len(nodes) == 1 and nodes[0]['metadata']['name'] == node and
                 nodes[0]['status']['nodeInfo']['kubeletVersion'] == 'v1.35.8' and
                 nodes[0]['status']['nodeInfo']['architecture'] == 'amd64' and
@@ -203,6 +203,13 @@ class Cluster:
     def get(self, *args):
         raw = self.k('get', *args, '--ignore-not-found', '-o', 'json')
         return json.loads(raw) if raw.strip() else None
+
+    def list_items(self, *args):
+        # kubectl suppresses even an empty List with --ignore-not-found. A
+        # successful, explicit API list is required to prove there are no CRs.
+        result = json.loads(self.k('get', *args, '-o', 'json'))
+        require(isinstance(result.get('items'), list), 'expected a Kubernetes object list')
+        return result['items']
 
     def install(self):
         registry = json.loads(run('docker', 'inspect', '--type', 'container', self.state['registry']))[0]
@@ -279,7 +286,7 @@ class Cluster:
         binding = self.get('clusterrolebinding', ROLE)
         require(binding['roleRef']['name'] == ROLE and binding['subjects'] == [{'kind': 'ServiceAccount', 'name': ROLE,
                 'namespace': SYSTEM}], 'unexpected controller RBAC binding')
-        pods = self.get('pods', '-n', SYSTEM, '-l', 'app.kubernetes.io/instance=' + RELEASE)['items']
+        pods = self.list_items('pods', '-n', SYSTEM, '-l', 'app.kubernetes.io/instance=' + RELEASE)
         require(len(pods) == 1, 'expected one verified controller replica')
         pod = pods[0]
         log = self.k('logs', '-n', SYSTEM, pod['metadata']['name'], '--limit-bytes=350000').decode(errors='replace')
@@ -298,7 +305,7 @@ class Cluster:
             value = self.get('crd', crd)
             if value:
                 require(value['metadata']['labels'].get(OWNER) == self.run_id, 'refusing foreign CRD')
-                require(not self.get(crd)['items'], 'remove the run-owned policy/trust instances before retiring the CRD')
+                require(not self.list_items(crd), 'remove the run-owned policy/trust instances before retiring the CRD')
                 owned_crds.append(crd)
         releases = json.loads(run(*self.helm, 'list', '--filter', '^' + RELEASE + '$', '-o', 'json')) if ns else []
         for kind, name in HELM_CLUSTER_OBJECTS:

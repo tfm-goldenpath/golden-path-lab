@@ -103,13 +103,24 @@ class EnvelopeControllerTests(unittest.TestCase):
         self.assertIn({'key': 'kubernetes.io/metadata.name', 'operator': 'NotIn', 'values': [backend.WORKLOAD]},
                       backend.selector(True)['matchExpressions'])
 
+    def test_empty_crd_inventory_must_come_from_successful_list(self):
+        instance = backend.Cluster.__new__(backend.Cluster)
+        instance.k = Mock(return_value=b'{"kind":"List","items":[]}')
+        self.assertEqual(instance.list_items('clusterimagepolicies.policy.sigstore.dev'), [])
+        instance.k.assert_called_once_with('get', 'clusterimagepolicies.policy.sigstore.dev', '-o', 'json')
+        for invalid in (b'', b'{}', b'{"items":null}'):
+            instance.k.return_value = invalid
+            with self.assertRaises(ValueError):
+                instance.list_items('clusterimagepolicies.policy.sigstore.dev')
+
     def test_foreign_namespace_or_claimed_crd_stops_before_delete(self):
         instance = backend.Cluster.__new__(backend.Cluster)
         instance.run_id = self.run_id
         instance.k = Mock()
+        instance.list_items = Mock(return_value=[{'metadata': {'name': 'existing'}}])
         for objects in ([{'metadata': {'labels': {backend.OWNER: 'another'}}}],
                         [None, {'metadata': {'labels': {backend.OWNER: 'another'}}}],
-                        [None, {'metadata': {'labels': {backend.OWNER: self.run_id}}}, {'items': [{'metadata': {'name': 'existing'}}]}]):
+                        [None, {'metadata': {'labels': {backend.OWNER: self.run_id}}}]):
             instance.get = Mock(side_effect=objects)
             with self.assertRaises(ValueError), patch.object(backend, 'run') as command:
                 instance.remove()
