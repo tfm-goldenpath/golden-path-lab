@@ -200,7 +200,7 @@ class Matrix:
     def file(self, name):
         return json.loads((self.state / name).read_bytes())
 
-    def k(self, *args, actor=False, workload=False, obj=None):
+    def k(self, *args, actor=False, workload=False, obj=None, timeout=40):
         cmd = ['kubectl', '--kubeconfig', self.kube, '--context', 'kind-' + self.cluster, '--request-timeout=30s']
         if actor and workload:
             raise ValueError('Ambiguous admission identity')
@@ -211,7 +211,7 @@ class Matrix:
                     '--as-group=system:serviceaccounts', '--as-group=system:serviceaccounts:' + NAMESPACE]
         try:
             return subprocess.run(cmd + list(args), input=json.dumps(obj) if obj is not None else None,
-                                  text=True, capture_output=True, timeout=40)
+                                  text=True, capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired:
             return subprocess.CompletedProcess(cmd, 124, '', 'Client timed out waiting for apiserver')
 
@@ -273,8 +273,8 @@ class Matrix:
         return {'apiVersion':'v1', 'kind':'Pod', 'metadata':{'name':name, 'namespace':NAMESPACE},
                 'spec':copy.deepcopy(self.template['spec']['template']['spec'])}
 
-    def create(self, obj, actor=True):
-        return self.k('create', '--dry-run=server', '-f', '-', '-o','json', actor=actor, obj=obj)
+    def create(self, obj, actor=True, timeout=40):
+        return self.k('create', '--dry-run=server', '-f', '-', '-o','json', actor=actor, obj=obj, timeout=timeout)
 
     def record(self, case, expected, observed, control, detail=''):
         if case in self.rows or observed not in (ACCEPT, REJECT, ERROR, PENDING, 'CONFIGURATION_ERROR'):

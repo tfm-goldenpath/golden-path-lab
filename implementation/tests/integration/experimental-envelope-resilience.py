@@ -104,31 +104,76 @@ def wait_replicas(matrix, original, expected):
     raise TimeoutError('Timed out waiting for the owned controller and its ready endpoints')
 
 
-def probe(matrix, name):
-    return matrix.create(matrix.pod('gp-' + name))
+def probe(matrix, name, timeout=40):
+    return matrix.create(matrix.pod('gp-' + name), timeout=timeout)
+
+
+def restored_decision(matrix, result, service):
+    if not result.returncode:
+        return 'ACCEPT', 'restricted-actor/admission'
+    text = result.stderr
+    # A webhook may return a denial on a registry transport failure. Require
+    # the selected policy and its compliance oracle for a semantic rejection.
+    if (text.count('admission webhook "' + matrix.webhook + '" denied the request:') == 1
+            and re.findall(r'failed policy: ([a-z0-9.-]+)', text) == [matrix.cip['metadata']['name']]
+            and re.search(r'failed evaluating rego policy for type [\w-]+: policy is not compliant', text)
+            and not re.search(r'failed calling|timeout|connection refused|x509:', text, re.I)):
+        return 'POLICY_REJECTED', matrix.webhook
+    if (service and not re.search(r'denied (?:the )?request', text, re.I)
+            and endpoint_failure(text, matrix.webhook, service)):
+        return 'INTEGRATION_ERROR', 'apiserver/webhook-endpoints'
+    return 'INTEGRATION_ERROR', 'unattributed'
+
+
+def restored_socket_refused(matrix, result, service):
+    # b035f448 reached Ready replicas/endpoints then hit one refused TCP dial
+    # from the API server to this exact verified Service. Unknown wrappers,
+    # other sockets, certificates and denials are never retried.
+    text = result.stderr.strip()
+    prefix = r'(?:Error from server \(InternalError\): (?:error when creating "STDIN": )?Internal error occurred: )?'
+    hook = re.escape(matrix.webhook)
+    host = re.escape('webhook.' + CONTROLLER_NS + '.svc')
+    for addr in service['spec'].get('clusterIPs') or [service['spec']['clusterIP']]:
+        for port in service['spec']['ports']:
+            if port.get('protocol', 'TCP') == 'TCP':
+                socket = re.escape(str(addr) + ':' + str(port['port']))
+                pattern = (prefix + rf'failed calling webhook "{hook}": (?:failed to call webhook: )?'
+                           + rf'Post "https://{host}:{port["port"]}/[^"\s]+": dial tcp {socket}: connect: connection refused')
+                if re.fullmatch(pattern, text):
+                    return True
+    return False
 
 
 def after_restore(matrix, case, service=None):
     started = time.monotonic()
-    result = probe(matrix, case)
-    elapsed = round((time.monotonic() - started) * 1000)
-    observed, control = 'ACCEPT', 'restricted-actor/admission'
-    if result.returncode:
-        observed, control = 'INTEGRATION_ERROR', 'unattributed'
-        text = result.stderr
-        # A denial can include a registry transport error. Only attribute a
-        # semantic denial to the exact selected policy and its compliance oracle.
-        policy = matrix.cip['metadata']['name']
-        if (text.count('admission webhook "' + matrix.webhook + '" denied the request:') == 1
-                and re.findall(r'failed policy: ([a-z0-9.-]+)', text) == [policy]
-                and re.search(r'failed evaluating rego policy for type [\w-]+: policy is not compliant', text)
-                and not re.search(r'failed calling|timeout|connection refused|x509:', text, re.I)):
-            observed, control = 'POLICY_REJECTED', matrix.webhook
-        elif ('denied the request' not in text and 'denied request' not in text and service
-              and endpoint_failure(text, matrix.webhook, service)):
-            control = 'apiserver/webhook-endpoints'
-    detail = (f'phase=recovery operation=Pod CREATE server-dry-run attempt=1 exit={result.returncode} '
-              f'elapsedMs={elapsed} ' + (matrix.diagnostic(result) if result.returncode else 'accepted'))
+    bounded = case == 'controller-restored' and service is not None
+    deadline = started + (12 if bounded else 40)
+    for attempt in range(1, 5):
+        before = time.monotonic()
+        result = probe(matrix, case, timeout=max(0.001, deadline - before))
+        now = time.monotonic()
+        elapsed = round((now - started) * 1000)
+        observed, control = restored_decision(matrix, result, service)
+        cause = matrix.diagnostic(result) if result.returncode else 'accepted'
+        detail = (f'phase=recovery operation=Pod CREATE server-dry-run attempt={attempt} exit={result.returncode} '
+                  f'elapsedMs={elapsed} ' + cause)
+        print(json.dumps({'schema':'experimental-envelope-recovery-attempt/v1', 'case':case,
+                          'observed':observed, 'control':control, 'attempt':attempt, 'exit':result.returncode,
+                          'durationMs':round((now - before) * 1000), 'totalMs':elapsed, 'cause':cause},
+                         separators=(',',':')), flush=True)
+        if bounded and now > deadline and not result.returncode:
+            matrix.record(case, 'ACCEPT', 'INTEGRATION_ERROR', 'recovery-deadline',
+                          detail + ' outside 12-second recovery budget')
+            raise RuntimeError(case + ' accepted outside 12-second recovery budget')
+        delay = 2 ** (attempt - 1)
+        if not (bounded and result.returncode == 1 and control == 'apiserver/webhook-endpoints'
+                and attempt < 4 and now + delay < deadline and restored_socket_refused(matrix, result, service)):
+            break
+        time.sleep(delay)
+        if time.monotonic() >= deadline:
+            break
+    if attempt > 1 and observed == 'ACCEPT':
+        detail += ' after initial connection refusal'
     matrix.record(case, 'ACCEPT', observed, control, detail)
     if result.returncode:
         raise RuntimeError(case + ' ' + detail)

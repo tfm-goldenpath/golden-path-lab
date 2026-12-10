@@ -127,6 +127,35 @@ def install_observation(line):
         return None
 
 
+def blocking_analysis(line):
+    """Project only Trivy fields used to diagnose this run-owned blocking decision."""
+    def field(value, pattern):
+        return value if isinstance(value, str) and re.fullmatch(pattern, value) else None
+
+    try:
+        data = json.loads(line.removeprefix('Development analysis '))
+        if (data.get('scanner') != 'trivy' or data.get('status') != 'BLOCKED' or
+                type(data.get('count')) is not int or not 1 <= data['count'] < 10**8 or
+                type(data.get('truncated')) is not bool or not isinstance(data.get('findings'), list)):
+            return None
+        rows = []
+        for row in data['findings'][:6]:
+            if not isinstance(row, dict) or row.get('severity') not in ('HIGH', 'CRITICAL'):
+                continue
+            version = r'[0-9][A-Za-z0-9._+~:-]{0,39}(?:, ?[0-9][A-Za-z0-9._+~:-]{0,39})?'
+            source = r'[a-z][a-z0-9.-]{0,31}'
+            rows.append({'id':field(row.get('id'), r'(?:CVE-[0-9]{4}-[0-9]{4,12}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})'),
+                         'package':field(row.get('package'), r'[A-Za-z0-9][A-Za-z0-9_.+-]{0,62}(?::[A-Za-z0-9][A-Za-z0-9_.+-]{0,62})?'),
+                         'severity':row['severity'], 'installed':field(row.get('installed'),version),
+                         'fixed':field(row.get('fixed'),version), 'ecosystem':field(row.get('ecosystem'),source),
+                         'advisorySource':field(row.get('advisorySource'),source),
+                         'severitySource':field(row.get('severitySource'),source)})
+        return {'scanner':'trivy', 'status':'BLOCKED', 'count':data['count'],
+                'truncated':data['truncated'] or len(data['findings']) > 6, 'findings':rows}
+    except (ValueError, AttributeError):
+        return None
+
+
 def public_diagnostic(line):
     """Publish transport status and controlled harness messages, never arbitrary tool output."""
     plain = re.sub(r'^#[0-9]+ [0-9.]+ ', '', line)
@@ -136,8 +165,11 @@ def public_diagnostic(line):
     if command:
         return f'INTEGRATION_ERROR: {command[1]} exit={command[2]} ' + safe_cause(command[3])
     if line.startswith('Development analysis '):
-        result = json.loads(line.removeprefix('Development analysis '))
-        if result.get('status') in ('PASS', 'ERROR', 'FAIL') and isinstance(result.get('count'), int):
+        try:
+            result = json.loads(line.removeprefix('Development analysis '))
+        except ValueError:
+            return 'invalid development analysis summary'
+        if isinstance(result, dict) and result.get('status') in ('PASS', 'BLOCKED') and type(result.get('count')) is int and 0 <= result['count'] < 10**8:
             return f"Development analysis {result['status']}, count={result['count']}"
     attempt = re.search(r'Java APT snapshot ([0-9]{8}T[0-9]{6}Z) noble-security/main amd64 acquisition ([12])/2$', line)
     if attempt:
@@ -185,12 +217,30 @@ def report_ci(note, selected=None):
             group['stopped'] = result['stopped']
             group['lastCompleted'] = result['completed'][-1:] if result['completed'] else []
             continue
+        if line.startswith('Experimental download '):
+            item = json.loads(line.removeprefix('Experimental download '))
+            components = ('policy-controller-0.10.8.tgz', '300-clusterimagepolicy.yaml', '300-trustroot.yaml',
+                          '200-clusterrole.yaml', '200-role.yaml', 'sigstore-trusted-root.json')
+            if (item.get('component') in components and item.get('result') in
+                    ('retry', 'failed', 'verified', 'checksum-mismatch') and item.get('attempt') in (1, 2, 3)
+                    and type(item.get('exit')) is int and 0 <= item['exit'] <= 255
+                    and (item.get('http') is None or type(item['http']) is int and 0 <= item['http'] <= 599)
+                    and 'http' in item):
+                records = group.setdefault('downloads', {}).setdefault(item['component'], [])
+                if len(records) < 3:
+                    records.append({k: item[k] for k in ('attempt', 'exit', 'http', 'result')})
+            continue
         if line.startswith('Experimental admission '):
             record = install_observation(line)
             if record and (record['operation'] in ('native-readiness-negative', 'authorized-readiness-positive')
                            or record['exit'] != 0):
                 group.setdefault('installation', {})[record['operation']] = record
             continue
+        if line.startswith('Development analysis '):
+            projection = blocking_analysis(line)
+            if projection is not None:
+                group['blockingAnalysis'] = projection
+                continue
         if not line.startswith('{'):
             safe = public_diagnostic(line)
             if safe.startswith('Java APT diagnostic '):
@@ -202,7 +252,9 @@ def report_ci(note, selected=None):
             continue
         doc = json.loads(line)
         schema = doc.get('schema')
-        if schema == 'experimental-envelope-admission-case/v1':
+        if schema == 'experimental-envelope-recovery-attempt/v1':
+            group.setdefault('attempts', []).append(doc)
+        elif schema == 'experimental-envelope-admission-case/v1':
             group['cases'][doc['case']] = [doc['observed'], doc['control']]
             if doc.get('detail', '').startswith('phase=recovery '):
                 group.setdefault('recovery', {})[doc['case']] = doc['detail'][:280]
@@ -228,7 +280,9 @@ def report_ci(note, selected=None):
         cases = group.pop('cases')
         diagnostics = group.pop('diagnostics')
         recovery = group.pop('recovery', {})
-        for section in ('installation', 'apt'):
+        if 'blockingAnalysis' in group:
+            notice(name, 'blockingAnalysis', group.pop('blockingAnalysis'))
+        for section in ('installation', 'apt', 'attempts', 'downloads'):
             if section in group:
                 notice(name, section, {'observations': group.pop(section)})
         group.pop('profile')

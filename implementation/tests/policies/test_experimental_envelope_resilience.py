@@ -91,11 +91,53 @@ class ResilienceTests(unittest.TestCase):
                 with patch.object(resilience, 'probe', return_value=result(7, message)) as call:
                     with self.assertRaisesRegex(RuntimeError,'controller-restored'):
                         resilience.after_restore(matrix, 'controller-restored', service)
-                call.assert_called_once_with(matrix,'controller-restored')
+                self.assertEqual(call.call_count, 1)
+                self.assertEqual(call.call_args.args, (matrix, 'controller-restored'))
                 row = matrix.record.call_args.args
                 self.assertEqual(row[:4],('controller-restored','ACCEPT',observed,control))
                 for detail in ('phase=recovery', 'Pod CREATE', 'exit=7', 'attempt=1', 'elapsedMs=', cause):
                     self.assertIn(detail, row[4])
+
+    def test_only_exact_restored_socket_refusal_can_recover_and_preserves_every_attempt(self):
+        import contextlib
+        import io
+        service = {'spec':{'clusterIP':'10.96.5.2','ports':[{'port':443}]}}
+        refusal = ('Error from server (InternalError): error when creating "STDIN": Internal error occurred: '
+                   'failed calling webhook "policy.sigstore.dev": failed to call webhook: '
+                   'Post "https://webhook.gp-envelope-system.svc:443/validate?timeout=10s": '
+                   'dial tcp 10.96.5.2:443: connect: connection refused')
+        matrix = Mock(webhook='policy.sigstore.dev')
+        matrix.cip = {'metadata':{'name':'gp-envelope-a'}}
+        matrix.diagnostic = resilience.short_diagnostic
+        for stderr in (refusal.replace('10.96.5.2','10.96.5.3'), refusal+' unrelated', refusal+' x509'):
+            self.assertFalse(resilience.restored_socket_refused(matrix, result(1,stderr), service))
+        trace = io.StringIO()
+        with patch.object(resilience, 'probe', side_effect=[result(1,refusal), result(0,'')]) as call, \
+                patch.object(resilience.time, 'sleep') as pause, contextlib.redirect_stdout(trace):
+            resilience.after_restore(matrix, 'controller-restored', service)
+        pause.assert_called_once_with(1)
+        self.assertEqual(call.call_count, 2)
+        records = [json.loads(line) for line in trace.getvalue().splitlines()]
+        self.assertEqual([(r['attempt'],r['exit'],r['observed']) for r in records],
+                         [(1,1,'INTEGRATION_ERROR'),(2,0,'ACCEPT')])
+        self.assertIn('connection refused',records[0]['cause'])
+        self.assertIn('after initial connection refusal', matrix.record.call_args.args[-1])
+        with patch.object(resilience, 'probe', return_value=result(1,refusal)) as call, \
+                patch.object(resilience.time,'sleep'), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(RuntimeError):
+                resilience.after_restore(matrix, 'controller-restored', service)
+            self.assertEqual(call.call_count, 4)
+
+    def test_late_acceptance_is_recorded_outside_the_recovery_budget(self):
+        import contextlib
+        import io
+        matrix = Mock()
+        with patch.object(resilience, 'probe', return_value=result(0,'')), \
+                patch.object(resilience.time, 'monotonic', side_effect=[10, 10, 23]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(RuntimeError,'outside 12-second'):
+                resilience.after_restore(matrix, 'controller-restored', {'spec':{}})
+        self.assertEqual(matrix.record.call_args.args[2:4], ('INTEGRATION_ERROR','recovery-deadline'))
 
     def test_outage_requires_named_hook_and_verified_service_socket(self):
         service = {'spec':{'clusterIP':'10.96.5.2', 'ports':[{'port':443}]}}

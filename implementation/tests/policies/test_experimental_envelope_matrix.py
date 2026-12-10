@@ -181,6 +181,32 @@ class NoticeTests(unittest.TestCase):
         raw['operation'] = 'private'
         self.assertIsNone(module.install_observation('Experimental admission ' + json.dumps(raw)))
 
+    def test_rejected_scan_retains_only_bounded_public_findings_and_original_exit(self):
+        import tempfile
+        module = m.module('experimental_profile_report', m.HERE / 'experimental-envelope-profile.py')
+        row = {'id':'CVE-2026-123456', 'package':'org.example:artifact', 'installed':'1.2.3',
+               'fixed':'1.3.0', 'severity':'CRITICAL', 'ecosystem':'jar', 'advisorySource':'ghsa',
+               'severitySource':'nvd', 'Description':'PRIVATE_TOKEN', 'URL':'https://user:PRIVATE_TOKEN@host'}
+        bad = {**row, 'id':'::error::PRIVATE_TOKEN', 'package':'https://user@host/PRIVATE_TOKEN',
+               'fixed':'1.2\n::warning::PRIVATE_TOKEN', 'advisorySource':'https://github.com/token/PRIVATE_TOKEN'}
+        data = {'scanner':'trivy', 'status':'BLOCKED', 'count':8, 'truncated':True, 'findings':[row, bad] + [row]*6}
+        with tempfile.TemporaryDirectory() as work:
+            note = Path(work) / 'note'
+            lifecycle = {'schema':'evidence-lifecycle-summary/v1', 'functionalExitStatus':1, 'cleanupStatus':0, 'retained':False}
+            note.write_text('java Development analysis ' + json.dumps(data) + '\njava ' + json.dumps(lifecycle))
+            output = io.StringIO()
+            with redirect_stdout(output):
+                module.report_ci(note, ['java'])
+        self.assertNotIn('PRIVATE_TOKEN', output.getvalue())
+        notices = [json.loads(msg.split('java::')[1]) for msg in output.getvalue().splitlines()]
+        summary = next(n for n in notices if n['section']=='blockingAnalysis')
+        self.assertEqual((summary['status'], summary['count'], len(summary['findings']), summary['truncated']),('BLOCKED',8,6,True))
+        self.assertEqual(summary['findings'][0]['advisorySource'],'ghsa')
+        self.assertEqual(summary['findings'][0]['severitySource'],'nvd')
+        self.assertIsNone(summary['findings'][1]['id'])
+        self.assertIsNone(summary['findings'][1]['fixed'])
+        self.assertEqual(next(n for n in notices if n['section']=='outcome')['evidence-lifecycle-summary']['functionalExitStatus'],1)
+
     def test_many_cases_leave_room_for_lifecycle(self):
         import contextlib
         import io
