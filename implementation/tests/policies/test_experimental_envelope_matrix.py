@@ -207,12 +207,77 @@ class NoticeTests(unittest.TestCase):
         self.assertIsNone(summary['findings'][1]['fixed'])
         self.assertEqual(next(n for n in notices if n['section']=='outcome')['evidence-lifecycle-summary']['functionalExitStatus'],1)
 
+    def test_java_test_projection_preserves_safe_classifications(self):
+        module = m.module('profile_java_projection', m.HERE / 'experimental-envelope-profile.py')
+        for phase, category in (('preparation','insufficient-capacity'), ('execution','out-of-memory'),
+                                ('download','dependency-resolution'), ('tests','assertion-failure'),
+                                ('verification','invalid-report'), ('execution','unknown')):
+            with self.subTest(category=category):
+                data = {'phase':phase, 'category':category, 'reason':'::error::PRIVATE',
+                        'diagnostic':{'surefire':'verified', 'tests':3, 'assertionsFailed':1,
+                                      'truncated':True, 'coordinate':'org.example:PRIVATE:1.0'}}
+                kind, item = module.java_test_observation('Java test diagnostic '+json.dumps(data))
+                self.assertEqual((kind, item['phase'], item['category']), ('diagnostic', phase, category))
+                self.assertEqual(item['diagnostic'], {'surefire':'verified', 'tests':3, 'assertionsFailed':1,
+                                                       'truncated':True})
+        data = {'phase':'tests','category':'success','processExitCode':0,'commandExitCode':0,
+                'collection':'complete','cleanup':'complete','temporaries':'retired'}
+        for key, bad in (('commandExitCode', True), ('processExitCode', -500), ('phase', ['tests']),
+                         ('category','::warning::PRIVATE'), ('cleanup', 'closed')):
+            self.assertIsNone(module.java_test_observation('Java test summary '+json.dumps({**data, key:bad})))
+        for line in ('Java test diagnostic []', 'Java test summary {', '::error title=Java test summary::{}',
+                     'Java test diagnostic '+json.dumps({**data, 'padding':'x'*2048})):
+            self.assertIsNone(module.java_test_observation(line))
+
+    def test_java_test_failure_survives_workflow_filter_and_retirement(self):
+        import tempfile
+        module = m.module('profile_java_ci', m.HERE / 'experimental-envelope-profile.py')
+        # Execute the workflow's actual capture filter, including its limit for incidental messages.
+        workflow = (m.ROOT / '.github/workflows/experimental-envelope.yml').read_text()
+        capture = workflow.split("""awk -v note="$note" -v profile="$profile" '""", 1)[1].split("' || result=$?", 1)[0]
+        diagnostic = {'phase':'download','category':'dependency-resolution', 'reason':'::error::PRIVATE',
+                      'diagnostic':{'surefire':'missing', 'log':'examined','coordinate':'org.example:PRIVATE:1'}}
+        summary = {**diagnostic, 'processExitCode':1, 'commandExitCode':1, 'cleanup':'complete',
+                   'temporaries':'retired', 'collection':'complete'}
+        lifecycle = {'schema':'evidence-lifecycle-summary/v1', 'functionalExitStatus':1, 'cleanupStatus':0, 'retained':False}
+        lines = ['Error: PRIVATE']*45 + ['::error title=Java test summary::PRIVATE', 'Java test summary '+'x'*2050,
+                 'Java test diagnostic '+json.dumps(diagnostic), 'Java test summary '+json.dumps(summary)]
+        # Repeated cleanup or producer lines must not replace the first diagnosis or flood the notice.
+        lines.extend(['Java test summary '+json.dumps({**summary, 'category':'cleanup-failure'})]*8)
+        lines.append(json.dumps(lifecycle))
+        with tempfile.TemporaryDirectory() as work:
+            note = Path(work) / 'note'
+            subprocess.run(['awk','-v','profile=java','-v','note='+str(note),capture],
+                           input='\n'.join(lines),text=True,check=True)
+            self.assertEqual(note.read_text().count('java Java test summary'), 4)
+            output = io.StringIO()
+            with redirect_stdout(output):
+                module.report_ci(note, ['java'])
+        notices = output.getvalue().splitlines()
+        self.assertNotIn('PRIVATE', output.getvalue())
+        self.assertTrue(all(len(line.encode()) < 4096 for line in notices))
+        published = [json.loads(line.split('java::')[1]) for line in notices]
+        tests = next(r['observations'] for r in published if r['section'] == 'javaTests')
+        self.assertEqual(tests['diagnostic'], {'phase':'download','category':'dependency-resolution',
+                                               'diagnostic':{'surefire':'missing','log':'examined'}})
+        self.assertEqual(tests['summary'], {**tests['diagnostic'], 'processExitCode':1, 'commandExitCode':1,
+                                            'cleanup':'complete', 'temporaries':'retired','collection':'complete'})
+        self.assertEqual(next(r for r in published if r['section']=='outcome')['evidence-lifecycle-summary'], lifecycle)
+
     def test_projection_preserves_which_pinned_material_failed(self):
         module = m.module('profile_material_report', m.HERE / 'experimental-envelope-profile.py')
         message = 'Java APT diagnostic phase=verify-payload exit=66 cause=unexpected-deb attempt=2/2 material=glibc'
         self.assertEqual(module.public_diagnostic('#9 2.45 '+message), message)
         self.assertEqual(module.public_diagnostic('#7 0.6 Java APT verified material=apt'), 'Java APT verified material=apt')
         self.assertNotIn('private', module.public_diagnostic(message + ' private'))
+
+    def test_installer_attempt_records_the_admin_operation_and_timing(self):
+        module = m.module('profile_install_attempt', m.HERE / 'experimental-envelope-profile.py')
+        receipt = {'operation':'selected-policy-dry-run-2', 'exit':0, 'observed':'ACCEPT',
+                   'control':'admin/CIP-dry-run', 'diagnostic':'completed', 'attempt':2, 'durationMs':93, 'totalMs':1217}
+        self.assertEqual(module.install_observation('Experimental admission ' + json.dumps(receipt)), receipt)
+        receipt['totalMs'] = 'untrusted'
+        self.assertIsNone(module.install_observation('Experimental admission ' + json.dumps(receipt)))
 
     def test_many_cases_leave_room_for_lifecycle(self):
         import contextlib

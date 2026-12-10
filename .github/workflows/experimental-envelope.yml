@@ -237,6 +237,11 @@ jobs:
               result=0
               bash implementation/tests/integration/experimental-envelope-admission.sh --profile "$profile" 2>&1 |
                 awk -v note="$note" -v profile="$profile" '
+                /^Java test (summary|diagnostic) / {
+                  if (profile == "java" && length($0) <= 2048 && ++java_seen[$3] <= 4)
+                    print profile " " $0 >> note
+                  next
+                }
                 /^(#[0-9]+ [0-9.]+ )?(Java APT (snapshot|diagnostic|verified) |E: |W: Failed to fetch |Err:)|^Admission matrix (integration|primary|recovery) error:|^CI verification failed:|^Authenticated bundle content failed:|^Experimental (admission|download) |^Producer checkpoint |^(INTEGRATION_ERROR|CONFIGURATION_ERROR|POLICY_REJECTED):|^ERROR:|^Error:|^error:|^Development (checks|analysis) |^\{"schema" *: *"(experimental-envelope-|evidence-lifecycle-summary)/ {
                   if ($0 ~ /^\{"schema"/ || $0 ~ /^Development (checks|analysis) |^Experimental (admission|download) |Java APT (diagnostic|verified) / || ++n <= 36)
                     print profile " " substr($0,1,7000) >> note

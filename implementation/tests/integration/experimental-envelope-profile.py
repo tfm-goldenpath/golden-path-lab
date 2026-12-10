@@ -102,7 +102,7 @@ apt_diagnostic = re.compile(
     r'attempt=[12]/2(?: material=(?:apt|glibc))?|phase=preflight exit=127 cause=missing-tool tool=(?:apt-get|timeout|dpkg-query|sha256sum|awk))')
 install_operation = re.compile(
     r'prepare-envelopes|render-(?:selected|native)-policy|install-(?:native-policies|selected-policy)|'
-    r'wait-selected-policy-ready|opt-in-namespace|native-readiness-negative|authorized-readiness-positive|'
+    r'selected-policy-dry-run-[1-4]|wait-selected-policy-ready|opt-in-namespace|native-readiness-negative|authorized-readiness-positive|'
     r'(?:wait|inspect|validate)-gp-envelope-(?:pods|deployments|pods-ephemeralcontainers)')
 
 
@@ -119,12 +119,64 @@ def install_observation(line):
                 or not 0 <= observation['exit'] <= 255 or observation['observed'] not in
                 ('ACCEPT', 'POLICY_REJECTED', 'CONFIGURATION_ERROR', 'INTEGRATION_ERROR') or observation['control'] not in
                 ('gp-envelope-deployments', 'policy.sigstore.dev', 'apiserver/webhook-call',
-                 'restricted-actor/admission', 'unattributed')):
+                 'restricted-actor/admission', 'admin/CIP-dry-run', 'apiserver/CIP-webhook-socket', 'unattributed')):
             return None
-        return {key: observation[key] for key in ('operation', 'exit', 'observed', 'control')} | {
-            'diagnostic': safe_cause(observation['diagnostic'])}
+        record = {key: observation[key] for key in ('operation', 'exit', 'observed', 'control')}
+        record['diagnostic'] = safe_cause(observation['diagnostic'])
+        if record['operation'].startswith('selected-policy-dry-run-'):
+            if (observation.get('attempt') != int(record['operation'][-1]) or
+                    any(type(observation.get(k)) is not int or not 0 <= observation[k] <= 180000
+                        for k in ('durationMs', 'totalMs'))):
+                return None
+            record.update({k: observation[k] for k in ('attempt', 'durationMs', 'totalMs')})
+        return record
     except (ValueError, KeyError, TypeError):
         return None
+
+
+def java_test_observation(line):
+    """Project the Java adapter's classification. Subprocess and Maven text stay private."""
+    prefix = re.match(r'^Java test (summary|diagnostic) ', line)
+    if not prefix or len(line) > 2048:
+        return None
+    try:
+        data = json.loads(line[prefix.end():])
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(data, dict) or data.get('phase') not in (
+            'tests', 'execution', 'download', 'verification', 'preparation', 'collection', 'cleanup'):
+        return None
+    if data.get('category') not in (
+            'success', 'assertion-failure', 'compilation-failure', 'dependency-resolution', 'jvm-termination',
+            'unknown', 'preparation-failure', 'insufficient-capacity', 'capacity-unavailable', 'unsafe-output',
+            'out-of-memory', 'process-state-error', 'timeout', 'interrupted', 'missing-report', 'invalid-report',
+            'collection-failure', 'verification-failure', 'cleanup-failure'):
+        return None
+    item = {'phase': data['phase'], 'category': data['category']}
+    if prefix[1] == 'summary':
+        process_code = data.get('processExitCode')
+        if ('processExitCode' not in data or (process_code is not None and
+                (type(process_code) is not int or not 0 <= process_code <= 255))
+                or type(data.get('commandExitCode')) is not int or data['commandExitCode'] not in (0, 1)
+                or data.get('cleanup') not in ('not-required', 'complete', 'pending')
+                or data.get('temporaries') not in ('not-created', 'retired', 'recovery-pending')
+                or data.get('collection') not in ('not-executed', 'complete', 'failed')):
+            return None
+        item.update({k: data[k] for k in ('processExitCode', 'commandExitCode', 'collection', 'cleanup', 'temporaries')})
+    detail = data.get('diagnostic')
+    if isinstance(detail, dict):
+        signals = {}
+        for key, allowed in (('surefire', ('missing', 'invalid', 'verified')), ('log', ('examined', 'unavailable'))):
+            if detail.get(key) in allowed:
+                signals[key] = detail[key]
+        for key in ('tests', 'assertionsFailed'):
+            if type(detail.get(key)) is int and 0 <= detail[key] < 10**8:
+                signals[key] = detail[key]
+        if type(detail.get('truncated')) is bool:
+            signals['truncated'] = detail['truncated']
+        if signals:
+            item['diagnostic'] = signals
+    return prefix[1], item
 
 
 def blocking_analysis(line):
@@ -205,6 +257,12 @@ def report_ci(note, selected=None):
         if name not in groups:
             raise ValueError('Unknown profile in CI note')
         group = groups[name]
+        if line.startswith(('Java test summary ', 'Java test diagnostic ')):
+            record = java_test_observation(line) if name == 'java' else None
+            if record:
+                kind, item = record
+                group.setdefault('javaTests', {}).setdefault(kind, item)
+            continue
         if line.startswith('Producer checkpoint '):
             phase = line.removeprefix('Producer checkpoint ')
             if re.fullmatch(r'(begin|end) [A-Za-z0-9_-]+', phase):
@@ -233,7 +291,7 @@ def report_ci(note, selected=None):
         if line.startswith('Experimental admission '):
             record = install_observation(line)
             if record and (record['operation'] in ('native-readiness-negative', 'authorized-readiness-positive')
-                           or record['exit'] != 0):
+                           or record['operation'].startswith('selected-policy-dry-run-') or record['exit'] != 0):
                 group.setdefault('installation', {})[record['operation']] = record
             continue
         if line.startswith('Development analysis '):
@@ -284,7 +342,7 @@ def report_ci(note, selected=None):
         recovery = group.pop('recovery', {})
         if 'blockingAnalysis' in group:
             notice(name, 'blockingAnalysis', group.pop('blockingAnalysis'))
-        for section in ('installation', 'apt', 'attempts', 'downloads', 'availability'):
+        for section in ('installation', 'javaTests', 'apt', 'attempts', 'downloads', 'availability'):
             if section in group:
                 notice(name, section, {'observations': group.pop(section)})
         group.pop('profile')
