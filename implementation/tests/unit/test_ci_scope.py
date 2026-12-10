@@ -40,6 +40,15 @@ class ScopeTests(unittest.TestCase):
             self.assertIn('scope', block)
             self.assertIn("contains(fromJSON(needs.scope.outputs.lanes), '" + job + "')", block)
 
+    def test_each_consumer_has_its_own_actions_annotation_budget(self):
+        workflow = (script.parents[2] / '.github/workflows/experimental-envelope.yml').read_text()
+        steps = workflow.split('      - name: ')
+        for profile in ('fixed', 'node', 'java'):
+            command = '--report-ci "$note" ' + profile + '\n'
+            matches = [step for step in steps if command in step]
+            self.assertEqual(len(matches), 1)
+            self.assertEqual(matches[0].count('--report-ci'), 1)
+
     def test_unknown_mixed_and_missing_baselines_require_full_validation(self):
         for paths in ([], None, ['docs/guide.md', 'src/code.py'], ['docs/tool.py'],
                       ['.github/workflows/ci.yml'], ['unknown.md'], ['docs/EN/new-runtime-input.md']):

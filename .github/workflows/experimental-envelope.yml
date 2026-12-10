@@ -278,12 +278,18 @@ jobs:
           note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
           test -s "$note" && test ! -L "$note"
           python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" fixed
-      - name: Report independent consumers
+      - name: Report independent Node consumer
         if: always()
         run: |
           note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
           test -s "$note" && test ! -L "$note"
-          python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" node java
+          python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" node
+      - name: Report independent Java consumer
+        if: always()
+        run: |
+          note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          test -s "$note" && test ! -L "$note"
+          python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" java
       - name: Report retirement and default backend regression
         if: always()
         run: |
