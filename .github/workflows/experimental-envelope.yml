@@ -1,0 +1,70 @@
+name: Experimental envelope verification
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/experimental-envelope.yml'
+      - 'src/envelope-*.mjs'
+      - 'src/bundle-envelope.mjs'
+      - 'src/contracts.mjs'
+      - 'implementation/tests/integration/experimental-envelope-crypto.py'
+      - 'implementation/tests/integration/install-envelope-tester.sh'
+      - 'implementation/tests/integration/admission-selection-feasibility.py'
+      - 'implementation/tests/integration/kyverno-cel-capabilities.py'
+      - 'implementation/tools.lock.json'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: experimental-envelope-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  selection:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Select pinned Node and allocate temporary tools
+        id: versions
+        run: |
+          source implementation/versions.env
+          echo "node=$NODE_VERSION" >> "$GITHUB_OUTPUT"
+          work=$(mktemp -d "$RUNNER_TEMP/envelope.XXXXXXXX")
+          printf '%s.%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$work/.owner"
+          echo "ENVELOPE_WORK=$work" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ steps.versions.outputs.node }}
+          package-manager-cache: false
+      - name: Verify producer tools and official policy-controller tester
+        run: |
+          source implementation/scripts/install-security-tools.sh
+          install_download_deadline=$((SECONDS+240))
+          read -r version url digest < <(jq -r '.tools.cosign | [.version,.url,.sha256] | @tsv' implementation/tools.lock.json)
+          download cosign "$version" "$url" "$digest" "$ENVELOPE_WORK/cosign"
+          chmod 0700 "$ENVELOPE_WORK/cosign"
+          export PATH="$ENVELOPE_WORK:$PATH"
+          echo "$ENVELOPE_WORK" >> "$GITHUB_PATH"
+          npm ci --prefix implementation/tooling --ignore-scripts --no-audit --no-fund
+          bash implementation/tests/integration/install-envelope-tester.sh "$ENVELOPE_WORK/tools"
+      - name: Evaluate classic DSSE selection with an ephemeral private registry
+        run: |
+          mkdir -m 700 "$ENVELOPE_WORK/runs"
+          python3 implementation/tests/integration/experimental-envelope-crypto.py \
+            --tester "$ENVELOPE_WORK/tools/tester" --scratch-parent "$ENVELOPE_WORK/runs" --fixture synthetic
+      - name: Retire temporary tools after resource retirement
+        if: always() && env.ENVELOPE_WORK != ''
+        run: |
+          test "$(dirname "$ENVELOPE_WORK")" = "$RUNNER_TEMP"
+          test ! -L "$ENVELOPE_WORK"
+          test ! -L "$ENVELOPE_WORK/.owner"
+          test "$(cat "$ENVELOPE_WORK/.owner")" = "$GITHUB_RUN_ID.$GITHUB_RUN_ATTEMPT"
+          if [[ -d "$ENVELOPE_WORK/runs" && -n $(ls -A -- "$ENVELOPE_WORK/runs") ]]; then
+            echo '::error::The lifecycle retained a run for recovery. See its cleanup result. The hosted runner will be retired.'
+            exit 1
+          fi
+          rm -r --one-file-system -- "$ENVELOPE_WORK"
