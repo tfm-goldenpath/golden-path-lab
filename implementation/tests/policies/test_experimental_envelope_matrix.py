@@ -269,6 +269,27 @@ class NoticeTests(unittest.TestCase):
                      'Java test diagnostic '+json.dumps({**data, 'padding':'x'*2048})):
             self.assertIsNone(module.java_test_observation(line))
 
+    def test_f13_diagnostics_do_not_infer_completion_or_mix_candidates(self):
+        import tempfile
+        module = m.module('profile_f13_ci', m.HERE / 'experimental-envelope-profile.py')
+        record = {'schema':'experimental-envelope-f13/v1', 'case':'f13-ci', 'profile':'node',
+                  'digest':'sha256:' + '1' * 64, 'revision':'a' * 40, 'observed':'MISSING_RESULTS'}
+        with tempfile.TemporaryDirectory() as work:
+            note = Path(work) / 'note'
+            note.write_text('f13 ' + json.dumps(record) + '\nf13 F13 integration error: recovery transport failure\n')
+            output = io.StringIO()
+            with redirect_stdout(output):
+                module.report_ci(note, ['f13'])
+            sections = [json.loads(line.split('f13::')[1]) for line in output.getvalue().splitlines()]
+            self.assertEqual(next(r for r in sections if r['section']=='outcome')['missingObservations'],
+                             ['f13-admission', 'f13-recovery'])
+            self.assertIn('recovery transport failure', output.getvalue())
+            for bad in (record, dict(record, case='f13-recovery', digest='sha256:'+'2'*64),
+                        dict(record, case='f13-recovery', revision='c'*40)):
+                note.write_text(''.join('f13 ' + json.dumps(entry) + '\n' for entry in (record,bad)))
+                with self.assertRaises(ValueError):
+                    module.report_ci(note, ['f13'])
+
     def test_java_test_failure_survives_workflow_filter_and_retirement(self):
         import tempfile
         module = m.module('profile_java_ci', m.HERE / 'experimental-envelope-profile.py')

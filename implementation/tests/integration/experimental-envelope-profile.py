@@ -252,6 +252,8 @@ def public_diagnostic(line):
             return f'Ubuntu snapshot {source[1]} HTTP {status[1]}'
         if source:
             return f'APT fetching Ubuntu snapshot {source[1]}'
+    if re.fullmatch(r'F13 integration error: (preissuance|recovery) [a-zA-Z0-9._: ()/-]{1,140}', line):
+        return line
     if line.startswith('Admission matrix integration error: '):
         # The matrix has already projected Kubernetes details onto its allowlist.
         return line[:410]
@@ -339,6 +341,9 @@ def report_ci(note, selected=None):
             observations = group.setdefault('f13', {})
             if doc['case'] in observations:
                 raise ValueError('Duplicate F13 observation')
+            if doc.get('profile') != 'node' or any((entry['digest'], entry['revision']) != (doc['digest'], doc['revision'])
+                                                 for entry in observations.values()):
+                raise ValueError('Mixed F13 deliveries')
             observations[doc['case']] = doc
         elif schema == 'experimental-envelope-pair/v1':
             for field in ('initial', 'replacement'):

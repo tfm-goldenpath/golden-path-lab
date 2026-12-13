@@ -33,6 +33,46 @@ class ScopeTests(unittest.TestCase):
     def test_pair_driver_also_covers_the_shared_l01_step(self):
         self.assertEqual(scope.envelope_jobs(['implementation/tests/scenarios/l01.sh']), ['admission'])
 
+    def test_f13_shared_inputs_and_unclassified_changes(self):
+        for path in ('implementation/scripts/check-inventory-consistency.mjs',
+                     'implementation/tests/integration/experimental-envelope-f13.mjs',
+                     'implementation/tests/integration/experimental-envelope-f13.sh'):
+            self.assertEqual(scope.envelope_jobs(['README.md', path]), ['admission'])
+        for paths in (['future-tool'], ['future-tool', 'implementation/tests/scenarios/l01.sh'],
+                      ['.github/workflows/experimental-envelope.yml'], ['implementation/versions.env']):
+            self.assertEqual(scope.envelope_jobs(paths), list(scope.ENVELOPE_JOBS))
+        self.assertEqual(scope.envelope_jobs(['docs/EN/maintainers/immutable-envelope-authorization.md']), [])
+
+    def test_stack_uses_real_merge_parents_and_trunk_changes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            orig = os.getcwd()
+            self.addCleanup(os.chdir, orig)
+            os.chdir(tmp)
+            def git(*args):
+                return subprocess.check_output(['git', '-c', 'user.name=Fixture', '-c',
+                                                'user.email=test@example.invalid', *args], text=True).strip()
+            def commit(path):
+                Path(path).parent.mkdir(parents=True, exist_ok=True)
+                Path(path).write_text('input')
+                git('add', path)
+                git('commit', '-qm', 'fixture')
+                return git('rev-parse', 'HEAD')
+            git('init', '-q', '-b', 'main')
+            trunk = commit('README.md')
+            git('update-ref', 'refs/remotes/origin/main', trunk)
+            base = commit('src/envelope-controller.py')
+            git('switch','-q','-c','child')
+            head = commit('implementation/tests/scenarios/l01.sh')
+            git('switch','-q','main')
+            git('merge','-q','--no-ff','child','-m','synthetic')
+            tested = git('rev-parse','HEAD')
+            self.assertEqual(scope.envelope_jobs(scope.changed(base, tested)), ['admission'])
+            self.assertEqual(scope.envelope_jobs(scope.stack_paths(base, tested, head)), ['controller','admission'])
+            for args in [(head, tested, base), (trunk, tested, head), (base, head, head), (base, tested, '--help')]:
+                self.assertIsNone(scope.stack_paths(*args))
+            git('update-ref', '-d', 'refs/remotes/origin/main')
+            self.assertIsNone(scope.stack_paths(base, tested, head))
+
     def test_workflow_uses_the_plan_for_future_prs_and_manual_runs(self):
         workflow = (script.parents[2] / '.github/workflows/experimental-envelope.yml').read_text()
         self.assertIn('  workflow_dispatch:', workflow)
@@ -41,12 +81,17 @@ class ScopeTests(unittest.TestCase):
         for job in scope.ENVELOPE_JOBS:
             block = workflow.split('\n  ' + job + ':\n', 1)[1].split('    runs-on:', 1)[0]
             self.assertIn('scope', block)
+            if job != 'selection':
+                self.assertIn('!cancelled() && !failure()', block)
+                previous = scope.ENVELOPE_JOBS[scope.ENVELOPE_JOBS.index(job)-1]
+                self.assertIn("needs." + previous + ".result == 'success'", block)
+                self.assertIn("needs." + previous + ".result == 'skipped' && !contains(fromJSON(needs.scope.outputs.lanes), '" + previous + "')", block)
             self.assertIn("contains(fromJSON(needs.scope.outputs.lanes), '" + job + "')", block)
 
     def test_each_consumer_has_its_own_actions_annotation_budget(self):
         workflow = (script.parents[2] / '.github/workflows/experimental-envelope.yml').read_text()
         steps = workflow.split('      - name: ')
-        for profile in ('fixed', 'node', 'java'):
+        for profile in ('fixed', 'node', 'java', 'pair', 'f13'):
             command = '--report-ci "$note" ' + profile + '\n'
             matches = [step for step in steps if command in step]
             self.assertEqual(len(matches), 1)

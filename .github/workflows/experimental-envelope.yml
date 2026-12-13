@@ -33,10 +33,11 @@ jobs:
         id: plan
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PROFILE: ${{ inputs.profile || 'auto' }}
         run: |
           python3 implementation/tests/unit/test_ci_scope.py
-          python3 implementation/scripts/ci-scope.py "$BASE_SHA" "$GITHUB_SHA" --envelope "$PROFILE" >> "$GITHUB_OUTPUT"
+          python3 implementation/scripts/ci-scope.py "$BASE_SHA" "$GITHUB_SHA" --pr-head "$PR_HEAD" --envelope "$PROFILE" >> "$GITHUB_OUTPUT"
 
   selection:
     needs: scope
@@ -97,6 +98,7 @@ jobs:
     needs: [scope, selection]
     if: >-
       !cancelled() && !failure() && needs.scope.result == 'success' &&
+      (needs.selection.result == 'success' || (needs.selection.result == 'skipped' && !contains(fromJSON(needs.scope.outputs.lanes), 'selection'))) &&
       contains(fromJSON(needs.scope.outputs.lanes), 'producer')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -152,9 +154,11 @@ jobs:
         run: python3 implementation/tests/integration/experimental-envelope-capacity.py producer after
 
   controller:
-    needs: [scope, producer]
+    needs: [scope, selection, producer]
     if: >-
       !cancelled() && !failure() && needs.scope.result == 'success' &&
+      (needs.selection.result == 'success' || (needs.selection.result == 'skipped' && !contains(fromJSON(needs.scope.outputs.lanes), 'selection'))) &&
+      (needs.producer.result == 'success' || (needs.producer.result == 'skipped' && !contains(fromJSON(needs.scope.outputs.lanes), 'producer'))) &&
       contains(fromJSON(needs.scope.outputs.lanes), 'controller')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -201,9 +205,12 @@ jobs:
         run: python3 implementation/tests/integration/experimental-envelope-capacity.py controller after
 
   admission:
-    needs: [scope, controller]
+    needs: [scope, selection, producer, controller]
     if: >-
       !cancelled() && !failure() && needs.scope.result == 'success' &&
+      (needs.selection.result == 'success' || (needs.selection.result == 'skipped' && !contains(fromJSON(needs.scope.outputs.lanes), 'selection'))) &&
+      (needs.producer.result == 'success' || (needs.producer.result == 'skipped' && !contains(fromJSON(needs.scope.outputs.lanes), 'producer'))) &&
+      (needs.controller.result == 'success' || (needs.controller.result == 'skipped' && !contains(fromJSON(needs.scope.outputs.lanes), 'controller'))) &&
       contains(fromJSON(needs.scope.outputs.lanes), 'admission')
     runs-on: ubuntu-24.04
     timeout-minutes: 90
@@ -284,7 +291,7 @@ jobs:
           note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
           test -s "$note" && test ! -L "$note"
           python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" f13
-      - name: Report two-image preparation
+      - name: Report two-image preparation and replacement
         if: always()
         run: |
           note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt

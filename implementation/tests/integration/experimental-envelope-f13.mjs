@@ -106,7 +106,7 @@ async function observe(phase, directory, image) {
       'DELIVERY_STAGE_NOT_ESTABLISHED');
     requireObservation(!fs.existsSync(work) && !fs.existsSync(catalog), 'Incomplete preparation produced outputs');
     emit('f13-admission', 'NOT_EXECUTED', 'trusted-preparation',
-      {capacity:'NO_GO',preparation:'CONFIGURATION_ERROR',reason:'DELIVERY_STAGE_NOT_ESTABLISHED',requestSent:false});
+      {preparation:'CONFIGURATION_ERROR',reason:'DELIVERY_STAGE_NOT_ESTABLISHED',requestSent:false});
     return;
   }
   requireObservation(phase === 'recovery', 'Unknown F13 observation');
@@ -128,13 +128,20 @@ async function observe(phase, directory, image) {
     && /(^|\n)deployment\.apps\/quotes-node created(\n|$)/.test(fs.readFileSync(file('admission.log'),'utf8')),
     'Restricted initial creation and same-digest rollout not established');
   emit('f13-recovery', 'ACCEPT', 'restricted-actor/admission',
-    {authorizedExit:0,authenticatedPredicates:fullTypes,partialCatalog:'INVALID_CATALOG_IMAGE',
+    {authorizedExit:0,authenticatedPredicates:fullTypes,preissuanceAdmission:'NO_GO',partialCatalog:'INVALID_CATALOG_IMAGE',
      rollout:'PASS',deployedDigest:state.digest,http:'PASS'});
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   observe(...process.argv.slice(2)).catch(error => {
-    console.error('F13 integration error: ' + (error.message.startsWith('F13 ') ? error.message : 'observation could not be established'));
+    const phase = process.argv[2] === 'recovery' ? 'recovery' : 'preissuance';
+    // Never pass paths, command stderr, registry bodies or URLs to native notices.
+    const reason = error instanceof EnvelopeAuthorizationError ? error.category + '/' + error.reason
+      : /^(F13 |Missing same-delivery stage: |Missing live registry identity|Recovery preparation |Restricted initial creation |Incomplete preparation )/.test(error.message)
+        ? error.message : /inventory|descriptor|snapshot/i.test(error.message) ? 'inventory check failed'
+        : /fetch failed|timeout/i.test(error.message) ? 'transport failure'
+        : ['ENOENT','EACCES','ETIMEDOUT'].includes(error.code) ? error.code : 'unclassified observation error';
+    console.error('F13 integration error: ' + phase + ' ' + reason);
     process.exitCode = 1;
   });
 }
