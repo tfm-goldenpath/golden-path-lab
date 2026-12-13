@@ -2,7 +2,7 @@
 
 ## Current decisions and actions
 
-M1 merged through [#84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84), [#85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) and [#86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86). M2.1 reached **NO_GO** at the official-capability gate on 9 December 2026. Human review of the decision is pending. See the [M2.1 decision and gates](../docs/EN/maintainers/kyverno-cel-migration.md#m2-1) and the [operating modes](../docs/EN/legitimate-delivery.md#evidence-and-retirement).
+M1 merged through [#84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84), [#85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) and [#86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86). M2.1 reached **NO_GO** at the official-capability gate on 9 December 2026. Stack #91 integrated #87–90 at `46a4527`. Adoption is pending. See the [M2.1 decision and gates](../docs/EN/maintainers/kyverno-cel-migration.md#m2-1) and the [operating modes](../docs/EN/legitimate-delivery.md#evidence-and-retirement).
 
 | Item | Current status/type | Decision owner / role | Next action | Blocks | Canonical record |
 | --- | --- | --- | --- | --- | --- |
@@ -31,7 +31,9 @@ and deferred manual measurement/calibration scope are not reopened.
 
 ### Next implementation increment
 
-Review [M2.1](../docs/EN/maintainers/kyverno-cel-migration.md#m2-1) for original statement bytes. The owner separately authorized a [classic envelope implementation and compatibility trial](../docs/EN/maintainers/immutable-envelope-authorization.md#local-envelope). Review the experimental contract, observed compatibility, upstream support and adoption separately. M3 candidate finalization remains gated.
+[M2 follow-up](../docs/EN/maintainers/cloud-execution-plan.md) in dependency order: `feat/experimental-multi-image-preparation` (two verified digests), `test/experimental-l01-image-replacement` (live update), `test/experimental-f13-before-results` (CI absence, separate admission and recovery), `test/experimental-hosted-trust` (selected identity). Keep the [statement-byte NO_GO](../docs/EN/maintainers/kyverno-cel-migration.md#m2-1) separate from the [experimental envelope contract](../docs/EN/maintainers/immutable-envelope-authorization.md#local-envelope).
+
+Reserve `chore/admission-readiness` for D1/D2/D4 after joint review and only with a new decision or capability. GP-RC1 remains blocked on supported admission. Defer or request an explicit scope change. M3 preparation also requires D3/D5 and a fixed candidate. Finalization needs separate authorization. After GP-RC1 review #81 and digest reassessment on deployment/redeployment.
 
 On `417072ff` the fixed delivery recovered on the first legitimate request after complete controller loss and passed both registry and deadline recovery. A subsequent trial on `b035f448` attributed the first recovery failure to a refused connection at the owned Service, built Java from the signed snapshot and stopped at vulnerabilityPolicy. At `2773049c` the authorized request and directed rejection passed after recovery, Node passed all 13 cases and Kyverno reached HTTP. Trivy blocked Java on Ubuntu CVE-2026-136270. The pinned glibc remediation, registry fault attribution and exact reviewed outcomes are tracked in [#90](https://github.com/tfm-goldenpath/golden-path-lab/pull/90). On `c0546c75` the real Java development profile returned success on its second attempt after an earlier Maven resolution failure. See the candidate PR for the per-case observations and retirement receipts. Official support, human acceptance and default adoption remain separate gates.
 

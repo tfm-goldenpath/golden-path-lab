@@ -236,18 +236,14 @@ export function validateCatalog(catalogBytes,expectedSha256) {
 // The existing development lifecycle owns these inputs. Original bundles remain
 // canonical. The four additional envelope blobs are functional admission inputs
 // under the same supervisor; they are neither historical copies nor an archive.
-export function prepareDelivery(stateDirectory,workPrivate,output,admissionNamespace,context,{cosign='cosign'}={}) {
-  stateDirectory=path.resolve(stateDirectory);workPrivate=path.resolve(workPrivate);output=path.resolve(output);
-  ownedDirectory(stateDirectory);ownedDirectory(path.dirname(workPrivate));ownedDirectory(path.dirname(output));
-  if(fs.existsSync(workPrivate)||fs.existsSync(output)||!namespace(admissionNamespace)||!label(context)) config('FRESH_DELIVERY_PREPARATION_REQUIRED');
-  const budget={used:0}, original=name=>safeRead(path.join(stateDirectory,name),budget);
-  const state=parse(original('state.json')), lifecycle=parse(original('evidence-lifecycle.json'));
-  if(lifecycle.schema!=='evidence-lifecycle/v1'||lifecycle.mode!=='development'||lifecycle.stateDirectory!==stateDirectory
-    ||!filename(lifecycle.privateDirectory)||lifecycle.privateDirectory!==state.private||state.mode!=='local'||state.identity!=='local-development-key'
-    ||!['delivery-v1','consumer-v1'].includes(state.profile)) config('LOCAL_DEVELOPMENT_RECEIPT_REQUIRED');
-  ownedDirectory(lifecycle.privateDirectory);
-  const relative=path.relative(lifecycle.privateDirectory,workPrivate);
-  if(!relative||relative.startsWith('..'+path.sep)||relative==='..'||path.isAbsolute(relative)) config('WORK_OUTSIDE_DELIVERY_PRIVATE');
+function deliveryInputs(stateDirectory, lifecycle, budget) {
+  ownedDirectory(stateDirectory);
+  const original = name => safeRead(path.join(stateDirectory, name), budget);
+  const state = parse(original('state.json'));
+  if (state.private !== lifecycle.privateDirectory || state.mode !== 'local' ||
+      state.identity !== 'local-development-key' || !['delivery-v1','consumer-v1'].includes(state.profile)) {
+    config('LOCAL_DEVELOPMENT_RECEIPT_REQUIRED');
+  }
   const deliveryBytes=original('delivery-config.json'), delivery=parse(deliveryBytes), source=parse(original('source-inputs.json'));
   if(sha(deliveryBytes)!==state.configurationSha256||!hex(state.sourceSnapshot)||!Array.isArray(source.files)||!source.files.length
     ||sha(JSON.stringify(source.files))!==source.sha256||source.sha256!==state.sourceSnapshot) config('DELIVERY_SOURCE_OR_CONFIGURATION_MISMATCH');
@@ -274,29 +270,83 @@ export function prepareDelivery(stateDirectory,workPrivate,output,admissionNames
   try {validateDeliveryChecks(stateDirectory,state.sourceRepository,state.sourceCommit);} catch {config('DELIVERY_CHECKS_NOT_ESTABLISHED');}
   const keyBytes=original('development-public-key.pem');
   if(sha(keyBytes)!==state.trustPublicKeySha256) config('DELIVERY_AUTHORITY_MISMATCH');
-  const configuration={schema:'experimental-envelope-preparation/v1',authority:{name:'local',mode:'local-key',publicKey:path.join(stateDirectory,'development-public-key.pem'),trustedRoot:path.join(stateDirectory,'local-trusted-root.json')},
-    policyVersion:RESULTS_POLICY_VERSION,admission:{namespace:admissionNamespace,context},images:[{image,source:{repository:state.sourceRepository,commit:state.sourceCommit,snapshot:state.sourceSnapshot},producer:state.producer,
-      deliveryConfigurationSha256:state.configurationSha256,...(state.consumerBinding?{consumerBinding:state.consumerBinding}:{})}]};
+  const descriptor = {image, source:{repository:state.sourceRepository, commit:state.sourceCommit, snapshot:state.sourceSnapshot},
+    producer:state.producer, deliveryConfigurationSha256:state.configurationSha256};
+  if (state.consumerBinding) descriptor.consumerBinding = state.consumerBinding;
+  return {state, descriptor, original, stateDirectory};
+}
+
+function checkReplacement(first, second, lifecycle, admission) {
+  const a = first.state, b = second.state;
+  if (a.cluster !== 'tfm-' + lifecycle.runId || admission.context !== a.cluster ||
+      admission.namespace !== 'tfm-golden' || a.registry !== 'tfm-zot-' + lifecycle.runId ||
+      !a.ownedContainers?.[a.registry] || !a.vulnerabilityDatabase ||
+      ['cluster','registry','registryNetwork','imageRepository','sourceRepository','producer','profile',
+        'vulnerabilityDatabase','trustPublicKeySha256','ownedContainers'].some(key => !isDeepStrictEqual(a[key], b[key]))) {
+    config('REPLACEMENT_OWNER_MISMATCH');
+  }
+  if (a.digest === b.digest || a.sourceCommit === b.sourceCommit || a.sourceSnapshot === b.sourceSnapshot ||
+      a.consumerBinding?.profile !== 'node-http-consumer/v1' ||
+      !isDeepStrictEqual({...a.consumerBinding, consumerSnapshot:b.sourceSnapshot}, b.consumerBinding)) {
+    config('REPLACEMENT_REVISION_MISMATCH');
+  }
+  for (const name of ['database-identity.json','development-public-key.pem','local-trusted-root.json']) {
+    if (!first.original(name).equals(second.original(name))) config('REPLACEMENT_TRUST_OR_DATABASE_MISMATCH');
+  }
+}
+
+function deliveryAssociations(input, directory) {
+  const evidence = {};
+  for (const kind of kinds) {
+    const name = (kind === 'signature' ? 'image' : kind) + '.bundle.json';
+    const original = input.original(name);
+    const bundle = parse(original, 'POLICY_REJECTED', 'INVALID_BUNDLE');
+    // E names the exact bytes that will be published, including the newline.
+    const bytes = Buffer.from(JSON.stringify(bundle.dsseEnvelope) + '\n');
+    associate(original, bytes);
+    const envelope = path.join(directory, kind + '.envelope.json');
+    fs.writeFileSync(envelope, bytes, {flag:'wx',mode:0o600});
+    evidence[kind] = {bundle:path.join(input.stateDirectory, name), envelope};
+  }
+  return {image:input.descriptor.image, evidence};
+}
+
+export function prepareDelivery(stateDirectory,workPrivate,output,admissionNamespace,context,{cosign='cosign',replacement=false}={}) {
+  stateDirectory=path.resolve(stateDirectory);workPrivate=path.resolve(workPrivate);output=path.resolve(output);
+  ownedDirectory(stateDirectory);ownedDirectory(path.dirname(workPrivate));ownedDirectory(path.dirname(output));
+  if(fs.existsSync(workPrivate)||fs.existsSync(output)||!namespace(admissionNamespace)||!label(context)) config('FRESH_DELIVERY_PREPARATION_REQUIRED');
+  const budget = {used:0};
+  const lifecycle = parse(safeRead(path.join(stateDirectory,'evidence-lifecycle.json'), budget));
+  if(lifecycle.schema!=='evidence-lifecycle/v1'||lifecycle.mode!=='development'||lifecycle.stateDirectory!==stateDirectory
+    ||!filename(lifecycle.privateDirectory)) config('LOCAL_DEVELOPMENT_RECEIPT_REQUIRED');
+  ownedDirectory(lifecycle.privateDirectory);
+  const relative=path.relative(lifecycle.privateDirectory,workPrivate);
+  if(!relative||relative.startsWith('..'+path.sep)||relative==='..'||path.isAbsolute(relative)) config('WORK_OUTSIDE_DELIVERY_PRIVATE');
+  const inputs = [deliveryInputs(stateDirectory, lifecycle, budget)];
+  const admission = {namespace:admissionNamespace, context};
+  if (replacement) {
+    const second = deliveryInputs(path.join(stateDirectory,'replacement'), lifecycle, budget);
+    checkReplacement(inputs[0], second, lifecycle, admission);
+    inputs.push(second);
+  }
+  const configuration = {schema:'experimental-envelope-preparation/v1', authority:{name:'local',mode:'local-key',
+    publicKey:path.join(stateDirectory,'development-public-key.pem'),trustedRoot:path.join(stateDirectory,'local-trusted-root.json')},
+    policyVersion:RESULTS_POLICY_VERSION, admission, images:inputs.map(input => input.descriptor)};
   validateConfiguration(configuration);
-  const bundles=Object.fromEntries(kinds.map(kind=>[kind,original((kind==='signature'?'image':kind)+'.bundle.json')]));
   fs.mkdirSync(workPrivate,{mode:0o700});
-  const identity=ownedDirectory(workPrivate),envelopes={};
+  const identity=ownedDirectory(workPrivate);
   try {
-    const evidence={};
-    for(const kind of kinds) {
-      const bundle=parse(bundles[kind],'POLICY_REJECTED','INVALID_BUNDLE');
-      // This conversion is explicit: E covers precisely these complete serialized
-      // envelope bytes. It never substitutes a reserialized statement payload.
-      const bytes=Buffer.from(JSON.stringify(bundle.dsseEnvelope)+'\n');
-      associate(bundles[kind],bytes);
-      const envelope=path.join(workPrivate,kind+'.envelope.json');
-      fs.writeFileSync(envelope,bytes,{flag:'wx',mode:0o600});envelopes[kind]=envelope;
-      evidence[kind]={bundle:path.join(stateDirectory,(kind==='signature'?'image':kind)+'.bundle.json'),envelope};
-    }
-    const catalog=prepareEnvelopeAuthorization(Buffer.from(JSON.stringify(configuration)),{images:[{image,evidence}]},{workDirectory:workPrivate,cosign});
+    const images = inputs.map((input, index) => {
+      const directory = index ? path.join(workPrivate, 'replacement') : workPrivate;
+      if (index) fs.mkdirSync(directory, {mode:0o700});
+      return deliveryAssociations(input, directory);
+    });
+    const catalog=prepareEnvelopeAuthorization(Buffer.from(JSON.stringify(configuration)),{images},{workDirectory:workPrivate,cosign});
     const bytes=Buffer.from(JSON.stringify(catalog,null,2)+'\n');validateCatalog(bytes,sha(bytes));
+    const files = images.map(({evidence}) => Object.fromEntries(kinds.map(kind => [kind,evidence[kind].envelope])));
     fs.writeFileSync(output,bytes,{flag:'wx',mode:0o600});
-    return {status:'PREPARED',catalogSha256:sha(bytes),context,envelopes};
+    return {status:'PREPARED',catalogSha256:sha(bytes),context,envelopes:files[0],
+      ...(replacement ? {replacementEnvelopes:files[1]} : {})};
   } catch(error) {
     try {
       const current=ownedDirectory(workPrivate);

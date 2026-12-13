@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import runpy
 import signal
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -27,6 +28,9 @@ def prepare(profile, work, sha):
         return
     if origin != ORIGIN:
         raise ValueError('The engine checkout must have the canonical HTTPS origin used by consumer.mjs')
+    pair = profile == 'pair'
+    if pair:
+        profile = 'node'
     consumer = work / 'consumer'
     subprocess.run(['bash', str(ENGINE / 'bin/deliver'), 'init', str(consumer),
                     '--profile', profile + '-http-consumer/v1', '--repository',
@@ -35,6 +39,21 @@ def prepare(profile, work, sha):
     git(consumer, 'add', '--', '.')
     git(consumer, '-c', 'user.name=Local validation fixture', '-c', 'user.email=fixture@example.invalid',
         '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', 'Initialize ' + profile + ' validation fixture')
+
+    if pair:
+        # Keep I1 intact for its own final source recheck. Both trees have
+        # the same initial commit and pinned Dockerfile, configuration and engine.
+        replacement = work / 'replacement'
+        shutil.copytree(consumer, replacement)
+        source = replacement / 'service/src/server.js'
+        before = source.read_text()
+        if before.count('response.writeHead(') != 1:
+            raise ValueError('Unexpected independent Node server')
+        source.write_text(before.replace('response.writeHead(', "response.setHeader('X-Content-Type-Options', 'nosniff');\n    response.writeHead("))
+        git(replacement, '-c', 'user.name=Local validation fixture', '-c', 'user.email=fixture@example.invalid',
+            '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', 'Set explicit content sniffing protection', '--', 'service/src/server.js')
+        if git(replacement, 'rev-parse', 'HEAD^') != git(consumer, 'rev-parse', 'HEAD'):
+            raise ValueError('Expected consecutive consumer revisions')
 
 
 def java_snapshot_status(material):
@@ -247,7 +266,7 @@ def public_diagnostic(line):
 def report_ci(note, selected=None):
     """Keep each native notice below GitHub's 4096-byte check annotation limit."""
     groups = {name: {'profile':name, 'cases':{}, 'capacity':[], 'diagnostics':[]}
-              for name in ('fixed', 'node', 'java', 'retirement', 'kyverno')}
+              for name in ('fixed', 'node', 'java', 'pair', 'retirement', 'kyverno')}
     for raw in note.read_text().splitlines():
         if raw.startswith('{'):
             observation = json.loads(raw)
@@ -271,6 +290,8 @@ def report_ci(note, selected=None):
         if line.startswith('Development checks '):
             result = json.loads(line.removeprefix('Development checks '))
             # Capture the failing stage before the renderer bounds free-text diagnostics.
+            if re.fullmatch(r'sha256:[a-f0-9]{64}', result.get('imageDigest') or ''):
+                group['imageDigest'] = result['imageDigest']
             group['checkStatus'] = result['status']
             group['stopped'] = result['stopped']
             group['lastCompleted'] = result['completed'][-1:] if result['completed'] else []
@@ -310,7 +331,12 @@ def report_ci(note, selected=None):
             continue
         doc = json.loads(line)
         schema = doc.get('schema')
-        if schema == 'experimental-envelope-recovery-attempt/v1':
+        if schema == 'experimental-envelope-pair/v1':
+            for field in ('initial', 'replacement'):
+                if not re.fullmatch(r'sha256:[0-9a-f]{64}', doc[field]):
+                    raise ValueError('Invalid pair digest')
+            group['preparedImages'] = [doc['initial'], doc['replacement']]
+        elif schema == 'experimental-envelope-recovery-attempt/v1':
             group.setdefault('attempts', []).append(doc)
         elif schema == 'experimental-envelope-admission-case/v1':
             group['cases'][doc['case']] = [doc['observed'], doc['control']]
@@ -364,7 +390,7 @@ def report_ci(note, selected=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('profile', choices=('fixed', 'node', 'java'))
+    parser.add_argument('profile', choices=('fixed', 'node', 'java', 'pair'))
     profile = parser.parse_args().profile
     report = {'schema': 'experimental-envelope-profile/v1', 'profile': profile,
               'engineSha': None, 'matrixStarted': False, 'lifecycle': None}

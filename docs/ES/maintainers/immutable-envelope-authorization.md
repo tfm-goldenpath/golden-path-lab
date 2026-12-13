@@ -5,6 +5,10 @@
 
 El propietario autorizó implementar una alternativa optativa y ensayarla en Kubernetes mantenido. El [NO_GO de Kyverno 1.20 para bytes de declaración](kyverno-cel-migration.md#m2-1) conserva su alcance. Aquí la preparación confiable fija el blob OCI clásico que contiene todo el DSSE. Reempaquetar o volver a firmar puede exigir otra preparación. Cada imagen de reemplazo necesita sus cuatro asociaciones. Una declaración nueva sin seleccionar tampoco revoca la entrega preparada.
 
+El stack #91 integró el experimento en `46a4527`. En Java el [intento 1](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48607043021/job/149373323886) se detuvo por HTTP 502 y timeout de APT. El [intento 2](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48607043021/job/150004629163) llegó a HTTP en `5ad3937`. Ambos resultados pertenecen a ese árbol histórico.
+
+Ejecuta `bash implementation/tests/integration/experimental-envelope-admission.sh --profile pair` en el contenedor de desarrollo fijado. El perfil fijo liga servicio y motor a un único HEAD. El ensayo usa dos commits consecutivos del consumidor Node independiente. El segundo añade una cabecera HTTP. Se fijan motor, configuración, autoridad local y BD Trivy verificada. Cada digest pasa sus siete controles y obtiene cuatro originales firmados propios. M1 conserva ambos estados hasta la retirada. El instalador relee las dos publicaciones inmutables, instala las dos políticas exactas y espera su disponibilidad antes de habilitar cargas. Un fallo parcial detiene la instalación y preserva las etiquetas anteriores.
+
 Desde la raíz del repositorio en Linux AMD64, usa Cosign y Node fijados, las dependencias de esquema y Docker. Elige un directorio privado nuevo. La configuración confiable identifica clave pública local, raíz, fuente, imagen, contexto de admisión y namespace. Las asociaciones indican un bundle canónico y un envoltorio por requisito. La preparación comprueba firmas, sujeto, contenido y correspondencia, y devuelve el SHA-256 que consume el renderer. El administrador conserva ese valor en el contexto confiable.
 
 ```bash

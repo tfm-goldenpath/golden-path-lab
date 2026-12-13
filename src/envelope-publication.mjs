@@ -127,8 +127,9 @@ export async function publishPrepared(target, evidence, envelopes, request = fet
   return sha(manifest);
 }
 
-async function main([statePath, namespace, context]) {
-  if (!statePath || !namespace || !context || process.argv.length !== 5) throw new Error('Usage: envelope-publication.mjs STATE NAMESPACE CONTEXT');
+async function main([statePath, namespace, context, option]) {
+  const replacement = option === '--replacement';
+  if (!statePath || !namespace || !context || process.argv.length !== (replacement ? 6 : 5)) throw new Error('Usage: envelope-publication.mjs STATE NAMESPACE CONTEXT');
   const stateDir = fs.realpathSync(statePath);
   const receipt = JSON.parse(execFileSync('python3',[path.join(import.meta.dirname,'evidence-lifecycle.py'),'inspect',stateDir],{encoding:'utf8'}));
   if (process.env.GP_RUN_STATE !== stateDir || process.env.GP_RUN_ROOT !== receipt.rootDirectory
@@ -140,14 +141,26 @@ async function main([statePath, namespace, context]) {
   const containerId = state.ownedContainers?.[state.registry];
   if (!/^[a-f0-9]{64}$/.test(containerId)) throw new Error('CONFIGURATION_ERROR: missing registry ownership receipt');
   const [container] = JSON.parse(execFileSync('docker',['inspect','--type=container',containerId],{encoding:'utf8'}));
-  const target = ownedRegistry(state,receipt,container);
+  const states = [state];
+  if (replacement) states.push(readJSON(path.join(stateDir,'replacement','state.json')));
+  const targets = states.map(item => ownedRegistry(item,receipt,container));
   const catalog = path.join(stateDir,'envelope-catalog.json');
-  const preparation = prepareDelivery(stateDir,path.join(receipt.privateDirectory,'envelopes'),catalog,namespace,context);
-  const [entry] = validateCatalog(fs.readFileSync(catalog),preparation.catalogSha256).images;
-  if (entry.image !== state.imageRepository+'@'+state.digest) throw new Error('CONFIGURATION_ERROR: prepared image changed');
-  const envelopes = Object.fromEntries(Object.entries(preparation.envelopes).map(([kind,file])=>[kind,fs.readFileSync(file)]));
-  const classicManifestDigest = await publishPrepared(target,entry.evidence,envelopes);
-  console.log(JSON.stringify({image:entry.image,catalog,catalogSha256:preparation.catalogSha256,classicManifestDigest}));
+  const preparation = prepareDelivery(stateDir,path.join(receipt.privateDirectory,'envelopes'),catalog,namespace,context,{replacement});
+  const {images} = validateCatalog(fs.readFileSync(catalog),preparation.catalogSha256);
+  if (images.length !== states.length || images.some((entry,i) => entry.image !== states[i].imageRepository+'@'+states[i].digest)) {
+    throw new Error('CONFIGURATION_ERROR: prepared image changed');
+  }
+  // No installation receipt is emitted until every immutable tag reads back.
+  // A partial publication stays in this run's private registry until M1 retires it.
+  const published = [];
+  for (const [index,entry] of images.entries()) {
+    const files = index ? preparation.replacementEnvelopes : preparation.envelopes;
+    const envelopes = Object.fromEntries(Object.entries(files).map(([kind,file])=>[kind,fs.readFileSync(file)]));
+    const classicManifestDigest = await publishPrepared(targets[index],entry.evidence,envelopes);
+    published.push({image:entry.image, classicManifestDigest});
+  }
+  console.log(JSON.stringify({...published[0],catalog,catalogSha256:preparation.catalogSha256,
+    ...(replacement ? {replacement:published[1]} : {})}));
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2)).catch(error => {console.error(error.message);process.exitCode=1;});

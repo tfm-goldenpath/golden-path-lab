@@ -232,7 +232,7 @@ jobs:
               python3 implementation/tests/integration/experimental-envelope-capacity.py "$1" "$2"
             }
             status=0
-            for profile in fixed node java; do
+            for profile in pair fixed node java; do
               capacity "$profile" before >> "$note"
               result=0
               bash implementation/tests/integration/experimental-envelope-admission.sh --profile "$profile" 2>&1 |
@@ -278,6 +278,12 @@ jobs:
           note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
           test -s "$note" && test ! -L "$note"
           python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" fixed
+      - name: Report two-image preparation
+        if: always()
+        run: |
+          note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          test -s "$note" && test ! -L "$note"
+          python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" pair
       - name: Report independent Node consumer
         if: always()
         run: |

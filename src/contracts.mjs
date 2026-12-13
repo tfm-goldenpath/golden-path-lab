@@ -217,7 +217,8 @@ function deliveryRecord(command, [directory, step, status]) {
   if (process.env.GP_RUN_MODE==='development') {
     const hashOrNull=(value,length)=>typeof value==='string' && value.length===length && /^[a-f0-9]+$/.test(value) ? value : null;
     const completed=DELIVERY_STEPS.filter(name=>steps[name].status==='PASS');
-    console.log('Development checks '+JSON.stringify({status:outcome,source:hashOrNull(state.sourceCommit,40),
+    console.log('Development checks '+JSON.stringify({status:outcome,
+      imageDigest:/^sha256:[a-f0-9]{64}$/.test(state.digest) ? state.digest : null,source:hashOrNull(state.sourceCommit,40),
       engine:hashOrNull(state.profile==='consumer-v1'?state.consumerBinding?.engineCommit:state.sourceCommit,40),
       config:hashOrNull(state.configurationSha256,64),completed,stopped:running}));
   }

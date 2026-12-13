@@ -9,7 +9,7 @@ fi
 # This internal invocation is the direct child of the M1 supervisor.
 [[ $# == 3 && $1 == --delivery-child && ${GP_RUN_SUPERVISOR_PID:-} == "$PPID" &&
    ${GP_RUN_MODE:-} == development && ${GP_RUN_RECOVERY:-} == 0 ]] || {
-  echo 'Usage: experimental-envelope-admission.sh --profile fixed|node|java' >&2
+  echo 'Usage: experimental-envelope-admission.sh --profile fixed|node|java|pair' >&2
   exit 2
 }
 probe_profile=$2
@@ -19,7 +19,7 @@ probe_workspace=$3
 printf '%s\n' "$(basename -- "$GP_RUN_ROOT")" > "$probe_workspace/run-id"
 case "$probe_profile" in
   fixed) consumer_args=() ;;
-  node|java) consumer_args=(--consumer "$probe_workspace/consumer") ;;
+  node|java|pair) consumer_args=(--consumer "$probe_workspace/consumer") ;;
   *) exit 2 ;;
 esac
 # Consume the established producer observer without reading or retaining its artifacts.
@@ -28,6 +28,17 @@ gp_observe() {
 }
 source "$probe_dir/../../../src/run-delivery.sh"
 delivery_run_through_authorization local --admission-backend experimental-envelope --evidence-mode development "${consumer_args[@]}"
+if [[ "$probe_profile" == pair ]]; then
+  delivery_prepare_replacement "$probe_workspace/replacement"
+  delivery_run_workload replacement
+  touch -- "$probe_workspace/matrix-started"
+  jq -cen --slurpfile catalog "$state_dir/envelope-catalog.json" --slurpfile published "$state_dir/envelope-publication.json" '
+    $catalog[0].images as $images |
+    select([$images[].image] == [$published[0].image, $published[0].replacement.image]) |
+    select(all($images[]; (.evidence | length) == 4)) |
+    {schema:"experimental-envelope-pair/v1",initial:($images[0].image|split("@")[1]),replacement:($images[1].image|split("@")[1])}'
+  exit 0
+fi
 delivery_run_workload
 touch -- "$probe_workspace/matrix-started"
 python3 "$probe_dir/experimental-envelope-matrix.py" observe --profile "$probe_profile"

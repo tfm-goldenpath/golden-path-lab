@@ -2,9 +2,9 @@
 
 [English](../../EN/maintainers/cloud-execution-plan.md) · [Decisiones actuales](../../../implementation/TODO.md#current-decisions-and-actions) · [Mapa del repositorio](../../EN/maintainers/repository-map.md)
 
-M1 se integró mediante las PR #84–86 en `1c76f81`. El propietario autorizó iniciar M2. El 9 de diciembre de 2026, M2.1 comprobó que Kyverno 1.20.0 carece de un selector para la declaración firmada original fijada por la preparación confiable. M2 se detiene en la puerta A, pendiente de revisión. [Decisión y matriz de M2.1](kyverno-cel-migration.md#m2-1) · [Modos y retirada](../legitimate-delivery.md#interpretar-conservar-y-retirar). Después, el propietario autorizó una [implementación aislada por envoltorio y un ensayo en Kubernetes mantenido](immutable-envelope-authorization.md#local-envelope). El cambio predeterminado y la adopción requieren sus propias puertas.
+M1 se integró mediante las PR #84–86 en `1c76f81`. El propietario autorizó iniciar M2. El 9 de diciembre de 2026, M2.1 comprobó que Kyverno 1.20.0 carece de un selector para la declaración firmada original fijada por la preparación confiable. La puerta A cerró esa vía de selección por declaración. [Decisión y matriz de M2.1](kyverno-cel-migration.md#m2-1) · [Modos y retirada](../legitimate-delivery.md#interpretar-conservar-y-retirar). Después, el propietario autorizó una [implementación aislada por envoltorio y un ensayo en Kubernetes mantenido](immutable-envelope-authorization.md#local-envelope). El cambio predeterminado y la adopción requieren sus propias puertas.
 
-El ensayo local de envoltorios está abierto en las PR borrador [#88](https://github.com/tfm-goldenpath/golden-path-lab/pull/88), [#89](https://github.com/tfm-goldenpath/golden-path-lab/pull/89) y [#90](https://github.com/tfm-goldenpath/golden-path-lab/pull/90). La adopción requiere revisar el soporte del controlador, los consumidores independientes y las condiciones de confianza local y alojada.
+El 13 de diciembre de 2026 se integraron #87–90 en `46a4527` mediante el stack [#91](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/91). Las cuatro capas siguientes ensayan el experimento optativo. Kyverno sigue como opción predeterminada.
 
 El ensayo con los cuatro productores locales aceptó los envoltorios clásicos seleccionados y rechazó otro E. También completó el rollout, la comprobación del digest y HTTP con Kyverno. El backend optativo combina reglas nativas de workload y el webhook validador oficial de Sigstore. El stack de revisión registra la instalación y la admisión observadas por SHA. [Ensayo real](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48505205666) · [Revisión del backend](https://github.com/tfm-goldenpath/golden-path-lab/pull/89).
 
@@ -102,15 +102,14 @@ una exención. Este plan no añade soporte general de consumidores alojados.
 | **M1.2** `ci/lightweight-development-validation` | Selección proporcional de validaciones, retención corta, sin uploads/downloads intermedios rutinarios; integrar limpieza propia y estado conciso. | Siguen funcionando checks/protecciones obligatorios; los cambios no relacionados no permiten saltarse comprobaciones necesarias; los fallos de limpieza siguen visibles. Depende de M1.1; no cambiar protecciones administrativamente. |
 | **M1.3** `feat/release-evidence-finalization` | Validación nueva y acotada del candidato, reutilización de paquete/verificador, prueba de recuperación y tratamiento de fallos de finalización. | Paquete final verificable; alcance claro de auditoría/reejecución y recuperación acotada tras fallo de publicación. Sin release automática. Depende de M1.1–2. |
 | **M2.1** `spike/kyverno-1-20-selection-revalidation` | Comprobar versiones/soporte oficiales y solo los casos necesarios para decidir viabilidad del contrato de selección aprobado. Usar el modo efímero de desarrollo de M1. | GO/NO_GO/INCONCLUSIVE con autenticación del mismo objeto, independencia, contradicción/duplicado/orden/caché/CREATE/UPDATE/error y alcance local/alojado. Depende de M1 y de la decisión semántica; investigar alternativas sin adoptarlas. |
-| **M2.2–3**, nombres tras GO | Una PR de control/renderizador/verificación y otra de integración/documentación/compatibilidad si separarlas facilita la revisión. | Condicionadas a semántica explícita y capacidad oficial demostrada. Nunca dejar controles legacy sin aplicación entre pins y políticas. Integración obligatoria de fuente exacta antes de cerrar la migración. |
-| **M3** `chore/product-release-readiness` | Fijar candidato, matriz final, paquete/recuperación, documentación coherente de soporte y propuesta de release. | Requiere M1 y M2 completado, validación final nueva y aprobación humana de release. Sin merge ni publicación implícitos. |
+| M2 · `feat/experimental-multi-image-preparation` | Dos imágenes inmutables | Una clave local y una BD, dos commits Node capturados y ocho asociaciones autenticadas antes de habilitar cargas. |
+| M2 · `test/experimental-l01-image-replacement` | UPDATE real de L01 | Rechazar I3 conservando I1 y verificar el mismo Deployment, nuevos propietarios, digest I2 y HTTP. |
+| M2 · `test/experimental-f13-before-results` | F13 antes de emitir | Tres tipos autenticados, inventarios estables, salida 42 y recuperación. Distinguir detección CI de admisión. |
+| M2 · `test/experimental-hosted-trust` | Límites de confianza alojada | Identificar el objeto seleccionado y evaluar la confianza en GitHub. Separar la autorización para nuevas emisiones públicas. |
 
-Estimación: **M0 una PR; primer bloque de implementación M1 tres PRs**. Mantener
-M1.2 y M1.3 separadas porque la selección de CI y la custodia final tienen distintos
-modos de fallo; combinarlas solo si el diff sigue siendo pequeño y ambos límites
-de aceptación siguen siendo revisables. Después: una investigación M2, una o dos
-PRs de implementación **solo tras GO/decisión**, y una PR de preparación M3. No es
-una promesa fija de viabilidad de la migración.
+Tras la revisión conjunta, reservar `chore/admission-readiness` para una capacidad o decisión nueva. D1 cubre identidad por declaración o E por entrega y conflictos. D2 delimita el alcance local y los requisitos alojados. D4 exige combinación mantenida con soporte oficial, acceso mínimo, caché, reversión y pruebas pendientes. Ante un bloqueo, aplazar o cambiar el alcance explícitamente. GP-RC1 mantiene Linux AMD64 local con quotes-node, Node independiente y Java acotado.
+
+La preparación M3 en `chore/product-release-readiness` exige D1/D2/D4, candidato exacto, D3 (auditoría o reejecución, presupuesto, destino, responsable y caducidad) y D5 (licencia y canal privado de seguridad para revisión pública). Solo la finalización autorizada aparte repite la matriz inmutable y conserva resultados desfavorables pertinentes en un conjunto deduplicado por hash. Medir pico y bytes finales por categoría, ensayar restauración limpia, rechazo de copia alterada y fallo de transferencia, y verificar bytes remotos antes de atribuir custodia. Tras GP-RC1 priorizar #81 sobre consistencia imagen/SBOM y reevaluación por digest en despliegues y redespliegues. Calidad, políticas adicionales, IA, dashboard de gestión y herramientas de contexto siguen independientes.
 
 M2 avanza por etapas: primero inspección de soporte/código/API oficiales; después,
 el contraejemplo local mínimo de criptografía/selección; luego, admisión real y casos
@@ -342,6 +341,4 @@ identifica las revisiones ejecutadas en los ensayos reales negativo y positivo.
    de limpiar/reintentar.
 6. Al cerrar el stack, actualizar plan/TODO, resumir diff acumulado y candidato exacto
    probado, checks no ejecutados, limpieza y decisiones. Preparar instrucción de
-   entrada del stack siguiente y esperar revisión humana. El propietario registra la aceptación de M1 antes de iniciar M2.
-
-Tras la aceptación humana de las tres capas de M1, actualiza main a la revisión aceptada y abre `spike/kyverno-1-20-selection-revalidation`. Comprueba el soporte oficial vigente y evalúa solo el contrato de selección aprobado para M2. Registra GO, NO_GO o INCONCLUSIVE. El cambio de pins activos y la migración de admisión requieren su propia decisión.
+   entrada del stack siguiente y esperar revisión humana.

@@ -143,7 +143,7 @@ delivery_initialize() {
   log_pid=$!
 }
 
-delivery_run_through_authorization() {
+delivery_run_through_evidence() {
   delivery_initialize "$@"
   # Direct stage calls preserve fail-stop behavior within all shared operations.
   delivery_step source capture_delivery_source
@@ -152,21 +152,60 @@ delivery_run_through_authorization() {
   delivery_step workflowPolicy delivery_workflow_policy
   delivery_step versions delivery_versions
   delivery_step environmentCreate environment_create
+  delivery_build_through_evidence initial
+}
+
+delivery_run_through_authorization() {
+  delivery_run_through_evidence "$@"
+  delivery_step authorization attestations_authorize_results
+}
+
+delivery_build_through_evidence() {
   delivery_step buildSource delivery_source_recheck
   delivery_step build delivery_build "$build_context" '' '' '' "$execution_profile"
   load_delivery_context
   delivery_step storageAfterBuild environment_capacity after-build
-  delivery_step namespaces environment_namespaces
+  if [[ "$1" == initial ]]; then delivery_step namespaces environment_namespaces; fi
   delivery_step manifest delivery_render_manifests tfm-golden
   delivery_step manifestPolicy delivery_check_manifest
   delivery_step vulnerabilityPolicy delivery_analyze
   delivery_step sourceRecheck delivery_source_recheck
   delivery_step evidence attestations_verify_delivery
-  delivery_step authorization attestations_authorize_results
 }
 
+# Only the trusted development driver can request a second captured source.
+# One supervisor owns the cluster, key, private DB and both independent receipts.
+delivery_prepare_replacement() (
+  trap - EXIT
+  local parent="$state_dir" original_digest="$digest"
+  [[ "$admission_backend" == experimental-envelope && "$evidence_mode" == development &&
+     "$consumer_profile" == node-http-consumer/v1 && "$parent" == "$GP_RUN_STATE" ]] ||
+    fail 'A live experimental Node delivery is required.'
+  delivery_source_recheck
+  environment_capacity before-replacement
+  consumer_root=$(realpath -e -- "$1")
+  [[ "$consumer_root" == "$1" ]] || fail 'Ambiguous replacement source.'
+  service_root="$consumer_root/service"
+  build_context="$service_root"
+  state_dir="$parent/replacement"
+  mkdir -m 700 -- "$state_dir"
+  jq '{profile,mode,private,cluster,registry,builder,ownedContainers,imageRepository,registryNetwork,vulnerabilityDatabase}' \
+    "$parent/state.json" > "$state_dir/state.json"
+  cp "$parent/database-identity.json" "$state_dir/database-identity.json"
+  node "$contract" delivery-init "$state_dir"
+  id="$id-replacement"
+  delivery_step source capture_delivery_source
+  delivery_step unitTests delivery_service_tests
+  delivery_step workflowPolicy delivery_workflow_policy
+  delivery_step versions delivery_versions
+  delivery_build_through_evidence replacement
+  [[ "$digest" != "$original_digest" ]] || fail 'Replacement digest must differ.'
+  python3 "$engine_root/vulnerability-database.py" check "$(get vulnerabilityDatabase)" "$parent/database-identity.json"
+  delivery_step authorization attestations_authorize_results
+)
+
 delivery_run_workload() {
-  delivery_step admission environment_admission
+  delivery_step admission environment_admission "$@"
   delivery_step deploy workload_deploy "$state_dir/admission.log"
   delivery_step rollout workload_rollout tfm-golden
   delivery_step deployedDigest workload_image tfm-golden

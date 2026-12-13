@@ -26,11 +26,16 @@ environment_capacity() {
   python3 - "$root" "$docker_root" "$checkpoint" "${GP_VULNERABILITY_SNAPSHOT_ROOT:-$root/.tmp}" "${TRIVY_CACHE_DIR:-$root/.tmp}" "${consumer_profile:-}" <<'PY'
 import shutil, sys
 from pathlib import Path
+growth_by_device = {}
 for path, growth in ((sys.argv[1], 0.5), (sys.argv[2], (7 if sys.argv[6]=='java-http-consumer/v1' else 5) if sys.argv[3]=='before-infrastructure' else 0),
                      (sys.argv[4], (4 if sys.argv[6]=='java-http-consumer/v1' else 2) if sys.argv[3] in ('before-infrastructure','after-build','before-analysis') else 0),
                      (sys.argv[5], (4 if sys.argv[6]=='java-http-consumer/v1' else 2) if sys.argv[3] in ('before-infrastructure','after-build','before-analysis') else 0)):
     path=Path(path)
     while not path.exists(): path=path.parent
+    if sys.argv[3] == 'before-replacement' and str(path) == sys.argv[2]:
+        growth += 4  # Additional image layers, registry and controller.
+    device = path.stat().st_dev
+    growth_by_device[device] = growth = growth_by_device.get(device, 0) + growth
     free=shutil.disk_usage(path).free
     if free < (3+growth)*1024**3:
         raise SystemExit('Insufficient capacity at '+str(path)+': preserve 3 GiB plus planned growth; see storage log')
@@ -78,7 +83,7 @@ environment_namespaces() { local_prepare_namespaces tfm-golden; }
 environment_admission() {
   if [[ "${execution_profile:-}" == consumer-v1 ]]; then delivery_source_recheck; fi
   if [[ "${admission_backend:-kyverno}" == experimental-envelope ]]; then
-    local_install_envelope_admission
+    local_install_envelope_admission "$@"
   else
     local_install_admission authorized
   fi
@@ -106,14 +111,23 @@ envelope_checked_step() {
 local_install_envelope_admission() {
   local namespace=tfm-golden catalog hash selected name= native resource envelope_stderr status
   [[ "$mode" == local && "$evidence_mode" == development && "$cluster" == "tfm-$id" ]] || fail 'Experimental admission requires the owned development cluster.'
+  local -a options=()
+  if [[ "${1:-}" == replacement ]]; then options=(--replacement); fi
   envelope_stderr=$(mktemp "$private/envelope-install-XXXXXXXX.stderr")
-  envelope_checked_step prepare-envelopes node "$engine_root/envelope-publication.mjs" "$state_dir" "$namespace" "$cluster" > "$state_dir/envelope-publication.json"
+  envelope_checked_step prepare-envelopes node "$engine_root/envelope-publication.mjs" "$state_dir" "$namespace" "$cluster" "${options[@]}" > "$state_dir/envelope-publication.json"
   catalog=$(envelope_checked_step read-catalog-receipt jq -er .catalog "$state_dir/envelope-publication.json")
   hash=$(envelope_checked_step read-catalog-hash jq -er .catalogSha256 "$state_dir/envelope-publication.json")
   selected=$(envelope_checked_step read-image-receipt jq -er .image "$state_dir/envelope-publication.json")
   [[ "$catalog" == "$state_dir/envelope-catalog.json" && "$selected" == "$image" ]] || fail 'Delivery image or catalog changed.'
   envelope_checked_step compare-admission-context jq -e --arg ns "$namespace" --arg context "$cluster" '.admission == {namespace:$ns,context:$context}' "$catalog" >/dev/null
   envelope_checked_step render-selected-policy node "$engine_root/envelope-policy.mjs" "$catalog" "$hash" "$selected" > "$state_dir/envelope-cip.json"
+  if (( ${#options[@]} )); then
+    local second
+    second=$(jq -er .replacement.image "$state_dir/envelope-publication.json")
+    [[ "$second" != "$image" && "$second" == "$image_repo@$(jq -er .digest "$state_dir/replacement/state.json")" ]] ||
+      fail 'Replacement publication mismatch.'
+    envelope_checked_step render-selected-policy node "$engine_root/envelope-policy.mjs" "$catalog" "$hash" "$second" > "$state_dir/replacement/envelope-cip.json"
+  fi
   envelope_checked_step render-native-policy node "$engine_root/envelope-runtime.mjs" "$catalog" "$hash" > "$state_dir/envelope-runtime.json"
   name=$(envelope_checked_step read-policy-name jq -er .metadata.name "$state_dir/envelope-cip.json")
   # This command reports sanitized installer-stage failures from its individual tools.
@@ -121,6 +135,11 @@ local_install_envelope_admission() {
   envelope_checked_step install-native-policies k create -f "$state_dir/envelope-runtime.json"
   python3 "$engine_root/envelope-controller.py" install-selected-policy "$state_dir"
   envelope_checked_step wait-selected-policy-ready k wait "--for=condition=Ready" --timeout=90s "clusterimagepolicy/$name"
+  if (( ${#options[@]} )); then
+    python3 "$engine_root/envelope-controller.py" install-selected-policy "$state_dir" --replacement
+    name=$(jq -er .metadata.name "$state_dir/replacement/envelope-cip.json")
+    envelope_checked_step wait-selected-policy-ready k wait "--for=condition=Ready" --timeout=90s "clusterimagepolicy/$name"
+  fi
   for native in gp-envelope-pods gp-envelope-deployments gp-envelope-pods-ephemeralcontainers; do
     resource="validatingadmissionpolicy/$native"
     envelope_checked_step "wait-$native" k wait '--for=jsonpath={.status.observedGeneration}=1' --timeout=60s "$resource"
@@ -136,6 +155,9 @@ local_install_envelope_admission() {
   python3 "$engine_root/envelope-controller.py" diagnose native-readiness-negative "$status" "$name" < "$envelope_stderr" ||
     fail 'Readiness denial could not be attributed to the expected native deployment control.'
   envelope_checked_step authorized-readiness-positive actor "$namespace" create --dry-run=server -f "$state_dir/tfm-golden.json" >/dev/null
+  if (( ${#options[@]} )); then
+    envelope_checked_step authorized-readiness-positive actor "$namespace" create --dry-run=server -f "$state_dir/replacement/tfm-golden.json" >/dev/null
+  fi
 }
 
 environment_cleanup() {

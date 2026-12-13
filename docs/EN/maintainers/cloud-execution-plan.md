@@ -2,9 +2,9 @@
 
 [Español](../../ES/maintainers/cloud-execution-plan.md) · [Current decisions](../../../implementation/TODO.md#current-decisions-and-actions) · [Repository map](repository-map.md)
 
-M1 merged through PRs #84–86 at `1c76f81`. The owner authorized M2 to begin. On 9 December 2026, M2.1 found that Kyverno 1.20.0 cannot select the original signed statement fixed by trusted preparation. M2 stops at gate A pending review. [M2.1 decision and gate matrix](kyverno-cel-migration.md#m2-1) · [Retention modes and cleanup](../legitimate-delivery.md#evidence-and-retirement). The owner subsequently authorized an isolated [envelope implementation and maintained-Kubernetes trial](immutable-envelope-authorization.md#local-envelope). The default backend and adoption are separately gated.
+M1 merged through PRs #84–86 at `1c76f81`. The owner authorized M2 to begin. On 9 December 2026, M2.1 found that Kyverno 1.20.0 cannot select the original signed statement fixed by trusted preparation. Gate A closed this statement-byte route. [M2.1 decision and gate matrix](kyverno-cel-migration.md#m2-1) · [Retention modes and cleanup](../legitimate-delivery.md#evidence-and-retirement). The owner subsequently authorized an isolated [envelope implementation and maintained-Kubernetes trial](immutable-envelope-authorization.md#local-envelope). The default backend and adoption are separately gated.
 
-The local envelope trial is open as draft PRs [#88](https://github.com/tfm-goldenpath/golden-path-lab/pull/88), [#89](https://github.com/tfm-goldenpath/golden-path-lab/pull/89) and [#90](https://github.com/tfm-goldenpath/golden-path-lab/pull/90). Review the controller support gap, independent consumers and local versus hosted trust before deciding adoption.
+Stack [#91](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/91) integrated #87–90 at `46a4527` on 13 December 2026. The four-layer follow-up tests the opt-in experiment. Kyverno stays the default.
 
 The local four-producer trial accepted the selected classic envelopes and rejected a different E. It also completed the legacy rollout, digest observation and HTTP. The separate opt-in backend uses native workload policies and the official Sigstore validating webhook. Its exact-revision installation and admission results are maintained in the review stack. [Real producer run](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48505205666) · [Backend review](https://github.com/tfm-goldenpath/golden-path-lab/pull/89).
 
@@ -95,14 +95,14 @@ not an implied waiver. No general hosted-consumer support is added by this plan.
 | **M1.2** `ci/lightweight-development-validation` | Proportional validation routing, short retention, no routine intermediate uploads/downloads; integrate owned cleanup and concise status. | Required checks/protections still work, unrelated changes cannot skip necessary checks, cleanup failures remain visible. Depends on M1.1; do not change protections administratively. |
 | **M1.3** `feat/release-evidence-finalization` | Fresh bounded candidate validation, existing package/verifier reuse, recovery test and finalization failure handling. | Verifiable final package; clear audit/reexecution scope and bounded recovery after publication failure. No automatic release. Depends on M1.1–2. |
 | **M2.1** `spike/kyverno-1-20-selection-revalidation` | Recheck official versions/support and only the cases needed to decide viability of the approved selection contract. Use M1 ephemeral development mode. | GO/NO_GO/INCONCLUSIVE with same-object authentication, independence, contradiction/duplicate/order/cache/CREATE/UPDATE/error cases and local/hosted scope. Depends on M1 and semantic decision; investigate alternatives without adopting them. |
-| **M2.2–3**, names fixed after GO | One control/renderer/verification PR, then one integration/docs/compatibility PR if separation helps review. | Conditional on explicit semantics and demonstrated official capability. Never leave legacy controls unenforced between pins and policies. Exact-source required integration before migration closure. |
-| **M3** `chore/product-release-readiness` | Freeze candidate, final matrix, package/recovery, coherent support docs and release proposal. | Requires M1 and completed M2, fresh final validation and human release approval. No merge or publication by implication. |
+| M2 · `feat/experimental-multi-image-preparation` | Two immutable images | One local key and scanner DB, two captured Node commits, eight authenticated associations before workload opt-in. |
+| M2 · `test/experimental-l01-image-replacement` | L01 real UPDATE | Reject I3 without changing I1, verify the same Deployment, new owners, runtime I2 and HTTP. |
+| M2 · `test/experimental-f13-before-results` | F13 before issuance | Three authenticated types, stable inventories, exit 42 and recovery. Separate CI detection from admission. |
+| M2 · `test/experimental-hosted-trust` | Hosted boundaries | Identify the exact selected object and evaluate GitHub trust. Gate new public issuance separately. |
 
-Estimate: **M0 one PR; first implementation block M1 three PRs**. Keep M1.2 and
-M1.3 separate because CI routing and final custody have different failure modes;
-combine only if the resulting diff remains small and both acceptance boundaries
-remain reviewable. Later: one M2 spike, one or two implementation PRs **only after
-GO/decision**, and one M3 readiness PR. Not a fixed promise of migration feasibility.
+After joint review reserve `chore/admission-readiness` for a new capability or an owner decision. D1 covers statement identity versus a prepared E per delivery and conflicts. D2 sets the local boundary and hosted requirements. D4 requires a maintained supported combination, least privilege, cache behavior, rollback and missing tests. Defer or explicitly revise scope if blocked. Keep GP-RC1 local Linux AMD64 with quotes-node, independent Node and bounded Java.
+
+M3 preparation in `chore/product-release-readiness` requires D1/D2/D4, an exact candidate, D3 (audit or replay, budget, destination, custodian and expiry) and D5 (license and private security channel for public review). Only separately authorized finalization reruns the immutable matrix and keeps relevant unfavorable results in one hash-deduplicated set. Measure peak and final bytes by category, test clean restoration, tamper rejection and transfer failure, and verify remote bytes before claiming custody. After GP-RC1 prioritize #81 on image/SBOM consistency and digest reassessment on deployment and redeployment. Quality, additional policies, AI, management dashboard and context tools remain independent.
 
 M2 proceeds in gates: inspect official support/source/API first, then the minimal
 local cryptographic/selection counterexample, then real admission and hosted cases
@@ -317,6 +317,4 @@ for the exact revisions of the real negative and positive delivery attempts.
    scope. If interrupted, inspect owned live resources before cleanup/retry.
 6. At stack closure update plan/TODO status, summarize the cumulative diff and exact
    tested candidate, unrun checks, cleanup and decisions. Prepare the next stack's
-   entry instruction and wait for human review. The owner records M1 acceptance before M2 starts.
-
-After human acceptance of all three M1 layers, fetch the accepted main revision and open `spike/kyverno-1-20-selection-revalidation`. Recheck current official support and evaluate only the selection contract approved for M2. Record GO, NO_GO or INCONCLUSIVE. Changing live pins or migrating admission needs its own decision.
+   entry instruction and wait for human review.

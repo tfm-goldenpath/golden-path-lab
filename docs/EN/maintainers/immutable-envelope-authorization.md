@@ -5,6 +5,10 @@
 
 The owner authorized an opt-in implementation and a compatibility trial on maintained Kubernetes. The [Kyverno 1.20 statement-byte NO_GO](kyverno-cel-migration.md#m2-1) still applies to that original contract. Here trusted preparation selects the complete classic OCI DSSE blob. Repacking or re-signing can require a new preparation. Every replacement image needs four independent associations. A later unselected statement does not revoke the prepared delivery.
 
+Stack #91 integrated the experiment at `46a4527`. Java [attempt 1](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48607043021/job/149373323886) stopped on APT 502 then timeout. [Attempt 2](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48607043021/job/150004629163) reached HTTP on `5ad3937`. These results belong to that historical tree.
+
+Run `bash implementation/tests/integration/experimental-envelope-admission.sh --profile pair` in the locked development container. Fixed quotes-node ties service and engine to one HEAD, so the pair uses two consecutive independent Node consumer commits. The second adds a response header. The engine, configuration, local authority and checked Trivy DB stay fixed. Each digest earns its own seven checks and four signed originals. The supervisor owns both states until retirement. The installer reads both immutable publications back, installs the two exact policies and waits for readiness before enabling workloads. A partial failure stops installation and never replaces an existing tag.
+
 Run these commands from the repository root on Linux AMD64 with the locked Cosign, Node, schema dependencies and Docker. Use a fresh private working directory. The trusted configuration names the local public key, trusted root, source, image, admission context and namespace. Associations name one canonical bundle and one classic envelope per requirement. Preparation verifies their signatures, subject, contents and correspondence and returns the SHA-256 needed by the renderer. The administrator retains that value in the trusted run context.
 
 ```bash
