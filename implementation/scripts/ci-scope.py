@@ -55,6 +55,7 @@ def envelope_jobs(paths, requested='auto'):
     for path in paths:
         if path.startswith(('src/', 'bin/', 'templates/', 'implementation/services/', 'implementation/policies/',
                             'implementation/schemas/')) or path in {
+                'implementation/tests/scenarios/l01.sh',
                 'implementation/tests/integration/experimental-controller-trial.sh',
                 'implementation/scripts/lane-a-validation.py', 'implementation/scripts/codespaces-network.py'}:
             selected.add('admission')

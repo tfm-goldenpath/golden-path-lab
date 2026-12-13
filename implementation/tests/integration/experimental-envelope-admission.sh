@@ -48,8 +48,10 @@ if [[ "$probe_profile" == pair ]]; then
   python3 "$probe_dir/experimental-envelope-matrix.py" initial --profile node
   workload_http tfm-golden
   source "$probe_dir/../scenarios/l01.sh"
-  # Bash dynamic scope keeps the primary M1 state and cleanup owner intact.
-  verify_replacement() {
+  # I2 can exit from inside a probe. Keep M1 retirement in the parent even then.
+  verify_replacement() (
+    local port_pid=''
+    trap 'code=$?; trap - EXIT; if [[ -n "$port_pid" ]]; then kill "$port_pid" 2>/dev/null || true; wait "$port_pid" 2>/dev/null || true; fi; exit "$code"' EXIT
     local state_dir="$state_dir/replacement" consumer_root="$probe_workspace/replacement"
     local service_root="$consumer_root/service" image_repo digest image repository commit
     load_delivery_context
@@ -60,7 +62,7 @@ if [[ "$probe_profile" == pair ]]; then
     cmp "$GP_RUN_STATE/consumer-response.json" "$state_dir/consumer-response.json"
     jq -cn '{schema:"experimental-envelope-admission-case/v1",case:"l01-http-both",observed:"ACCEPT",
              control:"consumer-commit-and-response",matched:true}'
-  }
+  )
   verify_replacement
   exit 0
 fi
