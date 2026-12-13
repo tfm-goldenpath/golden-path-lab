@@ -30,6 +30,9 @@ class ScopeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 scope.envelope_jobs([], 'unknown')
 
+    def test_pair_driver_also_covers_the_shared_l01_step(self):
+        self.assertEqual(scope.envelope_jobs(['implementation/tests/scenarios/l01.sh']), ['admission'])
+
     def test_workflow_uses_the_plan_for_future_prs_and_manual_runs(self):
         workflow = (script.parents[2] / '.github/workflows/experimental-envelope.yml').read_text()
         self.assertIn('  workflow_dispatch:', workflow)

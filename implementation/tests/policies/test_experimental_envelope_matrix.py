@@ -20,13 +20,34 @@ def result(text, status=1):
 
 class MatrixTests(unittest.TestCase):
     def test_l01_replacement_requires_generation_new_replicaset_and_new_pods(self):
-        before = {'deployment':'deployment', 'generation':1, 'replicasets':['first'], 'pods':['pod1']}
-        after = dict(before, generation=2, replicasets=['second'], pods=['pod2'])
+        def spec(image, replicas=1):
+            return {'replicas': replicas, 'template': {'spec': {'containers': [{'name':'quotes-node', 'image':image}]}}}
+        before = {'deployment':'deployment', 'generation':1, 'replicasets':['first'], 'pods':['pod1'], 'spec':spec('I1')}
+        after = dict(before, generation=2, replicasets=['second'], pods=['pod2'], spec=spec('I2'))
         m.check_transition(before, after)
-        for change in (dict(generation=1), dict(deployment='different'), dict(replicasets=['first']),
-                       dict(pods=['pod1']), dict(pods=[]), dict(replicasets=[])):
+        for change in (dict(generation=1), dict(generation=3), dict(deployment='different'), dict(replicasets=['first']),
+                       dict(pods=['pod1']), dict(pods=[]), dict(replicasets=[]), dict(spec=spec('I1')), dict(spec=spec('I2', 2))):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 m.check_transition(before, {**after, **change})
+
+    def test_l01_rejects_owner_in_another_api_group(self):
+        ref = {'kind':'Deployment', 'apiVersion':'other/v1', 'controller':True}
+        with self.assertRaises(ValueError):
+            m.controller_reference({'metadata':{'ownerReferences':[ref]}}, 'Deployment')
+
+    def test_l01_replacement_failure_keeps_parent_cleanup_owner(self):
+        script = FILE.with_name('experimental-envelope-admission.sh').read_text()
+        body = script[script.index('  verify_replacement()'):script.index('  exit 0',script.index('  verify_replacement()'))]
+        command = """set -eu
+state_dir=primary
+consumer_root=primary
+probe_workspace=temporary
+trap 'echo "$state_dir"' EXIT
+load_delivery_context() { :; }
+delivery_source_recheck() { exit 27; }
+""" + body
+        result = subprocess.run(['bash','-c',command], capture_output=True, text=True, timeout=5)
+        self.assertEqual((result.returncode, result.stdout), (27, 'primary\n'))
 
     def test_l01_rejection_needs_one_named_native_policy(self):
         control = 'gp-envelope-deployments'

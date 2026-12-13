@@ -124,7 +124,7 @@ def missing_decision(result, webhook, policy, requirement):
 
 def controller_reference(obj, kind):
     matches = [r for r in obj['metadata'].get('ownerReferences', []) if r.get('controller') and r.get('kind') == kind]
-    if len(matches) != 1:
+    if len(matches) != 1 or matches[0].get('apiVersion') != 'apps/v1':
         raise ValueError('Ambiguous workload owner')
     return matches[0]
 
@@ -435,7 +435,14 @@ def require_image_denial(result, control):
 
 
 def check_transition(before, after):
-    if (after['deployment'] != before['deployment'] or after['generation'] <= before['generation']
+    expected = copy.deepcopy(before['spec'])
+    source = expected['template']['spec']['containers'][0]
+    target = after['spec']['template']['spec']['containers'][0]
+    if source['name'] != 'quotes-node' or source['image'] == target['image']:
+        raise ValueError('Expected a change of the quotes-node image')
+    source['image'] = target['image']
+    if (after['deployment'] != before['deployment'] or after['generation'] != before['generation'] + 1
+            or expected != after['spec']
             or any(not after[key] or not before[key] or set(before[key]) & set(after[key])
                    for key in ('pods', 'replicasets'))):
         raise ValueError('Replacement must advance the same Deployment with new owners and Pods')
@@ -489,7 +496,9 @@ def observe_pair(stage):
     if stage == 'initial':
         deployed = matrix.file('deployed-image.json')
         original = matrix.file('deployment.json')
-        if (deployed.get('toImage') != image or deployed.get('status') != 'PASS'
+        applied = (matrix.state/'admission.log').read_text().splitlines()
+        if (applied.count('deployment.apps/quotes-node created') != 1 or initial['generation'] != 1
+                or deployed.get('toImage') != image or deployed.get('status') != 'PASS'
                 or {p['uid'] for p in deployed['pods']} != set(initial['pods'])
                 or protected_spec(original) != [initial['deployment'], initial['generation'], initial['spec']]):
             raise ValueError('I1 differs from the original rollout receipt')
