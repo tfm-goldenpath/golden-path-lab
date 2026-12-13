@@ -98,7 +98,8 @@ def envelope_jobs(paths, requested='auto'):
                       'implementation/tests/integration/install-envelope-tester.sh', 'src/envelope-authorization.mjs',
                       'src/envelope-policy.mjs', 'src/envelope-publication.mjs', 'src/bundle-envelope.mjs',
                       'src/contracts.mjs', 'src/consumer.mjs', 'src/consumer-profiles.mjs',
-                      'src/validate-sbom-schema.mjs'} or path.startswith('implementation/schemas/'):
+                      'src/ci-verification-gate.mjs', 'src/github-attestation.mjs', 'src/verified-bundle-statement.mjs',
+                      'src/download-bundle-inventory.mjs', 'src/validate-sbom-schema.mjs'} or path.startswith('implementation/schemas/'):
             selected.update(('selection', 'producer'))
         elif path.startswith('src/lib/') or path in {'src/run-delivery.sh', 'implementation/scripts/codespaces-network.py'}:
             selected.update(('producer', 'controller'))

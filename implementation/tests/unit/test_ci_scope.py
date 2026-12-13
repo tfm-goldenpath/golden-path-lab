@@ -33,6 +33,10 @@ class ScopeTests(unittest.TestCase):
     def test_pair_driver_also_covers_the_shared_l01_step(self):
         self.assertEqual(scope.envelope_jobs(['implementation/tests/scenarios/l01.sh']), ['admission'])
 
+    def test_hosted_verifier_changes_include_local_trust_regression(self):
+        for name in ('github-attestation', 'ci-verification-gate', 'verified-bundle-statement', 'download-bundle-inventory'):
+            self.assertEqual(scope.envelope_jobs(['src/' + name + '.mjs']), ['selection', 'producer', 'admission'])
+
     def test_f13_shared_inputs_and_unclassified_changes(self):
         for path in ('implementation/scripts/check-inventory-consistency.mjs',
                      'implementation/tests/integration/experimental-envelope-f13.mjs',

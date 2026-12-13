@@ -3,6 +3,8 @@
 // registry bytes; saved issuance bundles and prior reports are never inputs.
 import {readFileSync, writeFileSync, openSync, closeSync} from 'node:fs';
 import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
 import {pathToFileURL} from 'node:url';
 import {spawnSync} from 'node:child_process';
 import {downloadBundleInventory} from './download-bundle-inventory.mjs';
@@ -10,40 +12,74 @@ import {parseEnvelopes} from './bundle-envelope.mjs';
 import {IMAGE_SIGNATURE_TYPE} from './check-bundle-profile.mjs';
 import {RESULTS_TYPE} from './contracts.mjs';
 import {statementFromVerifiedBundle} from './verified-bundle-statement.mjs';
-import {validateGithubVerificationResults} from './github-attestation.mjs';
+import {validateSelectedHostedResult} from './github-attestation.mjs';
 const SBOM = 'https://cyclonedx.org/bom', PROVENANCE = 'https://slsa.dev/provenance/v1';
 const save = (file, value) => writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
 
-export function authenticateBundle({mode, image, directory, repository, commit, identity, ref, producer, binding}, bundle, type, file, prefix, run = spawnSync) {
-  const digest = image.split('@')[1];
-  const hostedProvenance = mode === 'github' && type === PROVENANCE;
-  const args = hostedProvenance ? ['attestation', 'verify', 'oci://' + image,
-    '--repo', repository.replace('https://github.com/', ''), '--cert-identity', identity,
-    '--source-digest', commit, '--source-ref', ref, '--deny-self-hosted-runners',
-    '--bundle', file, '--predicate-type', type, '--format', 'json'] : [
-    'verify-blob-attestation', ...(mode === 'local' ? [
-      '--key', join(directory, 'development-public-key.pem'),
-      '--trusted-root', join(directory, 'local-trusted-root.json'), '--insecure-ignore-tlog',
-    ] : ['--trusted-root', join(directory, 'sigstore-trusted-root.json'),
-      '--certificate-identity', identity, '--certificate-oidc-issuer', 'https://token.actions.githubusercontent.com']),
-    '--bundle', file, '--digest', digest.slice(7), '--digestAlg', 'sha256', '--type', type];
+function runVerifier(command, args, prefix, type, run) {
   const stdout = openSync(prefix + '.verify.json', 'wx'), stderr = openSync(prefix + '.verify.log', 'wx');
   let result;
-  try { result = run(hostedProvenance ? 'gh' : 'cosign', args, {stdio:['ignore', stdout, stderr], timeout:120_000}); }
+  try { result = run(command, args, {stdio:['ignore', stdout, stderr], timeout:120_000}); }
   finally { closeSync(stdout); closeSync(stderr); }
-  if (result.error || result.status !== 0) {
+  if (result.error || result.signal || result.status !== 0) {
     const error = new Error('Cryptographic verification failed for ' + type);
     error.verificationFailure = {predicate:type, exitStatus:result.status,
       kind:result.error || result.signal || result.status !== 1 ? 'VERIFIER_ERROR' : 'VERIFIER_REJECTION'};
     throw error;
   }
-  if (hostedProvenance) {
+}
+
+export function authenticateBundle(options, bundle, type, file, prefix, run = spawnSync) {
+  const {mode, image, directory, repository, commit, identity, ref, producer, binding, selectedBundleDigest} = options;
+  const [imageName, digest] = image.split('@');
+  if (mode !== 'github' && mode !== 'local') throw new Error('Unknown verification authority.');
+  const hosted = mode === 'github';
+  if (hosted && (producer || binding)) throw new Error('GitHub trust requires the hosted laboratory profile.');
+  const selected = hosted ? readFileSync(file) : undefined;
+  if (hosted && ('sha256:' + createHash('sha256').update(selected).digest('hex') !== selectedBundleDigest
+      || !isDeepStrictEqual(JSON.parse(selected), bundle))) {
+    throw new Error('Hosted verifier input differs from selected OCI bundle.');
+  }
+  const trust = hosted ? ['--trusted-root', join(directory, 'sigstore-trusted-root.json'),
+    '--certificate-identity', identity, '--certificate-oidc-issuer', 'https://token.actions.githubusercontent.com'] :
+    ['--key', join(directory, 'development-public-key.pem'), '--trusted-root', join(directory, 'local-trusted-root.json'), '--insecure-ignore-tlog'];
+  // Rekor v2 has no integrated time. Require the bundle's RFC3161 time in
+  // that case; public-root SCT and transparency checks remain mandatory.
+  if (hosted && bundle.verificationMaterial?.tlogEntries?.every(entry => !Number(entry.integratedTime))) {
+    trust.push('--use-signed-timestamps');
+  }
+  runVerifier('cosign', ['verify-blob-attestation', ...trust, '--bundle', file, '--digest', digest.slice(7),
+    '--digestAlg', 'sha256', '--type', type], hosted ? prefix + '.sigstore' : prefix, type, run);
+  if (hosted) {
+    if (!selected.equals(readFileSync(file))) throw new Error('Selected bundle changed between verifiers.');
+    // The certificate, runner and workflow policy comes from gh; the public
+    // Fulcio/SCT/Rekor/time policy above is required for every selected input.
+    runVerifier('gh', ['attestation', 'verify', 'oci://' + image, '--repo', repository.replace('https://github.com/', ''),
+      '--cert-identity', identity, '--cert-oidc-issuer', 'https://token.actions.githubusercontent.com', '--signer-digest', commit,
+      '--source-digest', commit, '--source-ref', ref, '--deny-self-hosted-runners',
+      '--bundle', file, '--predicate-type', type, '--format', 'json'], prefix, type, run);
     const output = JSON.parse(readFileSync(prefix + '.verify.json', 'utf8'));
-    const contract = validateGithubVerificationResults(output, {image:image.split('@')[0], digest, repository, commit, identity, ref});
-    save(prefix + '.provenance-contract.json', contract);
-    return output;
+    const bytes = readFileSync(file);
+    const context = {image:imageName, digest, repository, commit, identity, ref};
+    const contract = validateSelectedHostedResult(output, bytes, selectedBundleDigest, type, context, prefix + '.schema.json');
+    if (type === PROVENANCE) {
+      save(prefix + '.provenance-contract.json', contract);
+      return [output[contract.matchedResult]];
+    }
+    return output[contract.matchedResult].verificationResult.statement;
   }
   return statementFromVerifiedBundle(readFileSync(file, 'utf8'), digest, type, repository, commit, prefix + '.schema.json', producer, binding);
+}
+
+// Inventory rows include unrelated (non-Sigstore) referrers. The authenticated
+// bundle list is shorter, so it cannot be joined to those rows by index.
+function selectedDescriptor(snapshot, raw, type, digest) {
+  const matches = snapshot.inventory.artifacts.filter(a => a.manifestDigest === raw.manifestDigest);
+  if (matches.length !== 1 || matches[0].kind !== 'sigstore-bundle-v0.3'
+      || matches[0].predicateType !== type || matches[0].subjectDigest !== digest) {
+    throw new Error('Missing, ambiguous or contradictory selected OCI manifest');
+  }
+  return matches[0].bundleDigest;
 }
 
 export async function verifyDelivery(options, {download = downloadBundleInventory, authenticate = authenticateBundle} = {}) {
@@ -76,7 +112,10 @@ export async function verifyDelivery(options, {download = downloadBundleInventor
       if (bytes.toString('base64') !== received || JSON.stringify(JSON.parse(bytes)) !== JSON.stringify(snapshot.bundles[i])) throw new Error('Retrieved bundle representation mismatch');
       writeFileSync(file, bytes, {flag:'wx'});
       let content;
-      try { content = await authenticate(options, snapshot.bundles[i], type, file, bundlePrefix); }
+      const verificationOptions = mode === 'github'
+        ? {...options, selectedBundleDigest:selectedDescriptor(snapshot, snapshot.rawArtifacts[i], type, digest)}
+        : options;
+      try { content = await authenticate(verificationOptions, snapshot.bundles[i], type, file, bundlePrefix); }
       catch (error) {
         // Content errors are emitted only after exact bundle authentication.
         // Check every unrelated artifact before attributing a policy mismatch.
