@@ -4,7 +4,7 @@
 
 M1 merged through PRs #84–86 at `1c76f81`. The owner authorized M2 to begin. On 9 December 2026, M2.1 found that Kyverno 1.20.0 cannot select the original signed statement fixed by trusted preparation. Gate A closed this statement-byte route. [M2.1 decision and gate matrix](kyverno-cel-migration.md#m2-1) · [Retention modes and cleanup](../legitimate-delivery.md#evidence-and-retirement). The owner subsequently authorized an isolated [envelope implementation and maintained-Kubernetes trial](immutable-envelope-authorization.md#local-envelope). The default backend and adoption are separately gated.
 
-Stack [#91](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/91) integrated #87–90 at `46a4527` on 13 December 2026. The four-layer follow-up tests the opt-in experiment. Kyverno stays the default.
+Stack [#91](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/91) integrated #87–90 at `46a4527` on 13 December 2026. The four-layer follow-up tests the opt-in experiment. Kyverno stays the default. All four follow-up PRs remain drafts for joint review. The [case table](immutable-envelope-authorization.md#m2-review) separates experimental behavior from adoption and publication. See the PRs for the exact commits, checks and attempts.
 
 The local four-producer trial accepted the selected classic envelopes and rejected a different E. It also completed the legacy rollout, digest observation and HTTP. The separate opt-in backend uses native workload policies and the official Sigstore validating webhook. Its exact-revision installation and admission results are maintained in the review stack. [Real producer run](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48505205666) · [Backend review](https://github.com/tfm-goldenpath/golden-path-lab/pull/89).
 
@@ -134,10 +134,10 @@ human acceptance to claim approval of new changes.
 
 | Decision to review together in M0 | Recommendation | Alternative and consequence |
 | --- | --- | --- |
-| D1 — authorization identity | Keep exact signed-statement-byte selection as the proposed contract, subject to owner approval and M2 feasibility; retain four independent evidence requirements and delivery context. | Explicit envelope-OCI selection can be investigated, but repacking/re-signing changes identity and requires its own approved semantics. Newest/any PASS is not an equivalent fallback. |
-| D2 — version boundary | Accept GP-RC1's bounded local Node/Java scope and three-PR M1. Quality stays opt-in and separate from authenticated results. | Adding quality to authorization expands contracts/producers/verifiers/admission and adds a separately estimated stack; do not silently make it an M3 prerequisite. |
+| D1 — authorization identity | Statement bytes remain blocked on Kyverno 1.20. Preserve all four associations, source and delivery context. | Approve E per delivery explicitly or defer. Unselected conflicts cannot rescue or revoke the prepared object. Repacking or signing again requires a new preparation. |
+| D2 — version boundary | Keep the three local GP-RC1 profiles. Quality remains optional and outside signed results. | Define whether hosted identity is required for acceptance. New issuance needs separate authorization. Native admission under E is NO_GO. |
 | D3 — retention and final custody | Accept ephemeral development, limits below, one fresh final candidate archive; use an existing owner-approved remote destination when finalizing. | Stronger offline reexecution needs additional pinned inputs/storage. Choose that level and destination before M3 acquisition; no new storage service is a prerequisite. |
-| D4 — supported admission/no viable engine | Require official support and an approved demonstrable contract before migration. | If NO_GO, owner can defer the release or explicitly narrow its claim; do not downgrade controls or quietly call the migration complete. |
+| D4 — supported admission | NO_GO. No declared support overlap with maintained Kubernetes. | Require a supported pair, least privilege, cache and failure checks, rollback and the missing interruption tests. Defer GP-RC1 or explicitly revise scope. |
 | D5 — license/private security channel | Owner selects reuse terms and confirms a private reporting route before a generally reusable/public release. | Keep an explicitly restricted evaluation candidate without claiming a license grant or verified private channel. No license is invented by the agent. |
 
 ## Backlog classification for this version
