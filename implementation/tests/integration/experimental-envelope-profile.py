@@ -29,7 +29,7 @@ def prepare(profile, work, sha):
     if origin != ORIGIN:
         raise ValueError('The engine checkout must have the canonical HTTPS origin used by consumer.mjs')
     pair = profile == 'pair'
-    if pair:
+    if pair or profile == 'f13':
         profile = 'node'
     consumer = work / 'consumer'
     subprocess.run(['bash', str(ENGINE / 'bin/deliver'), 'init', str(consumer),
@@ -266,7 +266,7 @@ def public_diagnostic(line):
 def report_ci(note, selected=None):
     """Keep each native notice below GitHub's 4096-byte check annotation limit."""
     groups = {name: {'profile':name, 'cases':{}, 'capacity':[], 'diagnostics':[]}
-              for name in ('fixed', 'node', 'java', 'pair', 'retirement', 'kyverno')}
+              for name in ('fixed', 'node', 'java', 'pair', 'f13', 'retirement', 'kyverno')}
     for raw in note.read_text().splitlines():
         if raw.startswith('{'):
             observation = json.loads(raw)
@@ -331,7 +331,16 @@ def report_ci(note, selected=None):
             continue
         doc = json.loads(line)
         schema = doc.get('schema')
-        if schema == 'experimental-envelope-pair/v1':
+        if schema == 'experimental-envelope-f13/v1':
+            if (name != 'f13' or doc['case'] not in ('f13-ci', 'f13-admission', 'f13-recovery')
+                    or not re.fullmatch(r'sha256:[a-f0-9]{64}', doc['digest'])
+                    or not re.fullmatch(r'[a-f0-9]{40}', doc['revision'])):
+                raise ValueError('Invalid F13 observation')
+            observations = group.setdefault('f13', {})
+            if doc['case'] in observations:
+                raise ValueError('Duplicate F13 observation')
+            observations[doc['case']] = doc
+        elif schema == 'experimental-envelope-pair/v1':
             for field in ('initial', 'replacement'):
                 if not re.fullmatch(r'sha256:[0-9a-f]{64}', doc[field]):
                     raise ValueError('Invalid pair digest')
@@ -366,9 +375,12 @@ def report_ci(note, selected=None):
         cases = group.pop('cases')
         diagnostics = group.pop('diagnostics')
         recovery = group.pop('recovery', {})
+        if name == 'f13':
+            group['missingObservations'] = [case for case in ('f13-ci', 'f13-admission', 'f13-recovery')
+                                            if case not in group.get('f13', {})]
         if 'blockingAnalysis' in group:
             notice(name, 'blockingAnalysis', group.pop('blockingAnalysis'))
-        for section in ('installation', 'javaTests', 'apt', 'attempts', 'downloads', 'availability'):
+        for section in ('f13', 'installation', 'javaTests', 'apt', 'attempts', 'downloads', 'availability'):
             if section in group:
                 notice(name, section, {'observations': group.pop(section)})
         group.pop('profile')
@@ -390,7 +402,7 @@ def report_ci(note, selected=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('profile', choices=('fixed', 'node', 'java', 'pair'))
+    parser.add_argument('profile', choices=('fixed', 'node', 'java', 'pair', 'f13'))
     profile = parser.parse_args().profile
     report = {'schema': 'experimental-envelope-profile/v1', 'profile': profile,
               'engineSha': None, 'matrixStarted': False, 'lifecycle': None}

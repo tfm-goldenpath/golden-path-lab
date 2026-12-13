@@ -9,7 +9,7 @@ fi
 # This internal invocation is the direct child of the M1 supervisor.
 [[ $# == 3 && $1 == --delivery-child && ${GP_RUN_SUPERVISOR_PID:-} == "$PPID" &&
    ${GP_RUN_MODE:-} == development && ${GP_RUN_RECOVERY:-} == 0 ]] || {
-  echo 'Usage: experimental-envelope-admission.sh --profile fixed|node|java|pair' >&2
+  echo 'Usage: experimental-envelope-admission.sh --profile fixed|node|java|pair|f13' >&2
   exit 2
 }
 probe_profile=$2
@@ -19,7 +19,7 @@ probe_workspace=$3
 printf '%s\n' "$(basename -- "$GP_RUN_ROOT")" > "$probe_workspace/run-id"
 case "$probe_profile" in
   fixed) consumer_args=() ;;
-  node|java|pair) consumer_args=(--consumer "$probe_workspace/consumer") ;;
+  node|java|pair|f13) consumer_args=(--consumer "$probe_workspace/consumer") ;;
   *) exit 2 ;;
 esac
 # Consume the established producer observer without reading or retaining its artifacts.
@@ -27,7 +27,15 @@ gp_observe() {
   printf 'Producer checkpoint %s %s\n' "$1" "$2"
 }
 source "$probe_dir/../../../src/run-delivery.sh"
-delivery_run_through_authorization local --admission-backend experimental-envelope --evidence-mode development "${consumer_args[@]}"
+args=(local --admission-backend experimental-envelope --evidence-mode development "${consumer_args[@]}")
+if [[ "$probe_profile" == f13 ]]; then
+  delivery_run_through_evidence "${args[@]}"
+  touch -- "$probe_workspace/matrix-started"
+  source "$probe_dir/experimental-envelope-f13.sh"
+  experimental_f13_run
+  exit 0
+fi
+delivery_run_through_authorization "${args[@]}"
 if [[ "$probe_profile" == pair ]]; then
   delivery_prepare_replacement "$probe_workspace/replacement"
   delivery_run_workload replacement

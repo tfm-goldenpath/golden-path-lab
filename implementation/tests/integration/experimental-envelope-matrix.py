@@ -33,7 +33,7 @@ EVIDENCE_CASES = ('duplicate', 'reverse', 'omit-signature', 'omit-sbom', 'omit-p
                   'original-inventory-restored')
 AUTH_CASES = ('corrupt-results', 'foreign-results', 'unselected-fail', 'unselected-fail-first', 'verified-originals-restored')
 # Distinct oracles that cannot be inferred from the delivery's selected originals.
-UNEXERCISED = {'F13-pre-issuance': 'Delivery emits the results bundle before installing this backend.',
+UNEXERCISED = {'F13-pre-issuance': 'The separate f13 profile tests CI before issuance. Admission needs a complete four-E catalog.',
                'L01-second-image': 'The fixed profile has one digest. See the separate pair profile for two Node revisions.',
                'selected-fail-with-unselected-pass': 'A failing real delivery stops before issuing results. The synthetic oracle is recorded separately.',
                'hosted-wrong-issuer': 'This delivery uses its own local development key.',
