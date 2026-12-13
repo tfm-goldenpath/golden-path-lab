@@ -1,5 +1,89 @@
 # Autorización experimental por envoltorio inmutable — 1 de noviembre de 2026
 
+<a id="local-envelope"></a>
+## Autorización local experimental por envoltorio — diciembre de 2026
+
+El propietario autorizó implementar una alternativa optativa y ensayarla en Kubernetes mantenido. El [NO_GO de Kyverno 1.20 para bytes de declaración](kyverno-cel-migration.md#m2-1) conserva su alcance. Aquí la preparación confiable fija el blob OCI clásico que contiene todo el DSSE. Reempaquetar o volver a firmar puede exigir otra preparación. Cada imagen de reemplazo necesita sus cuatro asociaciones. Una declaración nueva sin seleccionar tampoco revoca la entrega preparada.
+
+Desde la raíz del repositorio en Linux AMD64, usa Cosign y Node fijados, las dependencias de esquema y Docker. Elige un directorio privado nuevo. La configuración confiable identifica clave pública local, raíz, fuente, imagen, contexto de admisión y namespace. Las asociaciones indican un bundle canónico y un envoltorio por requisito. La preparación comprueba firmas, sujeto, contenido y correspondencia, y devuelve el SHA-256 que consume el renderer. El administrador conserva ese valor en el contexto confiable.
+
+```bash
+catalog_sha256=$(node src/envelope-authorization.mjs prepare "$config" "$associations" "$work/catalog.json" | jq -er .catalogSha256)
+node src/envelope-authorization.mjs validate "$work/catalog.json" "$catalog_sha256"
+node src/envelope-policy.mjs "$work/catalog.json" "$catalog_sha256" "$image"
+bash implementation/tests/integration/install-envelope-tester.sh "$work/tools"
+mkdir -m 700 "$work/runs"
+python3 implementation/tests/integration/experimental-envelope-crypto.py \
+  --tester "$work/tools/tester" --scratch-parent "$work/runs" --fixture synthetic
+```
+
+El último comando usa un registro aislado, el tester oficial, firmas locales reales y predicados sintéticos identificados. El ciclo de desarrollo verifica el resultado y retira sus recursos. Si falla la retirada, usa la ruta de estado que imprime el supervisor con `experimental-envelope-crypto.py --recover RUTA_ESTADO_ABSOLUTA`. El catálogo y las herramientas descargadas por los comandos explícitos quedan bajo custodia del operador. No se genera un archivo histórico. La PR vincula los resultados a cada revisión. La aplicación en workloads, la identidad hosted y la adopción requieren pruebas y decisiones independientes.
+
+El ensayo con productores ejecuta el mismo tester sobre los originales de una entrega de desarrollo real. Requiere el entorno de desarrollo fijado. Los siete controles deben pasar antes de que un resultado firmado pueda autorizar la admisión.
+
+```bash
+bash implementation/tests/integration/experimental-envelope-delivery.sh --tester "$work/tools/tester"
+```
+
+### Admisión local optativa
+
+Desde la raíz del repositorio en el entorno de desarrollo Linux AMD64 fijado, ejecuta:
+
+```bash
+bash implementation/tests/integration/experimental-controller-trial.sh
+bash bin/deliver local --admission-backend experimental-envelope
+bash bin/deliver local --consumer "$consumer" --admission-backend experimental-envelope
+```
+
+El primer comando crea y retira un clúster kind propio para ensayar la instalación independientemente de los controles de la aplicación. La entrega vincula namespace, fuente y digest actuales al catálogo confiable. El webhook de Sigstore autentica los cuatro envoltorios seleccionados. ValidatingAdmissionPolicy de Kubernetes controla la referencia exacta y la configuración de seguridad de Pods y Deployments. El mutador excluye el namespace protegido, de modo que un tag permanece visible. El coordinador comprueba salud, tipado y peticiones de prueba con el actor restringido antes del despliegue. Un error de instalación o verificación detiene la entrega.
+
+Antes de crear la ClusterImagePolicy seleccionada, el instalador envía el mismo manifiesto al API server en modo dry-run. Registra cada intento y solo reintenta una conexión TCP rechazada al servicio verificado del webhook de políticas. La política se crea una sola vez.
+
+El instalador fija policy-controller v0.15.1, sus CRD oficiales, el índice de imagen, la identidad Linux AMD64 y el SHA-256 del chart 0.10.8. La imagen predeterminada del chart es v0.13.1. Se comprueban versión, commit e identidad de la imagen en ejecución. El README upstream enumera Kubernetes 1.27–1.29. El ensayo usa Kubernetes 1.35.8. La PR registra el resultado observado. El soporte declarado para esta pareja y la adopción requieren decisiones independientes.
+
+El ciclo de desarrollo retira clúster, registro y materiales privados. Tras una interrupción usa `bash bin/deliver cleanup "$estado_absoluto"` con el recibo de recuperación impreso. Omitir el selector devuelve la siguiente entrega a Kyverno. El coste añadido comprende una réplica del controlador, CRD, webhooks, políticas nativas, un manifiesto clásico y cuatro blobs privados por imagen y una verificación adicional de los cuatro bundles canónicos locales. La identidad hosted, la publicación y el cambio predeterminado siguen pendientes.
+
+El workflow experimental selecciona las pruebas a partir del diff de Git e identifica los trabajos omitidos como `NOT_EXECUTED`. Una PR exclusivamente documental ejecuta el selector ligero. Cuando el workflow esté en la rama predeterminada, se podrá repetir la instalación con `gh workflow run experimental-envelope.yml --ref <rama-revisada> -f profile=controller`. El evento de pull request permite probar este stack antes de integrarlo.
+
+### Reproducir la matriz de compatibilidad
+
+Ejecuta cada comando hasta su finalización en el mismo checkout fijado. El controlador de pruebas crea un entorno nuevo por perfil. Los consumidores independientes Node y Java usan su plantilla versionada y fijan el commit candidato del motor. El perfil fijo ejecuta primero la matriz detallada de admisión.
+
+```bash
+bash implementation/tests/integration/experimental-envelope-admission.sh --profile fixed
+bash implementation/tests/integration/experimental-envelope-admission.sh --profile node
+bash implementation/tests/integration/experimental-envelope-admission.sh --profile java
+bash implementation/tests/integration/experimental-controller-trial.sh --retirement-drill
+```
+
+El ensayo independiente de retirada interrumpe el controlador instalado antes de autorizar un workload, desconecta únicamente a ese proceso de Docker durante la limpieza y ejecuta la recuperación ordinaria de M1. Comprueba el resultado de la señal, las dos limpiezas, la desaparición de cada contenedor y volumen identificados por recibo y la retirada del directorio privado.
+
+La política de vulnerabilidades rechazó la plantilla Node independiente original. La captura de fuente también rechazó un cambio aplicado únicamente al Dockerfile del consumidor porque el perfil exige que coincida con la plantilla del motor fijado. La plantilla Node candidata aplica las mismas cinco versiones Alpine revisadas para la misma base de quotes-node. Los consumidores inicializados con este motor reciben la corrección. Al fijar un consumidor existente a este candidato, copia el Dockerfile de la plantilla y registra ambos cambios en Git antes de la entrega. El perfil sigue exigiendo correspondencia exacta, siete controles y firmas de la imagen real.
+
+| Ámbito | Oráculo |
+| --- | --- |
+| Bundles locales y blobs OCI clásicos | El tester oficial debe aceptar las cuatro selecciones originales y rechazar un E distinto frente a los mismos candidatos. |
+| quotes-node fijo | Actor restringido, peticiones Pod y Deployment, Pods generados, UPDATE rechazado, controles de evidencia y ejecución, rollout, digest y HTTP. |
+| Node y Java independientes | Configuración y revisión propias del consumidor, mismo commit del motor, controles obligatorios, autorización y observaciones de la carga por perfil. |
+| F13 y L01 | La falta de la identidad esperada es un error de configuración. Retirar resultados ya seleccionados es otro ensayo. L01 exige otro digest de imagen autorizado de forma independiente y verificar el reemplazo. |
+| Identidad hosted del producto | NOT_EXECUTED. Una clave local en Actions ejercita la confianza local. Un ensayo hosted requiere fijar ruta/ref del workflow protegido y commit del repositorio, emitir procedencia nativa para ambos digests, verificar cada bundle con identidad exacta de certificado e issuer GitHub, comprobar transparencia y contrastar la representación autenticada que devuelve admisión. Se deben probar la selección original y otra incorrecta con ese backend. El workflow histórico escribe en el registro y publica imágenes. Su destino y permisos requieren autorización expresa antes de ejecutarlo. |
+
+Cada `ACCEPT` o `POLICY_REJECTED` debe identificar la petición y el componente que aplicó el control. Un fallo del registro, webhook o una denegación ambigua se registra como `INTEGRATION_ERROR`. Los casos sin prerrequisitos observados quedan `NOT_EXECUTED`. La PR indica la combinación y el SHA realmente ensayados, incluidos los resultados desfavorables. Tras la retirada queda el resumen en los logs nativos de GitHub. Los originales eliminados dejan de ser recuperables por esa vía.
+
+El presupuesto prevé un solo clúster activo. M1 reserva 3 GiB y estima 5 GiB de Docker para Node, 7 GiB para Java y 2/4 GiB respectivamente para el escáner. Como estimación de planificación, reserva 1 GiB adicional para el controlador y los blobs clásicos. Al medir espacio libre, cuenta una sola vez cada filesystem compartido. Siguen activos los límites de tiempo y cuota de M1.
+
+El índice firmado oficial lleva la etiqueta v0.15.1. El binario Linux AMD64 de esa imagen declara la versión de módulo `v0.15.1+dirty` y el commit `cc75baab1d34d3bae47bde7bd934bf79e5ca3afc`. El instalador compara el log de arranque y el ID de la imagen en ejecución con esa identidad. La reproducibilidad desde fuentes requeriría su propia prueba.
+
+La instalación y retirada explícita del controlador fijado en Kubernetes 1.35.8 terminó con cero recursos del controlador. En el producto fijo, el candidato `89998ccd` cumplió 50 de 51 expectativas. Una petición legítima de prueba se aceptó cuando ya había cero endpoints listos. La matriz actual registra ese intervalo de drenaje por separado y comprueba la desaparición de todos los Pods y endpoints que sirven el webhook antes de probar la caída total. La construcción Java recibió HTTP 503 del snapshot firmado de Ubuntu antes de llegar a admisión. [Instalación y retirada](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48510242126) · [Observaciones de compatibilidad](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48512026769) · [Candidato actual y resultados](https://github.com/tfm-goldenpath/golden-path-lab/pull/90).
+
+El perfil de admisión ejecuta de forma secuencial el servicio fijo, Node y Java, el ensayo de retirada y la regresión del Kyverno predeterminado. En el disparo manual se selecciona con `-f profile=admission`. La prueba de recuperación registra el primer dry-run autorizado, código de salida, duración y causa pública acotada antes de que M1 retire los originales. Comprueba la configuración de política y envía un caso dirigido de rechazo de runtime. En `417072ff`, la caída total del controlador bloqueó la admisión. La primera petición legítima tras restaurarlo se aceptó en 144 ms con la misma preparación y el control nativo rechazó la petición prohibida. El registro y el plazo también se recuperaron al primer intento. La causa del fallo anterior en `c0568623` sigue sin determinarse. Si falla la adquisición de paquetes Java, el diagnóstico conserva la fase, el código de salida y la causa observada antes de la retirada. [Ejecución observada](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48573070635) · [Candidato actual y resultados por consumidor](https://github.com/tfm-goldenpath/golden-path-lab/pull/90).
+
+En `b035f448`, la primera petición legítima tras aparecer las réplicas y endpoints listos recibió una conexión TCP rechazada del servicio del webhook a los 77 ms. La comprobación funcional admite hasta cuatro peticiones idénticas en 12 segundos, con intervalos de 1, 2 y 4 segundos únicamente tras ese rechazo exacto de conexión. Registra cada intento y la duración total antes del rechazo dirigido. Un error de política, certificado, plazo o causa desconocida detiene la prueba. Antes de interrumpir el registro, la matriz comprueba con peticiones de esquema de política en modo dry-run que el API server alcanza el mismo servicio TLS. Estas peticiones conservan fría la caché de verificación del workload. [Fallo de conexión observado](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48580968201/job/149282699352).
+
+La plantilla Java conserva el índice AMD64 firmado de Ubuntu noble-security/main del 9 de noviembre de 2026 para APT y libapt `2.8.4ubuntu0.1`. En `2773049c`, Trivy comunicó el aviso HIGH de Ubuntu `CVE-2026-136270` para `libc-bin`, `libc6` y `locales` en `2.39-0ubuntu8.9`. La plantilla fija los tres paquetes a la versión corregida de Ubuntu `2.39-0ubuntu8.13` con un segundo índice fechado `20261210T150000Z`. Cada transacción verifica la firma de Ubuntu, las versiones y los SHA-256 antes de la instalación sin red. Los fallos de transporte permiten un máximo de dos adquisiciones por índice. Un paquete inesperado o un error de firma o digest detiene el build. En `c0546c75`, el primer intento se detuvo durante la resolución Maven antes de Surefire. El segundo intento, sobre el mismo árbol, verificó ambos conjuntos de paquetes Ubuntu, pasó las pruebas Java y completó la recuperación dirigida con el actor restringido. Su recibo nativo registró 248 ms. Cada consumidor tiene ahora su propio paso de informe para que sean visibles todos los casos y la limpieza. Los consumidores que adopten el motor deben incorporar en Git el Dockerfile de la plantilla y el nuevo pin del motor. [Hallazgos de Trivy y entrega original](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48586844270/job/149304212996) · [Candidato actual](https://github.com/tfm-goldenpath/golden-path-lab/pull/90).
+
+## Investigación histórica — noviembre de 2026
+
 **INCONCLUSIVE**. La selección mínima funciona, pero no se demuestra GO_LOCAL.
 Las fuentes oficiales inspeccionadas no acreditan una combinación del controlador
 con una versión de Kubernetes todavía mantenida. Eso no demuestra incompatibilidad

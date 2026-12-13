@@ -1,5 +1,66 @@
 # Kyverno CEL compatibility and attestation selection
 
+<a id="m2-1"></a>
+## M2.1 decision — 9 December 2026
+
+**NO_GO for explicit selection by signed statement bytes on the released Kyverno 1.20.0 Cosign admission path.** A delivery may authorize an older statement that still conforms. Kyverno chooses its own candidate before CEL can evaluate the preparation, and the original signed bytes do not reach the policy. Gate A settles that requirement. Human review is pending. [Español](../../ES/maintainers/kyverno-cel-migration.md#m2-1) · [Selection ADR](attestation-selection-contract.md)
+
+Trusted preparation binds repository and image digest, authority and trust conditions, source revision, policy version/configuration and admission scope. For **each image**, it fixes four SHA-256 values over the exact signed statement bytes (decoded DSSE payload). Admission must authenticate each selected statement and evaluate its own fields. The contract reserves write access to these expectations to trusted preparation. Image signature `sign/v1`, CycloneDX SBOM, provenance and verification results are independent. Results require `unitTests`, `manifestPolicy`, `workflowPolicy`, `vulnerabilityPolicy`, `signature`, `sbom` and `provenance`. Opt-in Node/Java quality remains separate. [Producer](../../../src/lib/attestations.sh) · [Content checks](../../../src/contracts.mjs)
+
+The legacy policy evaluates all matching statements in the characterized cases. Under the candidate contract, a newly issued, unselected FAIL leaves a selected PASS valid, and an unselected PASS cannot rescue a selected FAIL or an absent selection. Only a new trusted preparation changes that selection. Freshness and continuous revocation require separate decisions. [Legacy observations and candidate oracles](attestation-selection-contract.md)
+
+<a id="m2-1-sources"></a>
+### Official release and selection boundary
+
+| Evidence checked on 9 December | Consequence for this product |
+| --- | --- |
+| The latest stable controller and Linux AMD64 CLI were 1.20.0 (12 November, tag commit `f666af06e9bd310c7e730f1523c0430e90371a89`). Chart 3.10.0 declares that app version. Community patch support covers 1.20 and Kubernetes 1.34–1.37, including the pinned 1.35.8, also listed in the [upstream test matrix][k8s]. The end of support is estimated at the 1.21 release. [Release and CLI metadata][release] · [Chart index][chart] · [Support schedule][support] | The active 1.19.2/chart 3.9.2 combination is a legacy baseline. The current renderer emits `kyverno.io/v1 ClusterPolicy`. Upgrading its controller alone would stop enforcement. [Renderer](../../../implementation/policies/kyverno/render.py) · [Upgrade guide][upgrade] |
+| The released `ImageValidatingPolicy` CRD serves `policies.kyverno.io/v1`. Its in-toto selector contains a predicate type. The tag and the CLI's embedded CRD have identical bytes. Their SHA-256 matches the published CRD asset metadata. The released CRD serves v1 with `storage: false` and v1beta1 with `storage: true`, despite the guide's forecast of v1 storage. [Selector][schema] · [v1][v1storage] · [v1beta1][betastorage] · [CLI CRD][clicrd] · [Upgrade guide][upgrade] | Source and release metadata establish the API shape. Installed CRDs, webhook behavior and CLI execution were outside gate A. |
+| The product emits Sigstore v0.3 bundles with in-toto DSSE statements, including the image signature. The generic bundle signature check tests the image subject. An explicit `sign/v1` predicate is still required. The release handles Cosign bundle referrers and falls back to classic image attestations when it finds no usable bundle. The Cosign path verifies, filters by predicate type and passes each match through `AttestationToPayloadJSON`. Its pinned Cosign 3.1.3 decodes the signed bytes, parses them and marshals JSON for policy evaluation. [Image signature][imagesig] · [Attestation verifier][verify] · [Dependency][dep] · [Cosign conversion][convert] | Hashing the returned JSON cannot distinguish all original byte sequences. The image digest, OCI manifest/layer or bundle digest, publisher annotations and a signed ID lack the required binding to the same statement bytes and fields. |
+| The tag contains [#18049][pr18049]. For each predicate type it deduplicates converted payloads, then uses verified bundle time if all have it, otherwise statement time if all have it. Equal times are broken by payload bytes. Distinct candidates without a common time source cause an error. Only one candidate survives, also across attestors. CEL returns an attestor count and extracts one parsed payload. `getImageData` exposes the image descriptor. [SDK storage and parsing][sdk] · [Image descriptor][descriptor] · [Verifier selection][select] · [Ordering][ordering] · [CEL functions][cel] · [Extraction][extract] | Even if every signature is authentic and dates differ, trusted preparation cannot select the older candidate. Digesting a second registry read would break the association with the object authenticated by the verifier. |
+| The default verification cache is enabled, 10 MiB, 60 minutes. Its key uses the immutable image reference, attestor material and attestation definition. A hit can restore the retained payload. The default decompressed payload limit is 10,000,000 bytes. [Flags][flags] · [Cache key][cache] · [Restoration][extract] | Cache eviction or disabling the cache cannot add an exact-byte selector. Cold/warm behavior and E1 → E2 invalidation have no new runtime result. |
+
+At upstream main `81bb4b7ba98d3bebb20e5751444ca85cc5a436c4`, the CEL signatures, Cosign verifier and timestamp selector matched the stable tag byte for byte. Later changes address attestor success accounting, negative caching and inline trust roots. None supplies the missing statement selector in a released version. [Attestor accounting](https://github.com/kyverno/kyverno/commit/a203431639682d91dc8bdc0309bda007b154deea) · [Negative caching](https://github.com/kyverno/kyverno/commit/c34f5723e6cec7265f34864485053890e74a9000) · [Release-branch trust roots](https://github.com/kyverno/kyverno/commit/17ca391912a39ab98b5a8c41e018c666a405a6b1)
+
+### Gates and decision for the owner
+
+| Gate | Intended oracle | Result on M2.1 |
+| --- | --- | --- |
+| A · official capability | A supported release exposes the authenticated original bytes or their bound hash and selects the prepared statement before evaluating its fields. | **NO_GO** on source and release metadata. |
+| B · real signatures | All four authentic, selected and conforming → accept. Exact duplicates and reversed order → same outcome. Selected PASS/FAIL decides in both orders. Missing selected content or any one requirement → reject. Distinguish shared IDs, split fields, altered signatures/content and reserializations. Re-signing identical bytes preserves their identity under independently verified trust. Timestamps cannot change a preparation. | **NOT_EXECUTED**. No new cryptographic verdict. |
+| C · local admission | Attribute Pod CREATE, Deployment CREATE/UPDATE, generated Pods and protected subresources to the installed policy. Cover restricted actor/namespace, mutable or wrong image, signer, source, configuration and context, unchanged workload after a rejected update, E1 → E2, cold/warm cache, retries and concurrency. Classify registry access, permission, timeout, invalid policy and verifier failures as integration errors. | **NOT_EXECUTED**. No admission acceptance, attributable rejection or observed integration error. |
+| D · compatibility and hosted trust | Fixed quotes-node, independent Node and bounded Java on Linux AMD64, F07/F08/F11/F13 and L01 where applicable, legitimate rollout, deployed digest, HTTP, authorized recovery, interruption, incomplete cleanup and retirement of owned resources. L01 replacement needs its own digest and evidence. Hosted GitHub OIDC requires its own identity, certificate and transparency checks. | **NOT_EXECUTED**. No end-to-end migration, hosted identity or GP-RC1 claim. A local-key test in Actions would establish local trust only. |
+
+**Recommendation for review.** retain statement-byte identity and hold the migration. Resume only on evidence of a released, supported same-object selector. The previously examined policy-controller stable release was still 0.15.1. Its proposed OCI envelope identity can change on repacking or re-signing and would require an explicit owner decision. That investigation remains INCONCLUSIVE. There is no M2.2, M2.3 or M3 finalization on this result. [Latest policy-controller release][pc] · [Envelope proposal](immutable-envelope-authorization.md)
+
+M2.1 changes documentation only. There is no rollout or rollback to perform. Development used source and release metadata and created no cluster, registry, candidate package or archived evidence. The PR records exact checks and native Actions runs. Once temporary data and native logs expire, links and hashes cannot reconstruct them.
+
+[release]: https://github.com/kyverno/kyverno/releases/tag/v1.20.0
+[chart]: https://github.com/kyverno/kyverno/blob/d7ebfeff7e0310fceb7a332165de57f40935a01a/index.yaml#L26-L74
+[support]: https://github.com/kyverno/website/blob/2744d2905ee0e4c835249a1a88fc953230e75b06/src/content/docs/docs/installation/releases.md#L9-L25
+[k8s]: https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/.github/workflows/kubernetes-matrix.yaml#L45-L68
+[upgrade]: https://github.com/kyverno/website/blob/2744d2905ee0e4c835249a1a88fc953230e75b06/src/content/docs/docs/installation/upgrading.md#L32-L69
+[schema]: https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/config/crds/policies.kyverno.io/policies.kyverno.io_imagevalidatingpolicies.yaml#L55-L89
+[v1storage]: https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/config/crds/policies.kyverno.io/policies.kyverno.io_imagevalidatingpolicies.yaml#L2403-L2407
+[betastorage]: https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/config/crds/policies.kyverno.io/policies.kyverno.io_imagevalidatingpolicies.yaml#L7180-L7185
+[clicrd]: https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/cmd/cli/kubectl-kyverno/data/crds/policies.kyverno.io_imagevalidatingpolicies.yaml#L55-L89
+[imagesig]: https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/pkg/image/verifiers/ivpol/cosign/verifier.go#L344-L367
+[sdk]: https://github.com/kyverno/sdk/blob/ec436f305bf48c685693c79efa4f83ff2334740a/extensions/imagedataloader/loader.go#L392-L435
+[descriptor]: https://github.com/kyverno/sdk/blob/ec436f305bf48c685693c79efa4f83ff2334740a/extensions/imagedataloader/loader.go#L168-L173
+[verify]: https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/pkg/image/verifiers/ivpol/cosign/verifier.go#L403-L475
+[dep]: https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/go.mod#L38-L59
+[convert]: https://github.com/sigstore/cosign/blob/11926fa5bbbbde47e88fc006b625a17769b743b2/pkg/policy/attestation.go#L79-L165
+[pr18049]: https://github.com/kyverno/kyverno/pull/18049
+[select]: https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/pkg/image/verifiers/ivpol/cosign/verifier.go#L476-L511
+[ordering]: https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/pkg/image/verifiers/ivpol/cosign/timestamp.go#L118-L198
+[cel]: https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/pkg/cel/libs/imageverify/lib.go#L45-L74
+[extract]: https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/pkg/cel/libs/imageverify/impl.go#L416-L474
+[flags]: https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/cmd/internal/flag.go#L164-L172
+[cache]: https://github.com/kyverno/kyverno/blob/f666af06e9bd310c7e730f1523c0430e90371a89/pkg/image/verification/cache/client.go#L96-L172
+[pc]: https://github.com/sigstore/policy-controller/releases/tag/v0.15.1
+
+## Historical record — October 2026
+
 Status: **research ready for review; CEL adoption BLOCKED_CONTENT_SELECTION**. Base:
 `e0fbe6490794b0da679777d465117a43bdb482ad` (main after PR64), fetched on
 29 October 2026. Branch: `refactor/kyverno-cel-policies`.

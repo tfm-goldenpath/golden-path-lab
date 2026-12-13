@@ -200,12 +200,19 @@ delivery_analyze() {
     # Native check output survives ephemeral retirement. Only print bounded,
     # public package identifiers from the original, validated blocking report.
     jq -cn --slurpfile analysis "$state_dir/analysis.json" --slurpfile raw "$state_dir/vulnerabilities.json" '
-      def token: if type=="string" and test("^[A-Za-z0-9._+@:/~,-]{1,120}$") then . else null end;
-      $analysis[0] as $a | {status:$a.status, count:($a.diagnostics|length),
-        findings:[limit(12; $raw[0].Results[]?.Vulnerabilities[]? |
-          select(.Severity=="HIGH" or .Severity=="CRITICAL") |
-          {id:(.VulnerabilityID|token),package:(.PkgName|token),severity:.Severity,
-           installed:(.InstalledVersion|token),fixed:(.FixedVersion|token)})]} |
+      def field($pattern): if type=="string" and test($pattern) then . else null end;
+      def id: field("^(CVE-[0-9]{4}-[0-9]{4,12}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})\\z");
+      def package: field("^[A-Za-z0-9][A-Za-z0-9_.+-]{0,62}(:[A-Za-z0-9][A-Za-z0-9_.+-]{0,62})?\\z");
+      def version: field("^[0-9][A-Za-z0-9._+~:-]{0,39}(, ?[0-9][A-Za-z0-9._+~:-]{0,39})?\\z");
+      def source: field("^[a-z][a-z0-9.-]{0,31}\\z");
+      [limit(7; $raw[0].Results[]? as $result | $result.Vulnerabilities[]? |
+        select(.Severity=="HIGH" or .Severity=="CRITICAL") |
+        {id:(.VulnerabilityID|id), package:(.PkgName|package), severity:.Severity,
+         installed:(.InstalledVersion|version), fixed:(.FixedVersion|version),
+         ecosystem:($result.Type|source), advisorySource:(.DataSource.ID|source),
+         severitySource:(.SeveritySource|source)})] as $rows |
+      $analysis[0] as $a | {scanner:"trivy", status:$a.status, count:($a.diagnostics|length),
+        truncated:($rows|length>6), findings:$rows[:6]} |
       "Development analysis " + tojson' -r
   fi
   node "${engine_root:-${root:-$PWD}/../src}/vulnerability-evidence.mjs" authorize "$state_dir" "$image" > "$state_dir/analysis-authorization.json"

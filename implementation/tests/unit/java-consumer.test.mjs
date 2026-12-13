@@ -1,5 +1,6 @@
 // Synthetic Git/evidence fixtures. No Docker, admission or runtime claims.
 import {test} from 'node:test';
+import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -126,4 +127,109 @@ delivery_build "$service_root" '' '' '' consumer-v1
  assert.equal(args.trim().split('\n').at(-1),join(priv,'java-build-context'));
  assert.ok(fs.existsSync(join(priv,'java-build-context/src/test/resources/greeting.json')));
  assert.equal(fs.existsSync(join(priv,'java-build-context/target')),false);
+});
+
+test('Java runtime bootstrap retries only transient snapshot acquisition with fresh lists', t => {
+  const temp = fs.mkdtempSync(join(tmpdir(), 'java-apt-synthetic-'));
+  t.after(() => fs.rmSync(temp, {recursive:true, force:true}));
+  const dockerfile = fs.readFileSync(join(engine, 'templates/java-http/service/Dockerfile'), 'utf8');
+  const script = dockerfile.match(/^RUN <<'UBUNTU_SNAPSHOT'\n([\s\S]+?)^UBUNTU_SNAPSHOT$/m)[1];
+  const calls = join(temp, 'apt-calls');
+  fs.writeFileSync(join(temp, 'apt-get'), [
+    '#!/bin/sh', 'printf "%s\\n" "$*" >> "$CALLS"',
+    'case "$MODE:$*" in packages:*update|missing:*) exit 0 ;; esac',
+    'printf "%s\\n" "$DIAGNOSTIC" >&2', 'exit 100',
+  ].join('\n'), {mode:0o700});
+  for (const [diagnostic, attempts, cause] of [
+    ['E: Failed to fetch mirror+file:/fixture  502  Bad Gateway\nE: The repository does not have a Release file', 2, 'http-502'],
+    ['E: Hash Sum mismatch after 503  Service Unavailable', 1, 'checksum'],
+    ['W: GPG error: NO_PUBKEY with 503  Service Unavailable', 1, 'signature'],
+    ['E: The repository is not signed', 1, 'repository-metadata'],
+    ['E: Version xyz for apt was not found', 1, 'version-unavailable'],
+    ['E: Certificate verification failed', 1, 'tls'],
+    ['E: unknown repository error\n::warning::PRIVATE_CANARY', 1, 'unattributed'],
+  ]) {
+    fs.writeFileSync(calls, '');
+    const proc = spawnSync('sh', ['-s'], {input:script, encoding:'utf8', env:{
+      ...process.env, PATH:temp + ':' + process.env.PATH, TMPDIR:temp, CALLS:calls, DIAGNOSTIC:diagnostic,
+    }});
+    assert.equal(proc.status, 100, proc.stderr);
+    const commands = fs.readFileSync(calls, 'utf8').trim().split('\n');
+    assert.equal(commands.length, attempts);
+    const summaries = proc.stderr.trim().split('\n');
+    assert.equal(summaries.length, attempts);
+    for (const [index, command] of commands.entries()) {
+      assert.match(command, /Acquire::Retries=0/);
+      assert.match(command, /--error-on=any update$/);
+      assert.ok(command.includes('/attempt-' + (index + 1) + '/lists'));
+      assert.equal(summaries[index], 'Java APT diagnostic phase=index exit=100 cause=' + cause + ' attempt=' + (index + 1) + '/2 material=apt');
+    }
+    assert.deepEqual(fs.readdirSync(temp).sort(), ['apt-calls', 'apt-get']);
+  }
+  for (const [mode, phase, cause, exit] of [
+    ['packages', 'packages', 'version-unavailable', 100],
+    ['missing', 'verify-payload', 'missing-deb', 66],
+  ]) {
+    fs.writeFileSync(calls, '');
+    const proc = spawnSync('sh', ['-s'], {input:script, encoding:'utf8', env:{
+      ...process.env, PATH:temp + ':' + process.env.PATH, TMPDIR:temp, CALLS:calls,
+      DIAGNOSTIC:'E: Version xyz for apt was not found', MODE:mode,
+    }});
+    assert.equal(proc.status, exit, proc.stderr);
+    assert.equal(proc.stderr.trim(), 'Java APT diagnostic phase=' + phase + ' exit=' + exit + ' cause=' + cause + ' attempt=1/2 material=apt');
+    assert.doesNotMatch(fs.readFileSync(calls, 'utf8'), /--no-download/);
+  }
+});
+
+test('Java runtime installs only the pinned APT and glibc groups from separate dated indices', t => {
+  const temp = fs.mkdtempSync(join(tmpdir(), 'java-pinned-groups-'));
+  t.after(() => fs.rmSync(temp, {recursive:true, force:true}));
+  const dockerfile = fs.readFileSync(join(engine, 'templates/java-http/service/Dockerfile'), 'utf8');
+  const script = dockerfile.match(/^RUN <<'UBUNTU_SNAPSHOT'\n([\s\S]+?)^UBUNTU_SNAPSHOT$/m)[1];
+  // The fake payloads exercise the complete shell flow. Their hashes stay local to this fixture.
+  const fixtureScript = script.replace(/^([0-9a-f]{64})  (\S+\.deb)$/gm, (_, hash, filename) =>
+    createHash('sha256').update(filename).digest('hex') + '  ' + filename);
+  fs.writeFileSync(join(temp, 'apt-get'), [
+    '#!/bin/sh', 'set -eu',
+    'for arg do case "$arg" in Dir::Cache::archives=*) cache=${arg#*=} ;; esac; done',
+    'printf "%s\\n" "$*" >> "$CALLS"',
+    'case "$*" in *--download-only*) ;; *) exit 0 ;; esac',
+    'for arg do case "$arg" in apt=*|libapt-pkg6.0t64=*|libc6=*|libc-bin=*|locales=*)',
+    '  pkg=${arg%%=*}; arch=amd64; [ "$pkg" != locales ] || arch=all',
+    '  file="${pkg}_${arg#*=}_${arch}.deb"; printf %s "$file" > "$cache/$file"',
+    '  case "$MODE:$pkg" in extra:libc6) touch "$cache/extra.deb" ;; tampered:libc6) echo bad > "$cache/$file" ;; esac',
+    'esac; done',
+  ].join('\n'), {mode:0o700});
+  fs.writeFileSync(join(temp, 'dpkg-query'), [
+    '#!/bin/sh', 'case "$3" in apt|libapt-pkg6.0t64) version=2.8.4ubuntu0.1 ;;',
+    'libc6|libc-bin|locales) version=2.39-0ubuntu8.13 ;; *) exit 2 ;; esac',
+    '[ "$MODE:$3" != wrong:locales ] || version=2.39-0ubuntu8.9',
+    'echo "install ok installed $version"',
+  ].join('\n'), {mode:0o700});
+  const calls = join(temp, 'apt-calls');
+  for (const [mode, expectedStatus, reason] of [
+    ['success', 0, ''], ['extra', 67, 'unexpected-deb'], ['tampered', 1, 'checksum'],
+    ['wrong', 65, 'wrong-installed-version'],
+  ]) {
+    fs.writeFileSync(calls, '');
+    const proc = spawnSync('sh', ['-s'], {input:fixtureScript, encoding:'utf8', env:{
+      ...process.env, PATH:temp + ':' + process.env.PATH, TMPDIR:temp, CALLS:calls, MODE:mode,
+    }});
+    assert.equal(proc.status, expectedStatus, proc.stderr);
+    assert.match(proc.stdout, /snapshot 20261109T000000Z[\s\S]+verified material=apt/);
+    assert.match(proc.stdout, /snapshot 20261210T150000Z/);
+    const commands = fs.readFileSync(calls, 'utf8').trim().split('\n');
+    const glibc = commands.filter(command => command.includes('/glibc/attempt-1/'));
+    assert.equal(glibc.length, ['extra', 'tampered'].includes(mode) ? 2 : 3);
+    assert.ok(glibc[1].includes('--no-remove') && glibc[1].endsWith(
+      'install libc-bin=2.39-0ubuntu8.13 libc6=2.39-0ubuntu8.13 locales=2.39-0ubuntu8.13'));
+    if (expectedStatus === 0) {
+      assert.match(glibc[2], /--no-download --no-remove/);
+      assert.match(proc.stdout, /Java APT verified material=glibc/);
+    } else {
+      assert.match(proc.stderr, new RegExp('cause=' + reason + ' attempt=1/2 material=glibc'));
+      assert.doesNotMatch(proc.stdout, /verified material=glibc/);
+    }
+    assert.deepEqual(fs.readdirSync(temp).sort(), ['apt-calls', 'apt-get', 'dpkg-query']);
+  }
 });

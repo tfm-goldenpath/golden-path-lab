@@ -7,6 +7,8 @@
 evidencias, autoriza su despliegue en kind local efímero, observa la carga y
 retira los recursos y resultados temporales al finalizar.
 
+La opción de desarrollo local `--admission-backend experimental-envelope` permite ensayar un segundo controlador. Consulta los [comandos, la identidad de evidencia y los límites de soporte](maintainers/immutable-envelope-authorization.md#local-envelope).
+
 <a id="preparar-y-ejecutar"></a>
 
 ## Requisitos y capacidad

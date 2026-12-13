@@ -48,12 +48,24 @@ test('actual projected runtime executes source, service, policy and package oper
  }
  for(const name of ['tests','scripts/lib','scripts/demo.sh','scripts/package-evidence.py','demo','evidence']) assert.equal(existsSync(join(root,name)),false,name);
  assert.match(pass(run('python3',[join(d,'src/evidence-lifecycle.py'),'--help'],d)),/supervise/);
+ assert.match(pass(run('python3',['-I','-S',join(d,'src/envelope-controller.py'),'--help'],d)),/install,remove/);
+ const entry=join(d,'bin/deliver');
+ assert.match(pass(run('bash',[entry,'--help'],d)),/--admission-backend/);
+ for (const args of [
+   ['--admission-backend','unknown'],
+   ['--admission-backend','experimental-envelope','--evidence-mode','candidate'],
+   ['--admission-backend','kyverno','--admission-backend','experimental-envelope'],
+ ]) {
+   assert.equal(run('bash',[entry,'local',...args],d).status,2);
+   assert.equal(existsSync(join(root,'.tmp/runs')),false);
+ }
  assert.match(pass(run('python3',['-I','-S',join(d,'src/finalize-candidate.py'),'--help'],d)),/restore/);
  // Explicitly synthetic source metadata for a unit test; real integration uses
  // the original candidate commit through product-boundary.py's sparse checkout.
  pass(run('git',['init','-q'],d));pass(run('git',['add','.'],d));
  pass(run('git',['-c','user.name=Synthetic test','-c','user.email=synthetic@example.invalid','commit','-qm','Synthetic projected runtime test'],d));
  cpSync(join(implementation,'tooling/node_modules'),join(root,'tooling/node_modules'),{recursive:true});
+ assert.equal(pass(run('node',['--input-type=module','-e',"await import('./src/envelope-runtime.mjs'); await import('./src/envelope-publication.mjs')"],d)),'');
  assert.equal(captureDeliverySource(root).sha256,captureDeliverySource(implementation).sha256);
  const capture=()=>run('node',[join(d,'src/delivery-source.mjs'),root],d);
  pass(capture());
