@@ -19,6 +19,25 @@ def result(text, status=1):
 
 
 class MatrixTests(unittest.TestCase):
+    def test_l01_replacement_requires_generation_new_replicaset_and_new_pods(self):
+        before = {'deployment':'deployment', 'generation':1, 'replicasets':['first'], 'pods':['pod1']}
+        after = dict(before, generation=2, replicasets=['second'], pods=['pod2'])
+        m.check_transition(before, after)
+        for change in (dict(generation=1), dict(deployment='different'), dict(replicasets=['first']),
+                       dict(pods=['pod1']), dict(pods=[]), dict(replicasets=[])):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                m.check_transition(before, {**after, **change})
+
+    def test_l01_rejection_needs_one_named_native_policy(self):
+        control = 'gp-envelope-deployments'
+        denial = f"ValidatingAdmissionPolicy '{control}' with binding '{control}' denied request: IMAGE_REPOSITORY: unprepared"
+        m.require_image_denial(result(denial), control)
+        for response in (result(denial, 0), result(denial, 124), result('failed to fetch layer'),
+                         result(denial + '\n' + denial), result(denial.replace(control, 'other')),
+                         result(denial.replace('IMAGE_REPOSITORY:', 'RUNTIME:'))):
+            with self.assertRaises(RuntimeError):
+                m.require_image_denial(response, control)
+
     def test_controller_list_is_typed_namespaced_and_empty_only_on_success(self):
         matrix = object.__new__(m.Matrix)
         response = lambda obj:subprocess.CompletedProcess([],0,json.dumps(obj),'')

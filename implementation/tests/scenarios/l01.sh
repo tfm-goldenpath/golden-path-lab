@@ -40,6 +40,12 @@ scenario_l01_prepare_update() (
   fi
 )
 
+# Shared with the isolated two-revision trial. The caller owns the port forward.
+scenario_l01_apply_and_probe() {
+  actor tfm-golden apply -f "$state_dir/tfm-golden.json" > "$state_dir/L01-update.log"
+  probe tfm-golden
+}
+
 scenario_l01_update() (
   # This subshell owns only its port-forward; infrastructure cleanup stays with
   # demo.sh. Preserve failures while ensuring a failed probe leaves no process.
@@ -73,8 +79,7 @@ scenario_l01_update() (
     scenario_provenance_fault F10 authorized
   fi
   record 'L01: replace the deployed image and verify the new Pods'
-  actor tfm-golden apply -f "$state_dir/tfm-golden.json" > "$state_dir/L01-update.log"
-  probe tfm-golden
+  scenario_l01_apply_and_probe
   cmp "$parent_state/tfm-reference-quote.json" "$state_dir/tfm-golden-quote.json"
   k -n tfm-golden get deployment quotes-node -o json > "$state_dir/deployment.json"
   k -n tfm-golden get pods -l app=quotes-node -o json > "$state_dir/pods.json"

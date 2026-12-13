@@ -37,6 +37,23 @@ if [[ "$probe_profile" == pair ]]; then
     select([$images[].image] == [$published[0].image, $published[0].replacement.image]) |
     select(all($images[]; (.evidence | length) == 4)) |
     {schema:"experimental-envelope-pair/v1",initial:($images[0].image|split("@")[1]),replacement:($images[1].image|split("@")[1])}'
+  python3 "$probe_dir/experimental-envelope-matrix.py" initial --profile node
+  workload_http tfm-golden
+  source "$probe_dir/../scenarios/l01.sh"
+  # Bash dynamic scope keeps the primary M1 state and cleanup owner intact.
+  verify_replacement() {
+    local state_dir="$state_dir/replacement" consumer_root="$probe_workspace/replacement"
+    local service_root="$consumer_root/service" image_repo digest image repository commit
+    load_delivery_context
+    delivery_source_recheck
+    scenario_l01_apply_and_probe
+    python3 "$probe_dir/experimental-envelope-matrix.py" replacement --profile node
+    workload_http tfm-golden
+    cmp "$GP_RUN_STATE/consumer-response.json" "$state_dir/consumer-response.json"
+    jq -cn '{schema:"experimental-envelope-admission-case/v1",case:"l01-http-both",observed:"ACCEPT",
+             control:"consumer-commit-and-response",matched:true}'
+  }
+  verify_replacement
   exit 0
 fi
 delivery_run_workload

@@ -34,7 +34,7 @@ EVIDENCE_CASES = ('duplicate', 'reverse', 'omit-signature', 'omit-sbom', 'omit-p
 AUTH_CASES = ('corrupt-results', 'foreign-results', 'unselected-fail', 'unselected-fail-first', 'verified-originals-restored')
 # Distinct oracles that cannot be inferred from the delivery's selected originals.
 UNEXERCISED = {'F13-pre-issuance': 'Delivery emits the results bundle before installing this backend.',
-               'L01-second-image': 'Needs a second independently authenticated image and four trusted associations.',
+               'L01-second-image': 'The fixed profile has one digest. See the separate pair profile for two Node revisions.',
                'selected-fail-with-unselected-pass': 'A failing real delivery stops before issuing results. The synthetic oracle is recorded separately.',
                'hosted-wrong-issuer': 'This delivery uses its own local development key.',
                'interrupted-admission': 'Requires separate supervised interruption and recovery.',
@@ -137,7 +137,7 @@ class Matrix:
     namespace = NAMESPACE
     diagnostic = staticmethod(short_diagnostic)
 
-    def __init__(self, profile):
+    def __init__(self, profile, context='context'):
         self.profile = profile
         self.rows = {}
         self.state = Path(os.environ['GP_RUN_STATE'])
@@ -158,7 +158,7 @@ class Matrix:
             raise ValueError('Run ownership differs from the M1 receipt')
         # Revalidate the kind node ID, isolated registry, and exact admin kubeconfig
         # against the live daemon before any lab mutation. M1 retires the copy.
-        scratch = Path(receipt['privateDirectory']) / 'envelope-matrix-context'
+        scratch = Path(receipt['privateDirectory']) / ('envelope-matrix-' + context)
         scratch.mkdir(mode=0o700)
         self.kube = str(backend.Cluster(receipt,state,scratch).config)
         expected_profile = 'delivery-v1' if profile == 'fixed' else 'consumer-v1'
@@ -175,27 +175,31 @@ class Matrix:
         if (publication['image'] != self.image or hashlib.sha256(raw).hexdigest() != publication['catalogSha256']
                 or self.catalog['admission'] != {'namespace': NAMESPACE, 'context': self.cluster}):
             raise ValueError('Prepared input differs from active image or context')
-        expected = 'gp-envelope-' + hashlib.sha256(self.image.encode()).hexdigest()[:40]
-        self.cip = self.get('clusterimagepolicy.policy.sigstore.dev', expected)
-        # Compare the entire live spec after Kubernetes performs its defaulting.
-        # The comparison input is freshly rendered from the publication receipt.
-        rendered = subprocess.run(['node', str(ROOT/'src/envelope-policy.mjs'), str(self.state/'envelope-catalog.json'),
-                                   publication['catalogSha256'], self.image], capture_output=True, text=True, timeout=30)
-        if rendered.returncode:
-            raise ValueError('Unable to render the publication receipt for comparison')
-        desired = json.loads(rendered.stdout)
-        if desired['metadata']['name'] != expected or self.cip['spec']['mode'] != 'enforce':
-            raise ValueError('Expected enforcing CIP for the published digest')
-        desired['metadata']['resourceVersion'] = self.cip['metadata']['resourceVersion']
-        dry_run = as_json(self.k('replace', '--dry-run=server', '-f', '-', '-o', 'json', obj=desired),
-                          'compare rendered ClusterImagePolicy by server-side dry run')
-        if dry_run['metadata']['uid'] != self.cip['metadata']['uid'] or dry_run['spec'] != self.cip['spec']:
-            raise ValueError('Live CIP authority, selection or policy differs from trusted preparation')
+        self.cip = self.verify_policy(self.image, publication)
         for kind in ('validatingwebhookconfiguration','mutatingwebhookconfiguration'):
             backend.check_hook(self.get(kind,backend.HOOK),kind,backend.HOOK)
         if self.get('namespace',NAMESPACE)['metadata']['labels'].get('policy.sigstore.dev/include') != 'true':
             raise ValueError('Workload namespace is outside the validating webhook selector')
         self.webhook = backend.HOOK
+
+    def verify_policy(self, image, publication):
+        expected = 'gp-envelope-' + hashlib.sha256(image.encode()).hexdigest()[:40]
+        cip = self.get('clusterimagepolicy.policy.sigstore.dev', expected)
+        # Compare the entire live spec after Kubernetes performs its defaulting.
+        # The comparison input is freshly rendered from the publication receipt.
+        rendered = subprocess.run(['node', str(ROOT/'src/envelope-policy.mjs'), str(self.state/'envelope-catalog.json'),
+                                   publication['catalogSha256'], image], capture_output=True, text=True, timeout=30)
+        if rendered.returncode:
+            raise ValueError('Unable to render the publication receipt for comparison')
+        desired = json.loads(rendered.stdout)
+        if desired['metadata']['name'] != expected or cip['spec']['mode'] != 'enforce':
+            raise ValueError('Expected enforcing CIP for the published digest')
+        desired['metadata']['resourceVersion'] = cip['metadata']['resourceVersion']
+        dry_run = as_json(self.k('replace', '--dry-run=server', '-f', '-', '-o', 'json', obj=desired),
+                          'compare rendered ClusterImagePolicy by server-side dry run')
+        if dry_run['metadata']['uid'] != cip['metadata']['uid'] or dry_run['spec'] != cip['spec']:
+            raise ValueError('Live CIP authority, selection or policy differs from trusted preparation')
+        return cip
 
     def file(self, name):
         return json.loads((self.state / name).read_bytes())
@@ -425,11 +429,113 @@ class Matrix:
         self.decision(cases[-1],self.create(self.pod('envelope-original-restored')),ACCEPT,'restored-classic-manifest','')
 
 
+def require_image_denial(result, control):
+    if result.returncode != 1 or classify(result, control, 'IMAGE_REPOSITORY:') != REJECT:
+        raise RuntimeError('Expected immutable reference rejection at ' + control + ': ' + short_diagnostic(result))
+
+
+def check_transition(before, after):
+    if (after['deployment'] != before['deployment'] or after['generation'] <= before['generation']
+            or any(not after[key] or not before[key] or set(before[key]) & set(after[key])
+                   for key in ('pods', 'replicasets'))):
+        raise ValueError('Replacement must advance the same Deployment with new owners and Pods')
+
+
+def live_revision(matrix, image):
+    deployment = matrix.get('deployment', 'quotes-node', '-n', NAMESPACE)
+    pods = matrix.get('pods', '-l', 'app=quotes-node', '-n', NAMESPACE)
+    # Use the product validator on the same pair of reads used for UID checks.
+    # This profile builds a single linux/amd64 manifest with --provenance=false
+    # and --sbom=false. A different imageID cannot prove an index association.
+    directory = matrix.state / 'pair-live'
+    directory.mkdir(mode=0o700, exist_ok=True)
+    for name, value in [('deployment', deployment), ('pods', pods)]:
+        (directory / (name + '.json')).write_text(json.dumps(value))
+    previous = '--same-image' if image == matrix.image else matrix.image
+    result = subprocess.run(['node', str(ROOT/'src/check-image-rollout.mjs'), previous, image,
+                             str(directory/'deployment.json'), str(directory/'pods.json')],
+                            capture_output=True, text=True, timeout=30)
+    verified = as_json(result, 'verify running image and replicas')
+    owners = set()
+    members = {}
+    for pod in pods['items']:
+        if pod['metadata'].get('deletionTimestamp'):
+            continue
+        replica = controller_reference(pod, 'ReplicaSet')
+        rs = matrix.get('replicaset', replica['name'], '-n', NAMESPACE)
+        owner = controller_reference(rs, 'Deployment')
+        if (replica['uid'] != rs['metadata']['uid'] or owner['uid'] != deployment['metadata']['uid']
+                or owner['name'] != 'quotes-node' or rs['spec']['replicas'] < 1
+                or rs['spec']['template']['spec']['containers'][0]['image'] != image):
+            raise ValueError('Pod does not belong to the live Deployment revision')
+        owners.add(replica['uid'])
+        members[pod['metadata']['uid']] = pod['spec']
+    if (len(owners) != 1 or len(members) != deployment['spec']['replicas']
+            or set(members) != {item['uid'] for item in verified['pods']}):
+        raise ValueError('Unexpected active owner or Pod set')
+    return {'deployment':deployment['metadata']['uid'], 'generation':deployment['metadata']['generation'],
+            'spec':deployment['spec'], 'replicasets':sorted(owners), 'pods':members}
+
+
+def observe_pair(stage):
+    matrix = Matrix('node', stage)
+    publication = matrix.file('envelope-publication.json')
+    replacement = publication['replacement']['image']
+    if [entry['image'] for entry in matrix.catalog['images']] != [matrix.image, replacement]:
+        raise ValueError('Unexpected prepared pair')
+    matrix.verify_policy(replacement, publication)
+    image = matrix.image if stage == 'initial' else replacement
+    initial = live_revision(matrix, image)
+    if stage == 'initial':
+        deployed = matrix.file('deployed-image.json')
+        original = matrix.file('deployment.json')
+        if (deployed.get('toImage') != image or deployed.get('status') != 'PASS'
+                or {p['uid'] for p in deployed['pods']} != set(initial['pods'])
+                or protected_spec(original) != [initial['deployment'], initial['generation'], initial['spec']]):
+            raise ValueError('I1 differs from the original rollout receipt')
+        matrix.record('l01-initial-rollout', ACCEPT, ACCEPT, 'restricted-actor-and-deployed-digest')
+        with (matrix.state/'pair-initial.json').open('x') as out:
+            json.dump(initial, out)
+    else:
+        check_transition(matrix.file('pair-initial.json'), initial)
+        matrix.record('l01-update', ACCEPT, ACCEPT, 'deployment-generation-replicaset-pods-digest')
+    # Only the immutable reference changes. The native policy must reject
+    # admission before any registry operation could supply a failure oracle.
+    third = matrix.image.split('@')[0] + '@sha256:' + '3'*64
+    if third in (matrix.image, replacement):
+        raise ValueError('Third image is already authorized')
+    field = '/spec/template/spec/containers/0/image'
+    patch = [{'op':'test','path':'/metadata/uid','value':initial['deployment']},
+             {'op':'test','path':'/metadata/generation','value':initial['generation']},
+             {'op':'test','path':field,'value':image},
+             {'op':'replace','path':field,'value':third}]
+    result = matrix.k('patch', 'deployment', 'quotes-node', '-n', NAMESPACE, '--type=json',
+                      '-p', json.dumps(patch), actor=True)
+    require_image_denial(result, 'gp-envelope-deployments')
+    matrix.record('l01-' + stage + '-i3-update', REJECT, REJECT, 'gp-envelope-deployments')
+    pod = matrix.pod('l01-unprepared')
+    pod['spec']['containers'][0]['image'] = third
+    require_image_denial(matrix.create(pod), 'gp-envelope-pods')
+    matrix.record('l01-' + stage + '-i3-pod-dry-run', REJECT, REJECT, 'gp-envelope-pods')
+    if initial != live_revision(matrix, image):
+        raise ValueError('Rejected update changed the workload or active Pods')
+    matrix.record('l01-' + stage + '-intact', ACCEPT, ACCEPT, 'live-generation-template-owners-digest')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('operation',choices=['observe','unreached'])
+    parser.add_argument('operation',choices=['observe','unreached','initial','replacement'])
     parser.add_argument('--profile',required=True,choices=['fixed','node','java'])
     args = parser.parse_args()
+    if args.operation in ('initial', 'replacement'):
+        try:
+            if args.profile != 'node':
+                raise ValueError('The pair probe requires the independent Node consumer')
+            observe_pair(args.operation)
+            return 0
+        except (OSError, ValueError, RuntimeError, subprocess.SubprocessError, KeyError, IndexError, TypeError) as error:
+            report_errors(error)
+            return 1
     rotation = module('envelope_matrix_rotation',HERE/'experimental-envelope-rotation.py')
     cases = list(BASE_CASES)
     if args.profile == 'java':
