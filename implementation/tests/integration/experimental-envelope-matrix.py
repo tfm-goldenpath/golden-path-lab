@@ -138,7 +138,6 @@ class Matrix:
     diagnostic = staticmethod(short_diagnostic)
 
     def __init__(self, profile, context='context'):
-        self.profile = profile
         self.rows = {}
         self.state = Path(os.environ['GP_RUN_STATE'])
         backend = module('envelope_matrix_controller', ROOT / 'src/envelope-controller.py')
@@ -165,6 +164,8 @@ class Matrix:
         if (state['profile'] != expected_profile or (profile != 'fixed' and
                 state.get('consumerBinding', {}).get('profile') != profile + '-http-consumer/v1')):
             raise ValueError('Selected profile differs from trusted delivery')
+        revision = state['sourceCommit'] if profile == 'fixed' else state['consumerBinding']['engineCommit']
+        self.identity = {'profile':profile, 'revision':revision, 'runId':receipt['runId'], 'digest':state['digest']}
         self.cluster = state['cluster']
         self.image = state['imageRepository'] + '@' + state['digest']
         self.build_tag = state['buildTag']
@@ -290,7 +291,7 @@ class Matrix:
         if detail:
             row['detail'] = str(detail)[:280]
         self.rows[case] = row
-        print(json.dumps({'schema':'experimental-envelope-admission-case/v1','profile':self.profile,**row},separators=(',',':')), flush=True)
+        print(json.dumps({'schema':'experimental-envelope-admission-case/v1',**self.identity,**row},separators=(',',':')), flush=True)
 
     def decision(self, name, result, expected, control, marker):
         observed = classify(result,control,marker)
@@ -484,14 +485,32 @@ def live_revision(matrix, image):
             'spec':deployment['spec'], 'replicasets':sorted(owners), 'pods':members}
 
 
+def pair_receipt(matrix, publication):
+    images = matrix.catalog['images']
+    prepared = [publication['image'], publication['replacement']['image']]
+    if (prepared[0] != matrix.image or [entry['image'] for entry in images] != prepared
+            or any(set(entry['evidence']) != {'signature', 'sbom', 'provenance', 'results'}
+                   or entry['consumerBinding']['profile'] != 'node-http-consumer/v1'
+                   or entry['consumerBinding']['engineCommit'] != matrix.identity['revision'] for entry in images)):
+        raise ValueError('Unexpected prepared pair')
+    first, second = [image.split('@') for image in prepared]
+    if (len(first) != 2 or len(second) != 2 or first[0] != second[0] or first == second
+            or any(not re.fullmatch(r'sha256:[a-f0-9]{64}', entry[1]) for entry in (first, second))):
+        raise ValueError('Invalid pair digest')
+    return dict(schema='experimental-envelope-pair/v1', profile='pair', revision=matrix.identity['revision'],
+                runId=matrix.identity['runId'], initial=first[1], replacement=second[1])
+
+
 def observe_pair(stage):
     matrix = Matrix('node', stage)
     publication = matrix.file('envelope-publication.json')
+    receipt = pair_receipt(matrix, publication)
     replacement = publication['replacement']['image']
-    if [entry['image'] for entry in matrix.catalog['images']] != [matrix.image, replacement]:
-        raise ValueError('Unexpected prepared pair')
     matrix.verify_policy(replacement, publication)
+    if stage == 'initial':
+        print(json.dumps(receipt, separators=(',', ':')), flush=True)
     image = matrix.image if stage == 'initial' else replacement
+    matrix.identity.update(profile='pair', digest=image.split('@')[1])
     initial = live_revision(matrix, image)
     if stage == 'initial':
         deployed = matrix.file('deployed-image.json')

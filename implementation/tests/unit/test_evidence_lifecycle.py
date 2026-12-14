@@ -90,6 +90,91 @@ sys.exit(m.main(sys.argv[2:]))
             L.write_new(state / 'finalization.json', {'cleanupStatus': 0, 'retentionStatus': 0})
         return receipt
 
+    def test_publication_refuses_fifo_in_either_supervised_state_before_registry_access(self):
+        for replacement in (False, True):
+            receipt = L.create(self.parent, 'delivery', 'development')
+            state = Path(receipt['stateDirectory'])
+            run = receipt['runId']
+            registry = 'tfm-zot-' + run
+            env = dict(os.environ, GP_RUN_STATE=str(state), GP_RUN_ROOT=receipt['rootDirectory'],
+                       GP_RUN_PRIVATE=receipt['privateDirectory'], GP_RUN_MODE='development',
+                       GP_RUN_SUPERVISOR_PID=str(os.getpid()), GP_RUN_RECOVERY='0')
+            directory = state
+            if replacement:
+                L.write_new(state / 'state.json', dict(profile='consumer-v1', mode='local', identity='local-development-key',
+                            private=receipt['privateDirectory'], imageRepository='fixture', digest='sha256:' + 'b'*64,
+                            cluster='tfm-' + run, registry=registry, ownedContainers={registry: 'a'*64}))
+                directory = state / 'replacement'
+                directory.mkdir()
+            os.mkfifo(directory / 'state.json')
+            result = subprocess.run(['node', str(SCRIPT.parent/'envelope-publication.mjs'), str(state),
+                                     'tfm-golden', 'tfm-' + run, '--replacement'],
+                                    env=env, capture_output=True, timeout=5, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('INPUT_SIZE_OR_TYPE', result.stderr)
+            self.assertEqual(result.stdout, '')
+            self.assertFalse((state / 'envelope-catalog.json').exists())
+
+    def test_interrupt_replacement_and_retry_failed_retirement_preserves_initial_failure(self):
+        # Real Bash stage, signal and M1 supervision. The inputs and the failing
+        # resource adapter are synthetic. No registry or cluster is contacted.
+        foreign = self.parent / 'other'
+        foreign.touch()
+        stage = """
+set -Eeuo pipefail
+engine_root=$1
+source "$engine_root/run-delivery.sh"
+source "$engine_root/lib/context.sh"
+contract="$engine_root/contracts.mjs"
+state_dir=$GP_RUN_STATE
+id=${state_dir##*/}
+digest=sha256:unused
+admission_backend=experimental-envelope
+consumer_profile=node-http-consumer/v1
+evidence_mode=development
+delivery_source_recheck() { :; }
+environment_capacity() { :; }
+delivery_step() {
+  [[ "$1" == source ]]
+  kill -TERM "$BASHPID"
+}
+delivery_prepare_replacement "$GP_RUN_PRIVATE"
+touch "$state_dir/unreachable"
+"""
+        child = f"""
+import json, os, pathlib, subprocess, sys
+s = pathlib.Path(os.environ['GP_RUN_STATE'])
+registry = 'tfm-zot-' + s.name
+(s/'database-identity.json').write_text('{{}}')
+(s/'state.json').write_text(json.dumps(dict(profile='consumer-v1', mode='local', identity='local-development-key',
+    cluster='tfm-' + s.name, private=os.environ['GP_RUN_PRIVATE'], registry=registry,
+    ownedContainers={{registry:'a'*64}}, consumerBinding=dict(profile='node-http-consumer/v1'),
+    imageRepository='fixture', digest='sha256:'+'1'*64)))
+code = subprocess.run(['bash','-c',{stage!r},'bash',{str(SCRIPT.parent)!r}]).returncode
+sys.argv[1] = str(code if code >= 0 else 128-code)
+""" + CHILD
+        result, first = self.invoke(child=child, cleanup=1)
+        self.assertEqual(result.returncode, 143, result.stderr)
+        self.assertEqual(first['functionalExitStatus'], 143)
+        self.assertTrue(first['retained'])
+        state = Path(first['recoveryDirectory'])
+        self.assertTrue((state / 'replacement/delivery-steps.json').is_file())
+        for name in ('unreachable', 'envelope-catalog.json', 'envelope-publication.json'):
+            self.assertFalse((state / name).exists())
+        # Read the original outcome once, before writing the new cleanup status.
+        recover = CHILD.replace("s=pathlib.Path(os.environ['GP_RUN_STATE'])",
+                                "s=pathlib.Path(os.environ['GP_RUN_STATE'])\nsys.argv[1]=str(json.loads((s/'finalization.json').read_text())['functionalExitStatus'])")
+        failed, retry = self.recover(state, cleanup=1, child=recover)
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertTrue(retry['retained'])
+        self.assertEqual(retry['cleanupStatus'], 1)
+        result, recovered = self.recover(state, child=recover)
+        self.assertEqual(result.returncode, 143, result.stderr)
+        self.assertEqual(recovered['functionalExitStatus'], 143)
+        self.assertEqual(recovered['cleanupStatus'], 0)
+        self.assertFalse(recovered['retained'])
+        self.assertEqual(list(self.parent.iterdir()), [foreign])
+
     def test_development_pass_retires_owned_outputs_without_an_archive(self):
         result, summary = self.invoke()
         self.assertEqual(result.returncode, 0, result.stderr)

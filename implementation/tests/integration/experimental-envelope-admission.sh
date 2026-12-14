@@ -40,11 +40,7 @@ if [[ "$probe_profile" == pair ]]; then
   delivery_prepare_replacement "$probe_workspace/replacement"
   delivery_run_workload replacement
   touch -- "$probe_workspace/matrix-started"
-  jq -cen --slurpfile catalog "$state_dir/envelope-catalog.json" --slurpfile published "$state_dir/envelope-publication.json" '
-    $catalog[0].images as $images |
-    select([$images[].image] == [$published[0].image, $published[0].replacement.image]) |
-    select(all($images[]; (.evidence | length) == 4)) |
-    {schema:"experimental-envelope-pair/v1",initial:($images[0].image|split("@")[1]),replacement:($images[1].image|split("@")[1])}'
+  revision=$(git -C "$probe_dir" rev-parse HEAD)
   python3 "$probe_dir/experimental-envelope-matrix.py" initial --profile node
   workload_http tfm-golden
   source "$probe_dir/../scenarios/l01.sh"
@@ -60,8 +56,10 @@ if [[ "$probe_profile" == pair ]]; then
     python3 "$probe_dir/experimental-envelope-matrix.py" replacement --profile node
     workload_http tfm-golden
     cmp "$GP_RUN_STATE/consumer-response.json" "$state_dir/consumer-response.json"
-    jq -cn '{schema:"experimental-envelope-admission-case/v1",case:"l01-http-both",observed:"ACCEPT",
-             control:"consumer-commit-and-response",matched:true}'
+    jq -cn --arg revision "$revision" --arg digest "$digest" --arg runId "$(basename -- "$GP_RUN_ROOT")" '
+      {schema:"experimental-envelope-admission-case/v1",profile:"pair",runId:$runId,revision:$revision,
+       digest:$digest,case:"l01-http-both",expected:"ACCEPT",observed:"ACCEPT",
+       control:"consumer-commit-and-response",matched:true}'
   )
   verify_replacement
   exit 0

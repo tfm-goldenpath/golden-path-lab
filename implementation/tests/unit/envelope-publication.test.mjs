@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {ownedRegistry, publishPrepared} from '../../../src/envelope-publication.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import {ownedRegistry, publishPrepared, publishSet} from '../../../src/envelope-publication.mjs';
 
 const hash = data => createHash('sha256').update(data).digest('hex');
 const imageBytes = Buffer.from('{"schemaVersion":2}');
@@ -9,7 +12,7 @@ const target = {origin:'http://127.0.0.1:5000', repository:'fixture', digest:'sh
 const envelopes = Object.fromEntries(['signature','sbom','provenance','results'].map(k => [k, Buffer.from(k+' synthetic bytes\n')]));
 const evidence = Object.fromEntries(Object.entries(envelopes).map(([k,bytes]) => [k,{envelopeSha256:hash(bytes)}]));
 
-function registryFixture() {
+function registryFixture(bytes=imageBytes) {
   const blobs = new Map(), writes = [];
   const registry = {tag:null, upload:'/v2/fixture/blobs/uploads/id', changeOnSecondRead:false, damageReadback:false, writes};
   let tagReads = 0;
@@ -19,7 +22,7 @@ function registryFixture() {
     assert.equal(origin,target.origin);
     const method = opts.method || 'GET';
     if (method !== 'GET') writes.push([method,pathname]);
-    if (method === 'GET' && pathname.endsWith(target.digest)) return new Response(imageBytes);
+    if (method === 'GET' && pathname.endsWith("sha256:"+hash(bytes))) return new Response(bytes);
     if (method === 'GET' && pathname.endsWith('.att')) {
       if (++tagReads===2 && registry.changeOnSecondRead) registry.tag=Buffer.from('other');
       return registry.tag ? new Response(registry.tag) : Response.json({errors:[{code:'MANIFEST_UNKNOWN'}]},{status:404});
@@ -91,4 +94,35 @@ test('only the exact live M1 Zot container, image repository and network are aut
     assert.throws(()=>ownedRegistry({...state,...change},receipt,container),/outside this live/);
   }
   assert.throws(()=>ownedRegistry(state,{...receipt,mode:'candidate'},container),/outside this live/);
+});
+
+for(const stage of ['second image','second readback']) test('no installation receipt after failure at '+stage,async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'publish-set-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true}));
+  const secondBytes=Buffer.from('{"schemaVersion":2,"second":true}');
+  const targets=[target,{...target,digest:'sha256:'+hash(secondBytes)}];
+  const images=targets.map(({digest})=>({image:'fixture@'+digest,evidence}));
+  const files=Object.fromEntries(Object.entries(envelopes).map(([kind,bytes])=>{
+    const file=path.join(dir,kind);
+    fs.writeFileSync(file,bytes);
+    return [kind,file];
+  }));
+  const first=registryFixture(),second=registryFixture(secondBytes);
+  let replacement=false;
+  second.damageReadback=stage==='second readback';
+  const request=(url,options)=>{
+    if(url.endsWith(targets[1].digest)) {
+      assert.ok(first.tag);
+      replacement=true;
+      if(stage==='second image') return new Response(null,{status:503});
+    }
+    return (replacement?second:first).fetch(url,options);
+  };
+  await assert.rejects(publishSet(images,targets,{envelopes:files,replacementEnvelopes:files},{used:0},request),
+    stage==='second image'?/read image returned HTTP 503/:/published blob differs/);
+  assert.equal(!!second.tag,stage==='second readback');
+  assert.equal(first.writes.filter(([,url])=>url.endsWith('.att')).length,1);
+  first.writes.length=0;
+  await publishPrepared(target,evidence,envelopes,first.fetch);
+  assert.deepEqual(first.writes,[]);
 });

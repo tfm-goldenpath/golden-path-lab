@@ -30,6 +30,29 @@ class MatrixTests(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 m.check_transition(before, {**after, **change})
 
+    def test_pair_receipt_binds_the_two_published_images_and_all_four_associations(self):
+        matrix = object.__new__(m.Matrix)
+        matrix.identity = dict(runId='delivery-' + '1'*32, revision='a'*40)
+        first, second = ['fixture@sha256:' + digit*64 for digit in ('1', '2')]
+        matrix.image = first
+        matrix.catalog = dict(images=[dict(image=image, evidence=dict.fromkeys(('signature','sbom','provenance','results')),
+            consumerBinding=dict(profile='node-http-consumer/v1', engineCommit='a'*40)) for image in (first, second)])
+        publication = dict(image=first, replacement=dict(image=second))
+        receipt = m.pair_receipt(matrix, publication)
+        self.assertEqual(receipt, dict(**matrix.identity, schema='experimental-envelope-pair/v1', profile='pair',
+                                      initial=first.split('@')[1], replacement=second.split('@')[1]))
+        replacement = matrix.catalog['images'][1]
+        for invalid in (first, 'fixture@sha256:abc', 'other@sha256:'+'2'*64):
+            replacement['image'] = invalid
+            with self.assertRaises(ValueError):
+                m.pair_receipt(matrix, dict(image=first, replacement=dict(image=invalid)))
+        replacement['image'] = second
+        for change in (dict(evidence={}), dict(consumerBinding=dict(profile='node-http-consumer/v1', engineCommit='b'*40)),
+                       dict(image=first)):
+            matrix.catalog['images'][1] = {**replacement, **change}
+            with self.assertRaises(ValueError):
+                m.pair_receipt(matrix, publication)
+
     def test_l01_rejects_owner_in_another_api_group(self):
         ref = {'kind':'Deployment', 'apiVersion':'other/v1', 'controller':True}
         with self.assertRaises(ValueError):
@@ -183,10 +206,13 @@ delivery_source_recheck() { exit 27; }
 
     def test_unattributed_failure_does_not_confirm_expected_integration_failure(self):
         matrix = object.__new__(m.Matrix)
-        matrix.rows = {}; matrix.profile = 'fixed'
+        matrix.rows = {}
+        matrix.identity = dict(profile='fixed', revision='a'*40, digest='sha256:'+'1'*64, runId='delivery-'+'2'*32)
         with redirect_stdout(io.StringIO()) as output:
             matrix.record('outage',m.ERROR,m.ERROR,'unattributed')
-        self.assertFalse(json.loads(output.getvalue())['matched'])
+        row = json.loads(output.getvalue())
+        self.assertFalse(row['matched'])
+        self.assertEqual(matrix.identity, {key:row[key] for key in matrix.identity})
         with self.assertRaises(ValueError):
             matrix.record('outage',m.ERROR,m.ERROR,'controller')
 

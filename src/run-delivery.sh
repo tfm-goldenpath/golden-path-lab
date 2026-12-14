@@ -181,7 +181,9 @@ delivery_prepare_replacement() (
   [[ "$admission_backend" == experimental-envelope && "$evidence_mode" == development &&
      "$consumer_profile" == node-http-consumer/v1 && "$parent" == "$GP_RUN_STATE" ]] ||
     fail 'A live experimental Node delivery is required.'
-  delivery_source_recheck
+  local initial_state
+  initial_state=$(node "$engine_root/envelope-publication.mjs" --replacement-input "$parent")
+  delivery_source_recheck - <<< "$initial_state"
   environment_capacity before-replacement
   consumer_root=$(realpath -e -- "$1")
   [[ "$consumer_root" == "$1" ]] || fail 'Ambiguous replacement source.'
@@ -190,7 +192,7 @@ delivery_prepare_replacement() (
   state_dir="$parent/replacement"
   mkdir -m 700 -- "$state_dir"
   jq '{profile,mode,private,cluster,registry,builder,ownedContainers,imageRepository,registryNetwork,vulnerabilityDatabase}' \
-    "$parent/state.json" > "$state_dir/state.json"
+    <<< "$initial_state" > "$state_dir/state.json"
   cp "$parent/database-identity.json" "$state_dir/database-identity.json"
   node "$contract" delivery-init "$state_dir"
   id="$id-replacement"
