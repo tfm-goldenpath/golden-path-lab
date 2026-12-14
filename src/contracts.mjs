@@ -150,29 +150,36 @@ export const DELIVERY_STEPS = ['source','environment','unitTests','workflowPolic
   'buildSource','build','storageAfterBuild','namespaces','manifest','manifestPolicy','vulnerabilityPolicy',
   'sourceRecheck','evidence','authorization','admission','deploy','rollout','deployedDigest','http'];
 const hashFile = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
-export function validateDeliveryChecks(directory, repository, commit) {
-  const state=json(path.join(directory,'state.json')), steps=json(path.join(directory,'delivery-steps.json'));
+export function validateDeliveryChecks(directory, repository, commit, read = name=>fs.readFileSync(path.join(directory,name))) {
+  const digest = bytes=>createHash('sha256').update(bytes).digest('hex');
+  const state=JSON.parse(read('state.json')), steps=JSON.parse(read('delivery-steps.json'));
+  const configuration=read('delivery-config.json');
   if(!['delivery-v1','consumer-v1'].includes(state.profile) || state.sourceRepository!==repository || state.sourceCommit!==commit
-    || state.configurationSha256!==hashFile(path.join(directory,'delivery-config.json'))) throw new Error('Delivery configuration mismatch');
+    || state.configurationSha256!==digest(configuration)) throw new Error('Delivery configuration mismatch');
   if(state.profile==='consumer-v1') {
-    const expected=json(path.join(directory,'delivery-config.json')).binding;
+    const expected=JSON.parse(configuration).binding;
     validateConsumerBinding(state.consumerBinding,expected);
-    if(expected.profile==='java-http-consumer/v1') execFileSync('python3',[path.join(import.meta.dirname,'java-test-reports.py'),'check',directory],{stdio:'pipe'});
     if(expected.consumerSnapshot!==state.sourceSnapshot) throw new Error('Consumer snapshot mismatch');
   }
+  const evidence=resultEvidence(state);
   for(const check of CHECKS) {
     const stage=['signature','sbom','provenance'].includes(check)?'evidence':check;
     const receipt=steps[stage];
+    const failure='Mandatory delivery check has no matching successful execution: '+check;
     if(receipt?.status!=='PASS' || receipt.sourceSnapshot!==state.sourceSnapshot || receipt.sourceCommit!==commit
-      || receipt.evidence?.[check]!==hashFile(path.join(directory,resultEvidence(state)[check]))
       || (!['unitTests','workflowPolicy'].includes(check) && receipt.image!==state.imageRepository+'@'+state.digest)) {
-      throw new Error('Mandatory delivery check has no matching successful execution: '+check);
+      throw new Error(failure);
+    }
+    const bytes=read(evidence[check]);
+    if(receipt.evidence?.[check]!==digest(bytes)) throw new Error(failure);
+    if(evidence[check]==='java-tests.json') {
+      execFileSync('python3',[path.join(import.meta.dirname,'java-test-reports.py'),'check',directory],{input:bytes,stdio:'pipe'});
     }
   }
-  const gate=json(path.join(directory,'CI-authorization.result.json'));
+  const gate=JSON.parse(read('CI-authorization.result.json'));
   if(gate.status!=='VERIFIED' || gate.image!==state.imageRepository+'@'+state.digest || gate.phase!=='before-results') throw new Error('Fresh authorization verification required');
 }
-function deliveryRecord(command, [directory, step, status]) {
+function deliveryRecord(command, [directory, step, status, backend]) {
   const stepsFile=path.join(directory,'delivery-steps.json');
   if(command==='delivery-init') {
     fs.writeFileSync(stepsFile,JSON.stringify(Object.fromEntries(DELIVERY_STEPS.map(s=>[s,{status:'NOT_REACHED'}]))),{flag:'wx'});
@@ -217,7 +224,13 @@ function deliveryRecord(command, [directory, step, status]) {
   if (process.env.GP_RUN_MODE==='development') {
     const hashOrNull=(value,length)=>typeof value==='string' && value.length===length && /^[a-f0-9]+$/.test(value) ? value : null;
     const completed=DELIVERY_STEPS.filter(name=>steps[name].status==='PASS');
-    console.log('Development checks '+JSON.stringify({status:outcome,source:hashOrNull(state.sourceCommit,40),
+    const runId=path.basename(process.env.GP_RUN_STATE || '');
+    const consumer=state.profile==='delivery-v1'?'fixed':state.consumerBinding?.profile;
+    console.log('Development checks '+JSON.stringify({status:outcome,
+      runId:/^delivery-[a-f0-9]{32}$/.test(runId)?runId:null,
+      backend:['kyverno','experimental-envelope'].includes(backend)?backend:null,
+      consumer:['fixed','node-http-consumer/v1','java-http-consumer/v1'].includes(consumer)?consumer:null,
+      imageDigest:/^sha256:[a-f0-9]{64}$/.test(state.digest) ? state.digest : null,source:hashOrNull(state.sourceCommit,40),
       engine:hashOrNull(state.profile==='consumer-v1'?state.consumerBinding?.engineCommit:state.sourceCommit,40),
       config:hashOrNull(state.configurationSha256,64),completed,stopped:running}));
   }

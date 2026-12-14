@@ -65,7 +65,7 @@ test('actual projected runtime executes source, service, policy and package oper
  pass(run('git',['init','-q'],d));pass(run('git',['add','.'],d));
  pass(run('git',['-c','user.name=Synthetic test','-c','user.email=synthetic@example.invalid','commit','-qm','Synthetic projected runtime test'],d));
  cpSync(join(implementation,'tooling/node_modules'),join(root,'tooling/node_modules'),{recursive:true});
- assert.equal(pass(run('node',['--input-type=module','-e',"await import('./src/envelope-runtime.mjs'); await import('./src/envelope-publication.mjs')"],d)),'');
+ assert.equal(pass(run('node',['--input-type=module','-e',"await import('./src/envelope-runtime.mjs'); await import('./src/envelope-publication.mjs'); await import('./src/ci-verification-gate.mjs'); await import('./src/github-attestation.mjs')"],d)),'');
  assert.equal(captureDeliverySource(root).sha256,captureDeliverySource(implementation).sha256);
  const capture=()=>run('node',[join(d,'src/delivery-source.mjs'),root],d);
  pass(capture());

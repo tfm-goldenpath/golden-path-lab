@@ -476,8 +476,17 @@ class Cluster:
         except subprocess.TimeoutExpired:
             return 124, 'timed out'
 
-    def install_selected_policy(self, policy):
+    def install_selected_policy(self, policy, replacement=None):
         expected_image = self.state['imageRepository'] + '@' + self.state['digest']
+        if replacement is not None:
+            require(replacement['imageRepository'] == self.state['imageRepository']
+                    and replacement['digest'] != self.state['digest']
+                    and re.fullmatch(r'sha256:[a-f0-9]{64}', replacement['digest'])
+                    and all(replacement[key] == self.state[key] for key in
+                            ('ownedContainers', 'cluster', 'private', 'registry', 'registryNetwork', 'identity', 'mode')),
+                    'invalid replacement receipt')
+            expected_image = replacement['imageRepository'] + '@' + replacement['digest']
+            require(policy['spec']['images'] == [{'glob': expected_image}], 'unexpected replacement policy scope')
         expected_name = 'gp-envelope-' + hashlib.sha256(expected_image.encode()).hexdigest()[:40]
         require(policy.get('apiVersion') == 'policy.sigstore.dev/v1beta1' and policy.get('kind') == 'ClusterImagePolicy'
                 and policy.get('metadata', {}).get('name') == expected_name, 'unexpected prepared CIP identity')
@@ -592,6 +601,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action', choices=('install', 'remove', 'install-selected-policy'))
     parser.add_argument('state', type=Path)
+    parser.add_argument('--replacement', action='store_true')
     args = parser.parse_args()
     receipt = lifecycle.inspect(args.state)
     require(receipt['mode'] == 'development' and args.state.name.startswith('delivery-'), 'development delivery required')
@@ -601,7 +611,10 @@ def main():
         if args.action == 'install':
             controller.install()
         elif args.action == 'install-selected-policy':
-            controller.install_selected_policy(lifecycle.regular_json(args.state / 'envelope-cip.json'))
+            directory = args.state / 'replacement' if args.replacement else args.state
+            require(directory.resolve(strict=True) == directory, 'ambiguous policy directory')
+            replacement = lifecycle.regular_json(directory / 'state.json') if args.replacement else None
+            controller.install_selected_policy(lifecycle.regular_json(directory / 'envelope-cip.json'), replacement)
         else:
             controller.remove()
 

@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {prepareEnvelopeAuthorization, validateCatalog, EVIDENCE_TYPES} from '../../../src/envelope-authorization.mjs';
+import {readDeliveryState, prepareDelivery, prepareEnvelopeAuthorization, validateCatalog, EVIDENCE_TYPES} from '../../../src/envelope-authorization.mjs';
 import {CHECKS} from '../../../src/contracts.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -271,8 +271,7 @@ test('re-signing the same payload changes envelope identity without changing sta
   assert.notEqual(after.images[0].evidence.signature.envelopeSha256,before.images[0].evidence.signature.envelopeSha256);
 });
 
-test('delivery adapter preserves the existing independent Node configuration binding',async t=>{
-  const {prepareDelivery}=await import('../../../src/envelope-authorization.mjs');
+function consumerDelivery(t) {
   const f=deliveryFixture(t), engineFiles=[{path:'synthetic-engine-input',mode:'644',sha256:'3'.repeat(64)}];
   const consumerConfig='{"synthetic":"consumer configuration fixture"}';
   const binding={profile:'node-http-consumer/v1',producer:'bin/deliver:node-http-consumer/v1',engineRepository:'https://github.com/tfm-goldenpath/golden-path-lab',engineCommit:'d'.repeat(40),engineSnapshot:sha(JSON.stringify(engineFiles)),configurationSha256:sha(consumerConfig),consumerSnapshot:f.state.sourceSnapshot};
@@ -283,6 +282,12 @@ test('delivery adapter preserves the existing independent Node configuration bin
   changeStatement(f,'provenance',s=>{s.predicate.buildDefinition.externalParameters.workflow.path=binding.producer;s.predicate.buildDefinition.externalParameters.goldenPath=binding;});
   changeStatement(f,'results',s=>s.predicate.goldenPath=binding);
   for(const kind of ['provenance','results']) fs.copyFileSync(path.join(f.dir,kind+'.bundle'),path.join(f.dir,kind+'.bundle.json'));
+  return f;
+}
+
+test('delivery adapter preserves the existing independent Node configuration binding', t => {
+  const f = consumerDelivery(t);
+  const binding = f.state.consumerBinding;
   const summary=prepareDelivery(f.dir,f.workPrivate,f.output,'tfm-experimental','fixture-consumer',{cosign:f.options.cosign});
   const catalog=validateCatalog(fs.readFileSync(f.output),summary.catalogSha256);
   assert.deepEqual(catalog.images[0].consumerBinding,binding);
@@ -309,4 +314,145 @@ test('native admission applies the prepared references and restricted runtime to
     }
   }
   assert.throws(()=>renderRuntime(bytes,'0'.repeat(64)),failure('CONFIGURATION_ERROR','CATALOG_DIGEST_MISMATCH'));
+});
+
+// Two synthetic deliveries under one supervisor. The second state has no
+// independent cleanup rights and reuses neither signatures nor check receipts.
+function pair(t) {
+  const f = consumerDelivery(t);
+  const second = path.join(f.dir, 'replacement');
+  const write = (dir, name, value) => fs.writeFileSync(path.join(dir, name), JSON.stringify(value));
+  const read = (dir, name) => JSON.parse(fs.readFileSync(path.join(dir, name)));
+  const context = 'tfm-delivery-' + '1'.repeat(32);
+  const registry = 'tfm-zot-' + context.slice(4);
+  Object.assign(f.state, {cluster:context, registry, registryNetwork:'kind', ownedContainers:{[registry]:'2'.repeat(64)},
+    vulnerabilityDatabase:path.join(f.dir, 'database')});
+  write(f.dir, 'state.json', f.state);
+  write(f.dir, 'database-identity.json', {sha256:{'trivy.db':sha('database')}});
+  write(f.dir, 'evidence-lifecycle.json', {...read(f.dir, 'evidence-lifecycle.json'), runId:context.slice(4)});
+  fs.mkdirSync(second, {mode:0o700});
+  const newCommit = '9'.repeat(40);
+  const newDigest = '8'.repeat(64);
+  const files = [{path:'synthetic-input',mode:'644',sha256:sha('new revision')}];
+  const snapshot = sha(JSON.stringify(files));
+  const binding = {...f.state.consumerBinding, consumerSnapshot:snapshot};
+  const delivery = {...read(f.dir,'delivery-config.json'), binding};
+  write(second,'delivery-config.json',delivery);
+  write(second,'source-inputs.json',{files,sha256:snapshot});
+  const state = {...f.state, sourceCommit:newCommit, sourceSnapshot:snapshot, consumerBinding:binding,
+    digest:'sha256:'+newDigest, configurationSha256:sha(JSON.stringify(delivery))};
+  write(second,'state.json',state);
+  const updatedImage = state.imageRepository + '@' + state.digest;
+  for (const step of Object.values(f.steps)) Object.assign(step,{image:updatedImage,sourceCommit:newCommit,sourceSnapshot:snapshot});
+  write(second,'delivery-steps.json',f.steps);
+  write(second,'CI-authorization.result.json',{status:'VERIFIED',image:updatedImage,phase:'before-results'});
+  for (const name of ['engine-inputs.json','consumer-config.json','development-public-key.pem','local-trusted-root.json',
+    'database-identity.json','unit-tests.log','workflow-policy.json','vulnerability-policy.json','manifest-policy.json',
+    'verified-signature.json','verified-sbom.json','verified-provenance.json']) {
+    fs.copyFileSync(path.join(f.dir,name),path.join(second,name));
+  }
+  for (const kind of Object.keys(EVIDENCE_TYPES)) {
+    const name = (kind === 'signature' ? 'image' : kind) + '.bundle.json';
+    const bundle = read(f.dir,name);
+    const statement = JSON.parse(Buffer.from(bundle.dsseEnvelope.payload,'base64'));
+    statement.subject[0].digest.sha256 = newDigest;
+    if (kind === 'provenance') {
+      statement.predicate.buildDefinition.resolvedDependencies[0].digest.gitCommit = newCommit;
+      statement.predicate.buildDefinition.externalParameters.goldenPath = binding;
+    }
+    if (kind === 'results') Object.assign(statement.predicate, {source:{repository,commit:newCommit}, goldenPath:binding});
+    bundle.dsseEnvelope.payload = Buffer.from(JSON.stringify(statement)).toString('base64');
+    write(second,name,bundle);
+  }
+  return {...f,second,updatedImage,secondState:state,
+    preparePair:()=>prepareDelivery(f.dir,f.workPrivate,f.output,'tfm-golden',context,{cosign:f.options.cosign,replacement:true})};
+}
+
+test('two authorized revisions produce one complete catalog with eight independent envelopes', t => {
+  const f = pair(t);
+  const summary = f.preparePair();
+  const catalog = validateCatalog(fs.readFileSync(f.output),summary.catalogSha256);
+  assert.deepEqual(catalog.images.map(e=>e.image),[image,f.updatedImage]);
+  assert.equal(new Set(catalog.images.flatMap(e=>Object.values(e.evidence).map(v=>v.envelopeSha256))).size,8);
+  assert.equal(catalog.images[1].source.commit,f.secondState.sourceCommit);
+});
+
+for (const [label, change] of [
+  ['foreign receipt', f=>f.secondState.private='/elsewhere'],
+  ['duplicate digest', f=>f.secondState.digest=f.state.digest],
+  ['foreign cluster', f=>f.secondState.cluster='other'],
+  ['different registry receipt', f=>f.secondState.ownedContainers={}],
+  ['changed database', f=>fs.writeFileSync(path.join(f.second,'database-identity.json'),'{}')],
+  ['missing signature', f=>fs.unlinkSync(path.join(f.second,'image.bundle.json'))],
+  ['SBOM in signature slot', f=>fs.copyFileSync(path.join(f.second,'sbom.bundle.json'),path.join(f.second,'image.bundle.json'))],
+  ['crossed results', f=>fs.copyFileSync(path.join(f.dir,'results.bundle.json'),path.join(f.second,'results.bundle.json'))],
+]) test('replacement rejects ' + label + ' before catalog publication', t => {
+  const f = pair(t);
+  change(f);
+  fs.writeFileSync(path.join(f.second,'state.json'),JSON.stringify(f.secondState));
+  assert.throws(f.preparePair);
+  assert.ok(!fs.existsSync(f.output) && !fs.existsSync(f.workPrivate));
+});
+
+test('both delivery states share a bounded read budget before authorization',t=>{
+  const f=pair(t), budget={used:0};
+  assert.deepEqual(readDeliveryState(f.dir,budget),f.state);
+  assert.deepEqual(readDeliveryState(f.second,budget),f.secondState);
+  const bytes=budget.used;
+  assert.ok(bytes>0 && bytes<2*1024*1024);
+  budget.used=128*1024*1024-bytes+1;
+  assert.throws(()=>prepareDelivery(f.dir,f.workPrivate,f.output,'tfm-golden',f.state.cluster,
+    {replacement:true,budget,cosign:f.options.cosign}),failure('INTEGRATION_ERROR','INPUT_BUDGET_EXCEEDED'));
+  assert.ok(!fs.existsSync(f.output) && !fs.existsSync(f.workPrivate));
+});
+
+for(const [label,change] of [
+  ['missing',file=>fs.unlinkSync(file)],
+  ['empty',file=>fs.writeFileSync(file,'')],
+  ['truncated',file=>fs.writeFileSync(file,'{"identity":')],
+  ['incomplete',file=>fs.writeFileSync(file,'{}')],
+  ['oversized',file=>fs.truncateSync(file,1024*1024+1)],
+  ['directory',file=>{fs.unlinkSync(file);fs.mkdirSync(file);}],
+  ['symlink',file=>{fs.renameSync(file,file+'.orig');fs.symlinkSync(file+'.orig',file);}],
+  ['linked parent',(_,f)=>{fs.renameSync(f.second,f.second+'.orig');fs.symlinkSync(f.second+'.orig',f.second);}],
+  ['hard link',file=>fs.linkSync(file,file+'.link')],
+]) test('no authorization for '+label+' replacement state or implicit downgrade to one image',t=>{
+  const f=pair(t);
+  change(path.join(f.second,'state.json'),f);
+  assert.throws(f.preparePair);
+  assert.throws(()=>prepareDelivery(f.dir,f.workPrivate,f.output,'tfm-golden',f.state.cluster),
+    failure('CONFIGURATION_ERROR','INCOMPLETE_REPLACEMENT'));
+  assert.ok(!fs.existsSync(f.output) && !fs.existsSync(f.workPrivate) && !fs.existsSync(path.join(f.dir,'calls')));
+});
+
+test('same-byte replacement during a read closes the descriptor and invalidates the operation',t=>{
+  const f=pair(t), file=path.join(f.second,'state.json');
+  fs.copyFileSync(file,file+'.next');
+  const read=fs.readSync;
+  let descriptor;
+  t.mock.method(fs,'readSync',function(fd,...args) {
+    const n=read(fd,...args);
+    if(descriptor===undefined) {
+      descriptor=fd;
+      fs.renameSync(file+'.next',file);
+    }
+    return n;
+  });
+  assert.throws(()=>readDeliveryState(f.second,{used:0}),failure('INTEGRATION_ERROR','INPUT_CHANGED'));
+  assert.throws(()=>fs.fstatSync(descriptor),{code:'EBADF'});
+  assert.ok(!fs.existsSync(f.output));
+});
+
+test('state replacement after selecting I1 aborts the complete catalog and retires staged files',t=>{
+  const f=pair(t),file=path.join(f.second,'state.json');
+  const original=fs.writeFileSync;
+  t.mock.method(fs,'writeFileSync',(name,...args)=>{
+    original(name,...args);
+    if(name===path.join(f.workPrivate,'results.envelope.json')) {
+      fs.copyFileSync(file,file+'.next');
+      fs.renameSync(file+'.next',file);
+    }
+  });
+  assert.throws(f.preparePair,failure('INTEGRATION_ERROR','INPUT_CHANGED'));
+  assert.ok(!fs.existsSync(f.output) && !fs.existsSync(f.workPrivate));
 });

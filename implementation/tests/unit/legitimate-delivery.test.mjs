@@ -212,6 +212,45 @@ test('nonempty or stale logs cannot authorize the seven canonical checks',t=>{
  steps.evidence.image=image.replace(/b/g,'c');save();assert.throws(()=>validateDeliveryChecks(d,repository,commit),/Mandatory/);
 });
 
+test('Java validates the exact guarded summary once without reopening its path',t=>{
+ const d=directory(t), repository='https://example.invalid/java', commit='a'.repeat(40);
+ const binding={profile:'java-http-consumer/v1',producer:'bin/deliver:java-http-consumer/v1',
+  engineRepository:'https://github.com/tfm-goldenpath/golden-path-lab',engineCommit:'b'.repeat(40),
+  engineSnapshot:'c'.repeat(64),configurationSha256:'d'.repeat(64),consumerSnapshot:'e'.repeat(64)};
+ const config=JSON.stringify({binding});
+ const state={profile:'consumer-v1',consumerBinding:binding,sourceRepository:repository,sourceCommit:commit,
+  sourceSnapshot:binding.consumerSnapshot,imageRepository:'registry.invalid/java',digest:'sha256:'+'f'.repeat(64),
+  configurationSha256:hash(config)};
+ const image=state.imageRepository+'@'+state.digest;
+ const xml='<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase name="pass" classname="Example"/></testsuite>';
+ mkdirSync(join(d,'java-test-reports'));
+ writeFileSync(join(d,'java-test-reports/TEST-example.xml'),xml);
+ writeFileSync(join(d,'java-test-exit.txt'),'0');
+ writeFileSync(join(d,'unit-tests.log'),'synthetic');
+ writeFileSync(join(d,'java-build-artifacts.json'),'{}');
+ const summary=JSON.stringify({schema:'java-test-results/v1',tests:1,exitStatus:0,startedNs:1,
+  reports:{'TEST-example.xml':hash(xml)},logSha256:hash('synthetic'),artifactsSha256:hash('{}'),
+  toolchain:JSON.parse(readFileSync(join(root,'../src/java-toolchain.json')))});
+ const steps={};
+ for(const check of CHECKS) {
+  const stage=['signature','sbom','provenance'].includes(check)?'evidence':check;
+  steps[stage]??={status:'PASS',sourceSnapshot:state.sourceSnapshot,sourceCommit:commit,image,evidence:{}};
+  steps[stage].evidence[check]=hash(check==='unitTests'?summary:'synthetic');
+ }
+ const files={'state.json':JSON.stringify(state),'delivery-config.json':config,'delivery-steps.json':JSON.stringify(steps),
+  'CI-authorization.result.json':JSON.stringify({status:'VERIFIED',phase:'before-results',image})};
+ const verify=readSummary=>validateDeliveryChecks(d,repository,commit,name=>
+  Buffer.from(name==='java-tests.json'?readSummary():files[name]??'synthetic'));
+ // No summary exists on disk. A rejected read must stop before Python checks the XML.
+ assert.throws(()=>verify(()=>{throw new Error('unsafe Java summary');}),/unsafe Java summary/);
+ let reads=0;
+ assert.doesNotThrow(()=>verify(()=>{reads++;return summary;}));
+ assert.equal(reads,1);
+ assert.throws(()=>verify(()=>summary+' '),/Mandatory delivery check/);
+ writeFileSync(join(d,'java-test-reports/TEST-example.xml'),xml+' ');
+ assert.throws(()=>verify(()=>summary),/Java test evidence changed/);
+});
+
 test('cleanup validates immutable IDs, is repeatable and preserves the first diagnostics',t=>{
  for(const changed of [false,true]) {
  const d=directory(t), owned='a'.repeat(64), actual=(changed?'b':'a').repeat(64);
@@ -356,4 +395,59 @@ for(const profile of ['delivery-v1','consumer-v1']) test(`result and compatible 
  assert.equal(summary.executionProfile,profile);assert.equal(summary.scope,result.scope);
  const verify=spawnSync('python3',[join(root,'../src/verify_package.py'),join(output,'delivery-scope.tar.gz')],{encoding:'utf8'});
  assert.equal(verify.status,0,verify.stderr);
+});
+
+test('second policy failure prevents opt-in and cleanup attempts every owned container without removing a changed ID',t=>{
+ const d=directory(t), registry='tfm-zot-delivery-fixture';
+ mkdirSync(join(d,'replacement'));
+ const ownedContainers={[registry]:'a'.repeat(64),'tfm-delivery-fixture-control-plane':'b'.repeat(64),buildx_buildkit_fixture0:'c'.repeat(64)};
+ writeFileSync(join(d,'state.json'),JSON.stringify({ownedContainers}));
+ const result=spawnSync('bash',['-c',String.raw`
+set -Eeuo pipefail
+engine_root=$REAL/../src
+source "$engine_root/lib/context.sh"
+source "$engine_root/lib/local-delivery.sh"
+mode=local evidence_mode=development id=delivery-fixture cluster=tfm-delivery-fixture
+registry=tfm-zot-delivery-fixture builder=fixture private=$PWD state_dir=$PWD image=initial
+touch .diagnostics-retained
+echo '{"admission":{"namespace":"tfm-golden","context":"tfm-delivery-fixture"},"images":[{"image":"initial"},{"image":"second"}]}' > envelope-catalog.json
+node() {
+ case "$1" in
+   */envelope-publication.mjs) jq -n --arg catalog "$PWD/envelope-catalog.json" '{catalog:$catalog,catalogSha256:"fixture",image:"initial",replacement:{image:"second"}}' ;;
+   */envelope-policy.mjs) echo '{"metadata":{"name":"fixture"}}' ;;
+   */envelope-runtime.mjs) echo '{}' ;;
+   *) return 91 ;;
+ esac
+}
+python3() {
+ echo "$*" >> events
+ if [[ "$*" == *--replacement* ]]; then return 37; fi
+}
+k() { echo "$*" >> events; }
+docker() {
+ echo "$*" >> events
+ case "$1" in
+   inspect) if [[ "$4" == "$registry" ]]; then printf '%064d\n' 0
+            else jq -r --arg name "$4" '.ownedContainers[$name]' state.json; fi ;;
+   rm) return 0 ;;
+   *) return 98 ;;
+ esac
+}
+finish() {
+ local functional=$? cleanup=0
+ environment_cleanup || cleanup=$?
+ echo "functional=$functional cleanup=$cleanup" >> events
+ exit "$functional"
+}
+trap finish EXIT
+local_install_envelope_admission replacement
+`],{cwd:d,encoding:'utf8',env:{...process.env,REAL:root}});
+ const events=readFileSync(join(d,'events'),'utf8');
+ assert.equal(result.status,37,result.stderr+events);
+ assert.match(events,/install-selected-policy .*--replacement/);
+ assert.doesNotMatch(events,/label namespace/);
+ assert.match(events,/functional=37 cleanup=1/);
+ for(const id of Object.values(ownedContainers).slice(1)) assert.ok(events.includes('rm -f '+id));
+ assert.ok(!events.includes('rm -f '+ownedContainers[registry]));
+ assert.ok(!existsSync(join(d,'.resources-retired')));
 });

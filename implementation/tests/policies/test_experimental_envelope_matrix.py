@@ -19,6 +19,69 @@ def result(text, status=1):
 
 
 class MatrixTests(unittest.TestCase):
+    def test_l01_replacement_requires_generation_new_replicaset_and_new_pods(self):
+        def spec(image, replicas=1):
+            return {'replicas': replicas, 'template': {'spec': {'containers': [{'name':'quotes-node', 'image':image}]}}}
+        before = {'deployment':'deployment', 'generation':1, 'replicasets':['first'], 'pods':['pod1'], 'spec':spec('I1')}
+        after = dict(before, generation=2, replicasets=['second'], pods=['pod2'], spec=spec('I2'))
+        m.check_transition(before, after)
+        for change in (dict(generation=1), dict(generation=3), dict(deployment='different'), dict(replicasets=['first']),
+                       dict(pods=['pod1']), dict(pods=[]), dict(replicasets=[]), dict(spec=spec('I1')), dict(spec=spec('I2', 2))):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                m.check_transition(before, {**after, **change})
+
+    def test_pair_receipt_binds_the_two_published_images_and_all_four_associations(self):
+        matrix = object.__new__(m.Matrix)
+        matrix.identity = dict(runId='delivery-' + '1'*32, revision='a'*40)
+        first, second = ['fixture@sha256:' + digit*64 for digit in ('1', '2')]
+        matrix.image = first
+        matrix.catalog = dict(images=[dict(image=image, evidence=dict.fromkeys(('signature','sbom','provenance','results')),
+            consumerBinding=dict(profile='node-http-consumer/v1', engineCommit='a'*40)) for image in (first, second)])
+        publication = dict(image=first, replacement=dict(image=second))
+        receipt = m.pair_receipt(matrix, publication)
+        self.assertEqual(receipt, dict(**matrix.identity, schema='experimental-envelope-pair/v1', profile='pair',
+                                      initial=first.split('@')[1], replacement=second.split('@')[1]))
+        replacement = matrix.catalog['images'][1]
+        for invalid in (first, 'fixture@sha256:abc', 'other@sha256:'+'2'*64):
+            replacement['image'] = invalid
+            with self.assertRaises(ValueError):
+                m.pair_receipt(matrix, dict(image=first, replacement=dict(image=invalid)))
+        replacement['image'] = second
+        for change in (dict(evidence={}), dict(consumerBinding=dict(profile='node-http-consumer/v1', engineCommit='b'*40)),
+                       dict(image=first)):
+            matrix.catalog['images'][1] = {**replacement, **change}
+            with self.assertRaises(ValueError):
+                m.pair_receipt(matrix, publication)
+
+    def test_l01_rejects_owner_in_another_api_group(self):
+        ref = {'kind':'Deployment', 'apiVersion':'other/v1', 'controller':True}
+        with self.assertRaises(ValueError):
+            m.controller_reference({'metadata':{'ownerReferences':[ref]}}, 'Deployment')
+
+    def test_l01_replacement_failure_keeps_parent_cleanup_owner(self):
+        script = FILE.with_name('experimental-envelope-admission.sh').read_text()
+        body = script[script.index('  verify_replacement()'):script.index('  exit 0',script.index('  verify_replacement()'))]
+        command = """set -eu
+state_dir=primary
+consumer_root=primary
+probe_workspace=temporary
+trap 'echo "$state_dir"' EXIT
+load_delivery_context() { :; }
+delivery_source_recheck() { exit 27; }
+""" + body
+        result = subprocess.run(['bash','-c',command], capture_output=True, text=True, timeout=5)
+        self.assertEqual((result.returncode, result.stdout), (27, 'primary\n'))
+
+    def test_l01_rejection_needs_one_named_native_policy(self):
+        control = 'gp-envelope-deployments'
+        denial = f"ValidatingAdmissionPolicy '{control}' with binding '{control}' denied request: IMAGE_REPOSITORY: unprepared"
+        m.require_image_denial(result(denial), control)
+        for response in (result(denial, 0), result(denial, 124), result('failed to fetch layer'),
+                         result(denial + '\n' + denial), result(denial.replace(control, 'other')),
+                         result(denial.replace('IMAGE_REPOSITORY:', 'RUNTIME:'))):
+            with self.assertRaises(RuntimeError):
+                m.require_image_denial(response, control)
+
     def test_controller_list_is_typed_namespaced_and_empty_only_on_success(self):
         matrix = object.__new__(m.Matrix)
         response = lambda obj:subprocess.CompletedProcess([],0,json.dumps(obj),'')
@@ -143,10 +206,13 @@ class MatrixTests(unittest.TestCase):
 
     def test_unattributed_failure_does_not_confirm_expected_integration_failure(self):
         matrix = object.__new__(m.Matrix)
-        matrix.rows = {}; matrix.profile = 'fixed'
+        matrix.rows = {}
+        matrix.identity = dict(profile='fixed', revision='a'*40, digest='sha256:'+'1'*64, runId='delivery-'+'2'*32)
         with redirect_stdout(io.StringIO()) as output:
             matrix.record('outage',m.ERROR,m.ERROR,'unattributed')
-        self.assertFalse(json.loads(output.getvalue())['matched'])
+        row = json.loads(output.getvalue())
+        self.assertFalse(row['matched'])
+        self.assertEqual(matrix.identity, {key:row[key] for key in matrix.identity})
         with self.assertRaises(ValueError):
             matrix.record('outage',m.ERROR,m.ERROR,'controller')
 
@@ -229,6 +295,27 @@ class NoticeTests(unittest.TestCase):
                      'Java test diagnostic '+json.dumps({**data, 'padding':'x'*2048})):
             self.assertIsNone(module.java_test_observation(line))
 
+    def test_f13_diagnostics_do_not_infer_completion_or_mix_candidates(self):
+        import tempfile
+        module = m.module('profile_f13_ci', m.HERE / 'experimental-envelope-profile.py')
+        record = {'schema':'experimental-envelope-f13/v1', 'case':'f13-ci', 'profile':'node',
+                  'digest':'sha256:' + '1' * 64, 'revision':'a' * 40, 'observed':'MISSING_RESULTS'}
+        with tempfile.TemporaryDirectory() as work:
+            note = Path(work) / 'note'
+            note.write_text('f13 ' + json.dumps(record) + '\nf13 F13 integration error: recovery transport failure\n')
+            output = io.StringIO()
+            with redirect_stdout(output):
+                module.report_ci(note, ['f13'])
+            sections = [json.loads(line.split('f13::')[1]) for line in output.getvalue().splitlines()]
+            self.assertEqual(next(r for r in sections if r['section']=='outcome')['missingObservations'],
+                             ['f13-admission', 'f13-recovery'])
+            self.assertIn('recovery transport failure', output.getvalue())
+            for bad in (record, dict(record, case='f13-recovery', digest='sha256:'+'2'*64),
+                        dict(record, case='f13-recovery', revision='c'*40)):
+                note.write_text(''.join('f13 ' + json.dumps(entry) + '\n' for entry in (record,bad)))
+                with redirect_stdout(io.StringIO()):
+                    self.assertNotEqual(module.report_ci(note, ['f13']), 0)
+
     def test_java_test_failure_survives_workflow_filter_and_retirement(self):
         import tempfile
         module = m.module('profile_java_ci', m.HERE / 'experimental-envelope-profile.py')
@@ -304,6 +391,7 @@ class NoticeTests(unittest.TestCase):
         self.assertLess(len(messages), 10)
         self.assertTrue(all(len(msg.encode()) < 4096 for msg in messages))
         self.assertEqual(sum(len(group.get('cases',{})) for group in groups),25)
-        self.assertFalse(groups[0]['evidence-lifecycle-summary']['retained'])
-        self.assertEqual(groups[0]['stopped'],['actual-stage'])
-        self.assertEqual(groups[0]['lastCompleted'],['one'])
+        outcome = next(g for g in groups if g['section'] == 'outcome')
+        self.assertFalse(outcome['evidence-lifecycle-summary']['retained'])
+        self.assertEqual(outcome['stopped'],['actual-stage'])
+        self.assertEqual(outcome['lastCompleted'],['one'])

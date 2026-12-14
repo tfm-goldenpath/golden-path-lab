@@ -20,6 +20,24 @@ def changed(base, head):
     return [p.decode(errors='surrogateescape') for p in diff.stdout.split(b'\0') if p]
 
 
+def stack_paths(base, tested, head):
+    """Cover both the event diff and all inherited changes in this tested merge."""
+    if any(not SHA.fullmatch(s) or s == '0' * 40 for s in (base, tested, head)):
+        return None
+    def git(*args):
+        result = subprocess.run(['git', *args], text=True, capture_output=True)
+        return result.stdout.strip() if result.returncode == 0 else None
+    if git('show', '-s', '--format=%P', tested) != base + ' ' + head:
+        return None
+    ancestor = git('merge-base', 'refs/remotes/origin/main', tested)
+    if not ancestor:
+        return None
+    immediate, cumulative = changed(base, tested), changed(ancestor, tested)
+    if immediate is None or cumulative is None:
+        return None
+    return sorted(set(immediate) | set(cumulative))
+
+
 def guide(path):
     return path.endswith('.md') and (path.startswith(('docs/', 'implementation/docs/')) or
                                      path in ('README.md', 'README.es.md', 'implementation/TODO.md',
@@ -53,8 +71,14 @@ def envelope_jobs(paths, requested='auto'):
         return [requested]
     selected = set()
     for path in paths:
+        if guide(path):
+            continue
+        if path == 'implementation/scripts/check-inventory-consistency.mjs':
+            selected.add('admission')
+            continue
         if path.startswith(('src/', 'bin/', 'templates/', 'implementation/services/', 'implementation/policies/',
                             'implementation/schemas/')) or path in {
+                'implementation/tests/scenarios/l01.sh',
                 'implementation/tests/integration/experimental-controller-trial.sh',
                 'implementation/scripts/lane-a-validation.py', 'implementation/scripts/codespaces-network.py'}:
             selected.add('admission')
@@ -74,7 +98,8 @@ def envelope_jobs(paths, requested='auto'):
                       'implementation/tests/integration/install-envelope-tester.sh', 'src/envelope-authorization.mjs',
                       'src/envelope-policy.mjs', 'src/envelope-publication.mjs', 'src/bundle-envelope.mjs',
                       'src/contracts.mjs', 'src/consumer.mjs', 'src/consumer-profiles.mjs',
-                      'src/validate-sbom-schema.mjs'} or path.startswith('implementation/schemas/'):
+                      'src/ci-verification-gate.mjs', 'src/github-attestation.mjs', 'src/verified-bundle-statement.mjs',
+                      'src/download-bundle-inventory.mjs', 'src/validate-sbom-schema.mjs'} or path.startswith('implementation/schemas/'):
             selected.update(('selection', 'producer'))
         elif path.startswith('src/lib/') or path in {'src/run-delivery.sh', 'implementation/scripts/codespaces-network.py'}:
             selected.update(('producer', 'controller'))
@@ -82,6 +107,10 @@ def envelope_jobs(paths, requested='auto'):
                 'implementation/tests/integration/experimental-envelope-delivery.sh',
                 'implementation/scripts/lane-a-validation.py'}:
             selected.add('producer')
+        elif not (path.startswith('implementation/tests/integration/experimental-envelope-')
+                  or path == 'implementation/tests/scenarios/l01.sh'):
+            # No known isolated scope. An unfamiliar input must not shrink a mixed diff.
+            return list(ENVELOPE_JOBS)
     return [job for job in ENVELOPE_JOBS if job in selected]
 
 
@@ -114,9 +143,11 @@ def main():
     parser.add_argument('base')
     parser.add_argument('head')
     parser.add_argument('--check-links', action='store_true')
+    parser.add_argument('--pr-head', default='')
     parser.add_argument('--envelope', choices=('auto','all',*ENVELOPE_JOBS))
     args = parser.parse_args()
-    paths = changed(args.base, args.head)
+    paths = (stack_paths(args.base, args.head, args.pr_head) if args.pr_head
+             else changed(args.base, args.head))
     if args.envelope:
         selected = envelope_jobs(paths, args.envelope)
         print('lanes=' + json.dumps(selected, separators=(',', ':')))

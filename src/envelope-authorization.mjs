@@ -8,7 +8,7 @@ import {spawnSync} from 'node:child_process';
 import {isDeepStrictEqual} from 'node:util';
 import {pathToFileURL} from 'node:url';
 import {parseEnvelopes} from './bundle-envelope.mjs';
-import {RESULTS_TYPE, RESULTS_POLICY_VERSION, assertDigest, validateProducer, validateConsumerBinding, validateStatementPredicate, validateDeliveryChecks, RESULT_EVIDENCE} from './contracts.mjs';
+import {RESULTS_TYPE, RESULTS_POLICY_VERSION, assertDigest, validateProducer, validateConsumerBinding, validateStatementPredicate, validateDeliveryChecks} from './contracts.mjs';
 
 export const EVIDENCE_TYPES = Object.freeze({signature:'https://sigstore.dev/cosign/sign/v1',sbom:'https://cyclonedx.org/bom',provenance:'https://slsa.dev/provenance/v1',results:RESULTS_TYPE});
 const kinds=Object.keys(EVIDENCE_TYPES);
@@ -37,24 +37,56 @@ function asBytes(value,limit=MAX_CATALOG_BYTES) {
   if(!bytes.length||bytes.length>limit) config('DOCUMENT_SIZE_LIMIT');
   return bytes;
 }
-function safeRead(file,budget,limit=MAX_FILE_BYTES) {
+// Pin each path across the operation, including repeated reads of the same
+// state through the delivery checks. A renamed file can leave the fd intact.
+export function safeRead(file,budget,limit=MAX_FILE_BYTES) {
   let fd;
   try {
-    if(fs.realpathSync(path.dirname(file))!==path.resolve(path.dirname(file))) fail('INTEGRATION_ERROR','INPUT_SYMLINK_PARENT');
+    const parent=path.dirname(file);
+    if(fs.realpathSync(parent)!==path.resolve(parent)) fail('INTEGRATION_ERROR','INPUT_SYMLINK_PARENT');
+    const directory=ownedDirectory(parent);
+    const stat=()=>fs.lstatSync(file,{bigint:true});
+    const identity=s=>[s.dev,s.ino,s.ctimeNs,s.mtimeNs,s.size,directory.dev,directory.ino].join('/');
+    const initial=stat();
+    if(!initial.isFile()||initial.nlink!==1n||initial.uid!==BigInt(process.getuid())||initial.size<1||initial.size>limit) {
+      fail('INTEGRATION_ERROR','INPUT_SIZE_OR_TYPE');
+    }
+    const expected=identity(initial);
+    if(budget) {
+      budget.files??=new Map();
+      if(budget.files.has(file)&&budget.files.get(file)!==expected) fail('INTEGRATION_ERROR','INPUT_CHANGED');
+      budget.files.set(file,expected);
+      if((budget.used+=Number(initial.size))>MAX_TOTAL_BYTES) fail('INTEGRATION_ERROR','INPUT_BUDGET_EXCEEDED');
+    }
     fd=fs.openSync(file,fs.constants.O_RDONLY|fs.constants.O_NOFOLLOW|fs.constants.O_NONBLOCK);
-    const before=fs.fstatSync(fd);
-    if(!before.isFile()||before.size<1||before.size>limit) fail('INTEGRATION_ERROR','INPUT_SIZE_OR_TYPE');
-    if(budget && (budget.used+=before.size)>MAX_TOTAL_BYTES) fail('INTEGRATION_ERROR','INPUT_BUDGET_EXCEEDED');
-    const bytes=Buffer.alloc(before.size);
+    const verify=()=>{
+      if(identity(fs.fstatSync(fd,{bigint:true}))!==expected) fail('INTEGRATION_ERROR','INPUT_CHANGED');
+    };
+    verify();
+    const bytes=Buffer.alloc(Number(initial.size));
     let offset=0;
-    while(offset<bytes.length) {const n=fs.readSync(fd,bytes,offset,bytes.length-offset,null);if(!n) fail('INTEGRATION_ERROR','INPUT_CHANGED');offset+=n;}
-    const after=fs.fstatSync(fd), extra=Buffer.alloc(1);
-    if(fs.readSync(fd,extra,0,1,null)||before.size!==after.size||before.mtimeMs!==after.mtimeMs||before.ctimeMs!==after.ctimeMs) fail('INTEGRATION_ERROR','INPUT_CHANGED');
+    while(offset<bytes.length) {
+      const n=fs.readSync(fd,bytes,offset,bytes.length-offset,null);
+      if(!n) fail('INTEGRATION_ERROR','INPUT_CHANGED');
+      offset+=n;
+    }
+    const current=ownedDirectory(parent);
+    if(fs.readSync(fd,Buffer.alloc(1),0,1,null)||identity(stat())!==expected||
+       current.dev!==directory.dev||current.ino!==directory.ino) fail('INTEGRATION_ERROR','INPUT_CHANGED');
+    verify();
     return bytes;
   } catch(error) {
     if(error instanceof EnvelopeAuthorizationError) throw error;
     fail('INTEGRATION_ERROR','INPUT_UNAVAILABLE');
   } finally {if(fd!==undefined) fs.closeSync(fd);}
+}
+
+export function readDeliveryState(directory,budget) {
+  const state=parse(safeRead(path.join(directory,'state.json'),budget,1024*1024));
+  if(!object(state)||state.mode!=='local'||state.identity!=='local-development-key'||
+     !['delivery-v1','consumer-v1'].includes(state.profile)||!filename(state.private)||
+     !filename(state.imageRepository)||!/^sha256:[a-f0-9]{64}$/.test(state.digest)) config('LOCAL_DEVELOPMENT_RECEIPT_REQUIRED');
+  return state;
 }
 function imageConfiguration(value) {
   if(!shape(value,['image','source','producer'],['consumerBinding','deliveryConfigurationSha256']) || !shape(value.source,['repository','commit'],['snapshot'])
@@ -155,12 +187,11 @@ function ownedDirectory(directory) {
 }
 // Caller supplies a trusted, owned work directory under the existing lifecycle
 // supervisor. Crashes are recovered by that owner, not a second retention system.
-export function prepareEnvelopeAuthorization(configurationBytes,associations,{baseDirectory=process.cwd(),workDirectory,cosign='cosign'}={}) {
+export function prepareEnvelopeAuthorization(configurationBytes,associations,{baseDirectory=process.cwd(),workDirectory,cosign='cosign',budget={used:0}}={}) {
   const bytes=asBytes(configurationBytes), configuration=validateConfiguration(parse(bytes));
   validateAssociations(associations,configuration);
   if(!filename(workDirectory)) config('WORK_DIRECTORY_REQUIRED');
   ownedDirectory(workDirectory);
-  const budget={used:0};
   const keyBytes=safeRead(path.resolve(baseDirectory,configuration.authority.publicKey),budget,16384);
   const pem=publicKey(keyBytes);
   const rootBytes=safeRead(path.resolve(baseDirectory,configuration.authority.trustedRoot),budget,1024*1024);
@@ -236,18 +267,11 @@ export function validateCatalog(catalogBytes,expectedSha256) {
 // The existing development lifecycle owns these inputs. Original bundles remain
 // canonical. The four additional envelope blobs are functional admission inputs
 // under the same supervisor; they are neither historical copies nor an archive.
-export function prepareDelivery(stateDirectory,workPrivate,output,admissionNamespace,context,{cosign='cosign'}={}) {
-  stateDirectory=path.resolve(stateDirectory);workPrivate=path.resolve(workPrivate);output=path.resolve(output);
-  ownedDirectory(stateDirectory);ownedDirectory(path.dirname(workPrivate));ownedDirectory(path.dirname(output));
-  if(fs.existsSync(workPrivate)||fs.existsSync(output)||!namespace(admissionNamespace)||!label(context)) config('FRESH_DELIVERY_PREPARATION_REQUIRED');
-  const budget={used:0}, original=name=>safeRead(path.join(stateDirectory,name),budget);
-  const state=parse(original('state.json')), lifecycle=parse(original('evidence-lifecycle.json'));
-  if(lifecycle.schema!=='evidence-lifecycle/v1'||lifecycle.mode!=='development'||lifecycle.stateDirectory!==stateDirectory
-    ||!filename(lifecycle.privateDirectory)||lifecycle.privateDirectory!==state.private||state.mode!=='local'||state.identity!=='local-development-key'
-    ||!['delivery-v1','consumer-v1'].includes(state.profile)) config('LOCAL_DEVELOPMENT_RECEIPT_REQUIRED');
-  ownedDirectory(lifecycle.privateDirectory);
-  const relative=path.relative(lifecycle.privateDirectory,workPrivate);
-  if(!relative||relative.startsWith('..'+path.sep)||relative==='..'||path.isAbsolute(relative)) config('WORK_OUTSIDE_DELIVERY_PRIVATE');
+function deliveryInputs(stateDirectory, lifecycle, budget) {
+  ownedDirectory(stateDirectory);
+  const original = name => safeRead(path.join(stateDirectory, name), budget);
+  const state = readDeliveryState(stateDirectory,budget);
+  if (state.private !== lifecycle.privateDirectory) config('LOCAL_DEVELOPMENT_RECEIPT_REQUIRED');
   const deliveryBytes=original('delivery-config.json'), delivery=parse(deliveryBytes), source=parse(original('source-inputs.json'));
   if(sha(deliveryBytes)!==state.configurationSha256||!hex(state.sourceSnapshot)||!Array.isArray(source.files)||!source.files.length
     ||sha(JSON.stringify(source.files))!==source.sha256||source.sha256!==state.sourceSnapshot) config('DELIVERY_SOURCE_OR_CONFIGURATION_MISMATCH');
@@ -266,37 +290,91 @@ export function prepareDelivery(stateDirectory,workPrivate,output,admissionNames
     const step=steps[name];
     if(step?.status!=='PASS'||step.image!==image||step.sourceCommit!==state.sourceCommit||step.sourceSnapshot!==state.sourceSnapshot) config('DELIVERY_STAGE_NOT_ESTABLISHED');
   }
-  // Refuse unsafe originals before reusing the existing product receipt checks.
-  for(const name of new Set([...Object.values(RESULT_EVIDENCE),'CI-authorization.result.json',...(state.consumerBinding?.profile==='java-http-consumer/v1'?['java-tests.json']:[])])) {
-    if(name==='unit-tests.log'&&state.consumerBinding?.profile==='java-http-consumer/v1') continue;
-    original(name);
+  try {validateDeliveryChecks(stateDirectory,state.sourceRepository,state.sourceCommit,original);}
+  catch(error) {
+    if(error instanceof EnvelopeAuthorizationError) throw error;
+    config('DELIVERY_CHECKS_NOT_ESTABLISHED');
   }
-  try {validateDeliveryChecks(stateDirectory,state.sourceRepository,state.sourceCommit);} catch {config('DELIVERY_CHECKS_NOT_ESTABLISHED');}
   const keyBytes=original('development-public-key.pem');
   if(sha(keyBytes)!==state.trustPublicKeySha256) config('DELIVERY_AUTHORITY_MISMATCH');
-  const configuration={schema:'experimental-envelope-preparation/v1',authority:{name:'local',mode:'local-key',publicKey:path.join(stateDirectory,'development-public-key.pem'),trustedRoot:path.join(stateDirectory,'local-trusted-root.json')},
-    policyVersion:RESULTS_POLICY_VERSION,admission:{namespace:admissionNamespace,context},images:[{image,source:{repository:state.sourceRepository,commit:state.sourceCommit,snapshot:state.sourceSnapshot},producer:state.producer,
-      deliveryConfigurationSha256:state.configurationSha256,...(state.consumerBinding?{consumerBinding:state.consumerBinding}:{})}]};
+  const descriptor = {image, source:{repository:state.sourceRepository, commit:state.sourceCommit, snapshot:state.sourceSnapshot},
+    producer:state.producer, deliveryConfigurationSha256:state.configurationSha256};
+  if (state.consumerBinding) descriptor.consumerBinding = state.consumerBinding;
+  return {state, descriptor, original, stateDirectory};
+}
+
+function checkReplacement(first, second, lifecycle, admission) {
+  const a = first.state, b = second.state;
+  if (a.cluster !== 'tfm-' + lifecycle.runId || admission.context !== a.cluster ||
+      admission.namespace !== 'tfm-golden' || a.registry !== 'tfm-zot-' + lifecycle.runId ||
+      !a.ownedContainers?.[a.registry] || !a.vulnerabilityDatabase ||
+      ['cluster','registry','registryNetwork','imageRepository','sourceRepository','producer','profile',
+        'vulnerabilityDatabase','trustPublicKeySha256','ownedContainers'].some(key => !isDeepStrictEqual(a[key], b[key]))) {
+    config('REPLACEMENT_OWNER_MISMATCH');
+  }
+  if (a.digest === b.digest || a.sourceCommit === b.sourceCommit || a.sourceSnapshot === b.sourceSnapshot ||
+      a.consumerBinding?.profile !== 'node-http-consumer/v1' ||
+      !isDeepStrictEqual({...a.consumerBinding, consumerSnapshot:b.sourceSnapshot}, b.consumerBinding)) {
+    config('REPLACEMENT_REVISION_MISMATCH');
+  }
+  for (const name of ['database-identity.json','development-public-key.pem','local-trusted-root.json']) {
+    if (!first.original(name).equals(second.original(name))) config('REPLACEMENT_TRUST_OR_DATABASE_MISMATCH');
+  }
+}
+
+function deliveryAssociations(input, directory) {
+  const evidence = {};
+  for (const kind of kinds) {
+    const name = (kind === 'signature' ? 'image' : kind) + '.bundle.json';
+    const original = input.original(name);
+    const bundle = parse(original, 'POLICY_REJECTED', 'INVALID_BUNDLE');
+    // E names the exact bytes that will be published, including the newline.
+    const bytes = Buffer.from(JSON.stringify(bundle.dsseEnvelope) + '\n');
+    associate(original, bytes);
+    const envelope = path.join(directory, kind + '.envelope.json');
+    fs.writeFileSync(envelope, bytes, {flag:'wx',mode:0o600});
+    evidence[kind] = {bundle:path.join(input.stateDirectory, name), envelope};
+  }
+  return {image:input.descriptor.image, evidence};
+}
+
+export function prepareDelivery(stateDirectory,workPrivate,output,admissionNamespace,context,{cosign='cosign',replacement=false,budget={used:0}}={}) {
+  stateDirectory=path.resolve(stateDirectory);workPrivate=path.resolve(workPrivate);output=path.resolve(output);
+  ownedDirectory(stateDirectory);ownedDirectory(path.dirname(workPrivate));ownedDirectory(path.dirname(output));
+  if(fs.existsSync(workPrivate)||fs.existsSync(output)||!namespace(admissionNamespace)||!label(context)) config('FRESH_DELIVERY_PREPARATION_REQUIRED');
+  if(!replacement && fs.lstatSync(path.join(stateDirectory,'replacement'),{throwIfNoEntry:false})) config('INCOMPLETE_REPLACEMENT');
+  const lifecycle = parse(safeRead(path.join(stateDirectory,'evidence-lifecycle.json'), budget));
+  if(lifecycle.schema!=='evidence-lifecycle/v1'||lifecycle.mode!=='development'||lifecycle.stateDirectory!==stateDirectory
+    ||!filename(lifecycle.privateDirectory)) config('LOCAL_DEVELOPMENT_RECEIPT_REQUIRED');
+  ownedDirectory(lifecycle.privateDirectory);
+  const relative=path.relative(lifecycle.privateDirectory,workPrivate);
+  if(!relative||relative.startsWith('..'+path.sep)||relative==='..'||path.isAbsolute(relative)) config('WORK_OUTSIDE_DELIVERY_PRIVATE');
+  const inputs = [deliveryInputs(stateDirectory, lifecycle, budget)];
+  const admission = {namespace:admissionNamespace, context};
+  if (replacement) {
+    const second = deliveryInputs(path.join(stateDirectory,'replacement'), lifecycle, budget);
+    checkReplacement(inputs[0], second, lifecycle, admission);
+    inputs.push(second);
+  }
+  const configuration = {schema:'experimental-envelope-preparation/v1', authority:{name:'local',mode:'local-key',
+    publicKey:path.join(stateDirectory,'development-public-key.pem'),trustedRoot:path.join(stateDirectory,'local-trusted-root.json')},
+    policyVersion:RESULTS_POLICY_VERSION, admission, images:inputs.map(input => input.descriptor)};
   validateConfiguration(configuration);
-  const bundles=Object.fromEntries(kinds.map(kind=>[kind,original((kind==='signature'?'image':kind)+'.bundle.json')]));
   fs.mkdirSync(workPrivate,{mode:0o700});
-  const identity=ownedDirectory(workPrivate),envelopes={};
+  const identity=ownedDirectory(workPrivate);
   try {
-    const evidence={};
-    for(const kind of kinds) {
-      const bundle=parse(bundles[kind],'POLICY_REJECTED','INVALID_BUNDLE');
-      // This conversion is explicit: E covers precisely these complete serialized
-      // envelope bytes. It never substitutes a reserialized statement payload.
-      const bytes=Buffer.from(JSON.stringify(bundle.dsseEnvelope)+'\n');
-      associate(bundles[kind],bytes);
-      const envelope=path.join(workPrivate,kind+'.envelope.json');
-      fs.writeFileSync(envelope,bytes,{flag:'wx',mode:0o600});envelopes[kind]=envelope;
-      evidence[kind]={bundle:path.join(stateDirectory,(kind==='signature'?'image':kind)+'.bundle.json'),envelope};
-    }
-    const catalog=prepareEnvelopeAuthorization(Buffer.from(JSON.stringify(configuration)),{images:[{image,evidence}]},{workDirectory:workPrivate,cosign});
+    const images = inputs.map((input, index) => {
+      const directory = index ? path.join(workPrivate, 'replacement') : workPrivate;
+      if (index) fs.mkdirSync(directory, {mode:0o700});
+      return deliveryAssociations(input, directory);
+    });
+    const catalog=prepareEnvelopeAuthorization(Buffer.from(JSON.stringify(configuration)),{images},{workDirectory:workPrivate,cosign,budget});
     const bytes=Buffer.from(JSON.stringify(catalog,null,2)+'\n');validateCatalog(bytes,sha(bytes));
+    const files = images.map(({evidence}) => Object.fromEntries(kinds.map(kind => [kind,evidence[kind].envelope])));
+    for (const input of inputs) readDeliveryState(input.stateDirectory,budget);
     fs.writeFileSync(output,bytes,{flag:'wx',mode:0o600});
-    return {status:'PREPARED',catalogSha256:sha(bytes),context,envelopes};
+    return {status:'PREPARED',catalogSha256:sha(bytes),context,envelopes:files[0],
+      ...(replacement ? {replacementEnvelopes:files[1]} : {})};
   } catch(error) {
     try {
       const current=ownedDirectory(workPrivate);
