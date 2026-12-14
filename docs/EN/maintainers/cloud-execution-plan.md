@@ -16,6 +16,24 @@ gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=develo
 
 Merged M1 changes in dependency order · [M1.1 #84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84) → [M1.2 #85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) → [M1.3 #86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86).
 
+<a id="m2-closure"></a>
+## M2 closure proposal · 14 December 2026
+
+The [admission matrix](immutable-envelope-authorization.md#admission-readiness) compares selection, declared support, observed behavior, privileges, maintenance and exit costs. All four decisions await joint owner review.
+
+| Decision | Recommendation | What would change it |
+| --- | --- | --- |
+| Integrate this stack | Review the checks, launcher and documentation together. Require passing applicable checks on the final candidate. | A regression or unresolved review finding blocks integration. |
+| Adopt the controller | **NO_GO**. Keep E local and opt-in. The released controller lacks declared support on maintained Kubernetes and has excessive privileges. | Require supported versions, narrow grants, separate preparation authority and a protected cutover with tested rollback. |
+| Close M2 research | Accept explicit deferral. Kyverno CEL selects newest and native hosted verification loses the original envelope bytes. | Reopen on a material change below. Real hosted compatibility remains inconclusive. |
+| Complete technical M2 and start M3 | **Blocked**. Preserve GP-RC1 scope and the existing default in disposable labs only. | Require approved D1/D2/D4 and a complete passing matrix on a supported combination before M3. |
+
+With separate approval, a private Linux AMD64 evaluation could demonstrate the three local profiles in disposable clusters after security review. Keep all seven checks and four independent proofs. Exclude release eligibility, supported admission and hosted trust. This option leaves GP-RC1 unchanged.
+
+Recheck when a release supports exact selection, exposes original authenticated bytes, binds the selected object to a hosted certificate or declares compatibility with maintained Kubernetes. An owner-approved contract change or an approaching support deadline also triggers review. Check tagged code, advisories and lifecycle dates first. Run the smallest changed counterexample with two conflicting objects. Only if it passes on supported versions, repeat the affected CREATE/UPDATE, cache, failure, privilege, interruption and rollback tests before considering adoption.
+
+After review, prioritize `chore/verification-security-refresh` independently of M3. Assess Helm, Cosign, embedded libraries, Kubernetes patches and isolation or retirement of Kyverno 1.19 before further exposure. Its community patch window has already closed. Keep protection in place throughout.
+
 ## Inspected baseline and reconciliation
 
 Fetched `main` and GitHub's merged-PR list on 7 December: both identify
@@ -98,8 +116,6 @@ not an implied waiver. No general hosted-consumer support is added by this plan.
 | M2 · `test/experimental-f13-before-results` | F13 before issuance | Three authenticated types, stable inventories, exit 42 and recovery. Separate CI detection from admission. |
 | M2 · `test/experimental-hosted-trust` | Hosted boundaries | Identify the exact selected object and evaluate GitHub trust. Gate new public issuance separately. |
 
-The [D1/D2/D4 review](immutable-envelope-authorization.md#admission-readiness) recommends deferral. Community patch support for 1.19 has ended. Keep the existing backend confined to disposable development environments while supported admission remains blocked.
-
 M3 preparation in `chore/product-release-readiness` requires D1/D2/D4, an exact candidate, D3 (audit or replay, budget, destination, custodian and expiry) and D5 (license and private security channel for public review). Only separately authorized finalization reruns the immutable matrix and keeps relevant unfavorable results in one hash-deduplicated set. Measure peak and final bytes by category, test clean restoration, tamper rejection and transfer failure, and verify remote bytes before claiming custody. After GP-RC1 prioritize #81 on image/SBOM consistency and digest reassessment on deployment and redeployment. Quality, additional policies, AI, management dashboard and context tools remain independent.
 
 M2 proceeds in gates: inspect official support/source/API first, then the minimal
@@ -108,7 +124,7 @@ when earlier gates permit them. A demonstrated NO_GO stops unnecessary later pha
 which remain NOT_EXECUTED with a reason. The complete approved matrix is required
 for migration GO/closure, not for documenting an early feasibility rejection.
 
-For a stack, open PR1 against current main, PR2 against PR1, PR3 against PR2; record
+For a stack, open the first PR against current main and each later PR against its predecessor. Record
 dependency/base/head SHAs and each relevant CI run. Keep each diff independently
 reviewable. Review the cumulative diff and exact top-of-stack candidate at closure.
 After authorized merges, reconcile bases/CI before closing dependents; do not infer
@@ -130,7 +146,7 @@ is automated review, never human acceptance. No merges, releases, administrative
 changes or unrelated publications without explicit authority. Do not reopen old
 human acceptance to claim approval of new changes.
 
-| Decision to review together in M0 | Recommendation | Alternative and consequence |
+| Decision for joint review | Recommendation | Alternative and consequence |
 | --- | --- | --- |
 | D1 — authorization identity | Statement bytes remain blocked on Kyverno 1.20. Preserve all four associations, source and delivery context. | Approve E per delivery explicitly or defer. Unselected conflicts cannot rescue or revoke the prepared object. Repacking or signing again requires a new preparation. |
 | D2 — version boundary | Keep the three local GP-RC1 profiles. Quality remains optional and outside signed results. | Define whether hosted identity is required for acceptance. New issuance needs separate authorization. Native admission under E is NO_GO. |
@@ -149,7 +165,7 @@ human acceptance to claim approval of new changes.
 | Fresh authorization on redeployment | **Decision pending**. | D1/M2 must define delivery-specific authorization; continuous freshness/supersession/revocation is deferred, not implied by newest selection. |
 | Supported admission and explicit selection | **Required to close** GP-RC1. | M2; a successful spike alone is insufficient. |
 | AI diagnosis → draft repair PR | **After this version**. | One future bounded opt-in repair flow; no AI delivery authorization or measured manual task. |
-| Additional default policies | **After this version**. | Existing controls retained; new workload/exception scope needs owner oracles. |
+| Additional Kyverno and Conftest policies | **After this version**. | The owner defines expected workload and exception outcomes. |
 | Manager dashboard | **After this version**. | Existing defense presentation is lab functionality, not a verified product dashboard. |
 | License/security route | **Decision pending**, D5. | Blocks general reuse/public-release claims unless scope is explicitly narrowed. |
 | Context retrieval/Serena/Repomix evaluation | **After this version**, optional. | Existing pilot is INSUFFICIENT_EVIDENCE; no mandatory adoption/benchmark chain. |
