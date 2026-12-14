@@ -79,6 +79,8 @@ Each image retains `image.bundle.json`, `sbom.bundle.json` and `results.bundle.j
 
 For Cosign evidence, `verified-bundle-statement.mjs` extracts content only after the saved bundle passes verification, into those same `verified-*.json` files. The content validator therefore checks the authenticated statement rather than output from a separate registry query. The extractor is not a cryptographic verifier. Native GitHub provenance keeps its successful GitHub CLI output and content checks.
 
+The [dual hosted verifier](../../../docs/EN/maintainers/immutable-envelope-authorization.md#hosted-identity-and-limits) is an explicit code-only experiment. The ordinary workflow retains its existing verifier for each evidence type.
+
 `evidence-profile.json` identifies `sigstore-bundle-v0.3`, digest, phase and predicates. It records configuration and structural observations, not an independent cryptographic verdict. Retain it with the original CycloneDX JSON, trust material and applied policies for the initial image and `L01-update/`. Exclude keys and credentials and verify the package's file hashes.
 
 The twenty-scenario method is unchanged. R and G must use the same frozen source revision; R omits G's experimental signing, attestation and admission controls while keeping ordinary Kubernetes and functional checks. Freeze the adopted profile after pilot validation; do not combine classic development timings and bundle campaign measurements. Bundle adoption does not establish a higher SLSA level or full VSA conformance.

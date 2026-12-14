@@ -79,6 +79,8 @@ Cada imagen conserva `image.bundle.json`, `sbom.bundle.json` y `results.bundle.j
 
 Para las evidencias Cosign, `verified-bundle-statement.mjs` extrae el contenido solo después de que el bundle guardado supere la verificación, a los mismos archivos `verified-*.json`. Así, el validador de contenido comprueba la declaración autenticada, no otra salida consultada al registro. El extractor no verifica criptografía. La procedencia nativa de GitHub mantiene su salida satisfactoria de GitHub CLI y sus controles de contenido.
 
+El [verificador hosted doble](../../../docs/ES/maintainers/immutable-envelope-authorization.md#identidad-hosted-y-límites) es un experimento que solo se activa desde código. El workflow ordinario conserva el verificador de cada tipo de evidencia.
+
 `evidence-profile.json` identifica `sigstore-bundle-v0.3`, digest, fase y predicados. Registra configuración y observaciones estructurales, no un dictamen criptográfico independiente. Consérvalo con CycloneDX original, material de confianza y políticas aplicadas para la imagen inicial y `L01-update/`. Excluye claves y credenciales y verifica los hashes del paquete.
 
 La metodología de veinte escenarios no cambia. R y G deben usar la misma revisión fuente fijada; R omite los controles experimentales de firma, atestación y admisión de G, manteniendo las comprobaciones ordinarias de Kubernetes y funcionamiento. Fija el perfil adoptado después de validar el piloto; no combines tiempos de desarrollo clásico con mediciones de campaña bundle. Adoptar bundles no acredita un nivel SLSA superior ni conformidad VSA completa.
