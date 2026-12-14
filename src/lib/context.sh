@@ -139,7 +139,7 @@ delivery_step() {
   node "$contract" delivery-step "$state_dir" "$step" PASS
 }
 
-delivery_result() { node "$contract" delivery-result "$state_dir" "$1" "$2"; }
+delivery_result() { node "$contract" delivery-result "$state_dir" "$1" "$2" "${admission_backend:-kyverno}"; }
 
 delivery_package() {
   [[ "${evidence_mode:-legacy}" == legacy ]] || { echo 'Explicit candidate finalization is required; development never packages.' >&2; return 2; }

@@ -12,9 +12,6 @@ import tempfile
 import time
 
 
-CASES = ('controller-outage', 'controller-all-pods-stopped', 'controller-restored', 'controller-configuration-restored',
-         'controller-runtime-rejected', 'registry-webhook-ready', 'registry-unavailable',
-         'registry-restored', 'deadline-webhook-ready', 'deadline-expired', 'timeout-restored', 'invalid-policy', 'expected-hash-missing')
 CONTROLLER_NS = 'gp-envelope-system'
 HELM_RELEASE = 'gp-envelope'
 CIP_VALIDATOR = 'validating.clusterimagepolicy.sigstore.dev'

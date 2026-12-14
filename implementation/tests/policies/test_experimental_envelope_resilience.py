@@ -349,13 +349,13 @@ class RetirementDrillTests(unittest.TestCase):
 
     def test_refuses_foreign_recovery_path(self):
         receipt = {'runId': 'delivery-' + 'a' * 32, 'retained': True, 'recoveryDirectory': '/foreign'}
-        with patch.object(self.drill, 'observe', return_value=(143, receipt, receipt['runId'])) as observe:
+        with patch.object(self.drill, 'observe', return_value=(143, receipt, receipt['runId'], 1)) as observe:
             with self.assertRaisesRegex(ValueError, 'Recovery path differs'):
                 self.drill.drill()
         self.assertEqual(observe.call_count, 1)
 
     def test_expected_signal_without_retained_resources_cannot_pass_drill(self):
-        with patch.object(self.drill, 'observe', return_value=(143, {'retained': False}, None)):
+        with patch.object(self.drill, 'observe', return_value=(143, {'retained': False}, None, 1)):
             with self.assertRaisesRegex(ValueError, 'did not retain'):
                 self.drill.drill()
 

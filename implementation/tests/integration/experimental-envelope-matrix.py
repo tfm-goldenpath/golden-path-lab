@@ -18,29 +18,7 @@ ROOT = HERE.parents[2]
 NAMESPACE = 'tfm-golden'
 ACTOR = 'system:serviceaccount:tfm-golden:deployer'
 CONTROL_NS = 'gp-envelope-system'
-ACCEPT = 'ACCEPT'
-REJECT = 'POLICY_REJECTED'
-ERROR = 'INTEGRATION_ERROR'
-PENDING = 'NOT_EXECUTED'
-BASE_CASES = ('deployment-create', 'rollout', 'generated-pods', 'deployed-digest', 'http', 'pod-create',
-              'authorized-deployment-update', 'actor-cannot-change-policy', 'actor-cannot-change-expectations',
-              'actor-cannot-change-namespace', 'actor-outside-namespace', 'workload-cannot-change-policy',
-              'workload-cannot-change-expectations')
-DEFENSE_CASES = ('mutable-reference', 'unprepared-digest', 'restricted-container', 'host-path',
-                 'ephemeral-rbac', 'ephemeral-runtime', 'rejected-update', 'live-update-intact',
-                 'concurrent-authorized', 'repeated-authorized')
-EVIDENCE_CASES = ('duplicate', 'reverse', 'omit-signature', 'omit-sbom', 'omit-provenance', 'omit-results',
-                  'original-inventory-restored')
-AUTH_CASES = ('corrupt-results', 'foreign-results', 'unselected-fail', 'unselected-fail-first', 'verified-originals-restored')
-# Distinct oracles that cannot be inferred from the delivery's selected originals.
-UNEXERCISED = {'F13-pre-issuance': 'The separate f13 profile tests CI before issuance. Admission needs a complete four-E catalog.',
-               'L01-second-image': 'The fixed profile has one digest. See the separate pair profile for two Node revisions.',
-               'selected-fail-with-unselected-pass': 'A failing real delivery stops before issuing results. The synthetic oracle is recorded separately.',
-               'hosted-wrong-issuer': 'This delivery uses its own local development key.',
-               'interrupted-admission': 'Requires separate supervised interruption and recovery.',
-               'incomplete-cleanup': 'Requires separate retirement-failure injection.'}
-TYPES = {'signature':'https://sigstore.dev/cosign/sign/v1', 'sbom':'https://cyclonedx.org/bom',
-         'provenance':'https://slsa.dev/provenance/v1', 'results':'https://tfm-goldenpath.dev/attestations/verification-results/v1'}
+
 
 
 def module(name, file):
@@ -50,6 +28,9 @@ def module(name, file):
     return result
 
 
+observations = module('envelope_observations', HERE / 'experimental-envelope-observations.py')
+TYPES = observations.TYPES
+ACCEPT, REJECT, ERROR, PENDING = observations.ACCEPT, observations.REJECT, observations.ERROR, observations.PENDING
 fault = module('envelope_matrix_resilience', HERE / 'experimental-envelope-resilience.py')
 short_diagnostic = fault.short_diagnostic
 
@@ -565,11 +546,7 @@ def main():
             report_errors(error)
             return 1
     rotation = module('envelope_matrix_rotation',HERE/'experimental-envelope-rotation.py')
-    cases = list(BASE_CASES)
-    if args.profile == 'java':
-        cases.extend(['java-runtime-rejected', 'java-runtime-restored'])
-    if args.profile == 'fixed':
-        cases += list(DEFENSE_CASES + EVIDENCE_CASES + AUTH_CASES + rotation.CASES + fault.CASES) + list(UNEXERCISED)
+    cases = observations.expectations(args.profile)
     matrix = None
     failed = True
     try:
@@ -582,12 +559,12 @@ def main():
             fault.after_restore(matrix, 'java-runtime-restored')
         if args.profile == 'fixed':
             matrix.defensive()
-            matrix.evidence('experimental-envelope-evidence.mjs', EVIDENCE_CASES)
-            matrix.evidence('experimental-envelope-authentication.mjs', AUTH_CASES)
+            matrix.evidence('experimental-envelope-evidence.mjs', observations.EVIDENCE_CASES)
+            matrix.evidence('experimental-envelope-authentication.mjs', observations.AUTH_CASES)
             rotation.exercise(matrix, fault.stopped_controller)
             fault.exercise(matrix)
         observed_mismatch = any(row['matched'] is False and row['observed'] != PENDING for row in matrix.rows.values())
-        required_missing = any(name not in matrix.rows for name in cases if name not in UNEXERCISED)
+        required_missing = matrix.rows.keys() != cases.keys()
         failed = observed_mismatch or required_missing
         return int(failed)
     except (OSError,ValueError,RuntimeError,subprocess.SubprocessError,KeyError,IndexError,TypeError) as error:
@@ -595,9 +572,12 @@ def main():
         return 1
     finally:
         rows = matrix.rows if matrix else {}
-        pending = {name:UNEXERCISED.get(name,'Prerequisite was not observed') for name in cases if name not in rows}
+        pending = dict(observations.UNEXERCISED) if args.profile == 'fixed' else {}
+        pending.update({name:'Prerequisite was not observed' for name in cases if name not in rows})
         pending.update({name:row.get('detail','Prerequisite was not observed') for name,row in rows.items() if row['observed'] == PENDING})
         summary = {'schema':'experimental-envelope-admission-summary/v1','profile':args.profile,
+                   'runId':matrix.identity['runId'] if matrix else None,
+                   'digest':matrix.identity['digest'] if matrix else None,
                    'candidate':subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip(),
                    'observed':{name:row['observed'] for name,row in rows.items() if row['observed'] != PENDING},
                    'notExecuted':pending,'integrationStatus':('FAILED' if failed else 'PARTIAL' if pending else 'OBSERVED'),

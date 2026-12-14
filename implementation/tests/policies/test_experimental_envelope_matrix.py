@@ -313,8 +313,8 @@ class NoticeTests(unittest.TestCase):
             for bad in (record, dict(record, case='f13-recovery', digest='sha256:'+'2'*64),
                         dict(record, case='f13-recovery', revision='c'*40)):
                 note.write_text(''.join('f13 ' + json.dumps(entry) + '\n' for entry in (record,bad)))
-                with self.assertRaises(ValueError):
-                    module.report_ci(note, ['f13'])
+                with redirect_stdout(io.StringIO()):
+                    self.assertNotEqual(module.report_ci(note, ['f13']), 0)
 
     def test_java_test_failure_survives_workflow_filter_and_retirement(self):
         import tempfile
@@ -391,6 +391,7 @@ class NoticeTests(unittest.TestCase):
         self.assertLess(len(messages), 10)
         self.assertTrue(all(len(msg.encode()) < 4096 for msg in messages))
         self.assertEqual(sum(len(group.get('cases',{})) for group in groups),25)
-        self.assertFalse(groups[0]['evidence-lifecycle-summary']['retained'])
-        self.assertEqual(groups[0]['stopped'],['actual-stage'])
-        self.assertEqual(groups[0]['lastCompleted'],['one'])
+        outcome = next(g for g in groups if g['section'] == 'outcome')
+        self.assertFalse(outcome['evidence-lifecycle-summary']['retained'])
+        self.assertEqual(outcome['stopped'],['actual-stage'])
+        self.assertEqual(outcome['lastCompleted'],['one'])

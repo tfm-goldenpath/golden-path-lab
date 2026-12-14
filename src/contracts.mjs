@@ -173,7 +173,7 @@ export function validateDeliveryChecks(directory, repository, commit, read = nam
   const gate=JSON.parse(read('CI-authorization.result.json'));
   if(gate.status!=='VERIFIED' || gate.image!==state.imageRepository+'@'+state.digest || gate.phase!=='before-results') throw new Error('Fresh authorization verification required');
 }
-function deliveryRecord(command, [directory, step, status]) {
+function deliveryRecord(command, [directory, step, status, backend]) {
   const stepsFile=path.join(directory,'delivery-steps.json');
   if(command==='delivery-init') {
     fs.writeFileSync(stepsFile,JSON.stringify(Object.fromEntries(DELIVERY_STEPS.map(s=>[s,{status:'NOT_REACHED'}]))),{flag:'wx'});
@@ -218,7 +218,12 @@ function deliveryRecord(command, [directory, step, status]) {
   if (process.env.GP_RUN_MODE==='development') {
     const hashOrNull=(value,length)=>typeof value==='string' && value.length===length && /^[a-f0-9]+$/.test(value) ? value : null;
     const completed=DELIVERY_STEPS.filter(name=>steps[name].status==='PASS');
+    const runId=path.basename(process.env.GP_RUN_STATE || '');
+    const consumer=state.profile==='delivery-v1'?'fixed':state.consumerBinding?.profile;
     console.log('Development checks '+JSON.stringify({status:outcome,
+      runId:/^delivery-[a-f0-9]{32}$/.test(runId)?runId:null,
+      backend:['kyverno','experimental-envelope'].includes(backend)?backend:null,
+      consumer:['fixed','node-http-consumer/v1','java-http-consumer/v1'].includes(consumer)?consumer:null,
       imageDigest:/^sha256:[a-f0-9]{64}$/.test(state.digest) ? state.digest : null,source:hashOrNull(state.sourceCommit,40),
       engine:hashOrNull(state.profile==='consumer-v1'?state.consumerBinding?.engineCommit:state.sourceCommit,40),
       config:hashOrNull(state.configurationSha256,64),completed,stopped:running}));
