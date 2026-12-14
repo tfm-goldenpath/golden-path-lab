@@ -7,13 +7,13 @@ import {pathToFileURL} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
 import {bytesOf, downloadBundleInventory} from '../../../src/download-bundle-inventory.mjs';
 import {activeSupervisor, ownedRegistry} from '../../../src/envelope-publication.mjs';
-import {EVIDENCE_TYPES, EnvelopeAuthorizationError, prepareDelivery, validateCatalog} from '../../../src/envelope-authorization.mjs';
+import {EVIDENCE_TYPES, EnvelopeAuthorizationError, prepareDelivery, readDeliveryState, safeRead, validateCatalog} from '../../../src/envelope-authorization.mjs';
 import {checkInventoryConsistency} from '../../scripts/check-inventory-consistency.mjs';
 
 const fullTypes = Object.values(EVIDENCE_TYPES);
 const beforeTypes = fullTypes.filter(type => type !== EVIDENCE_TYPES.results);
 const hash = bytes => createHash('sha256').update(bytes).digest('hex');
-const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+
 const engine = path.resolve(import.meta.dirname, '../../../src');
 function requireObservation(ok, message) { if (!ok) throw new Error(message); }
 
@@ -62,8 +62,12 @@ function rejectedPreparation(run, reason) {
 
 async function observe(phase, directory, image) {
   const file = name => path.join(directory, name);
-  const state = read(file('state.json'));
+  const budget = {used:0};
+  const read = input => JSON.parse(safeRead(input,budget));
+  requireObservation(directory === process.env.GP_RUN_STATE && directory === fs.realpathSync(directory),
+    'F13 requires the canonical delivery directory');
   const receipt = JSON.parse(execFileSync('python3',[path.join(engine,'evidence-lifecycle.py'),'inspect',directory],{encoding:'utf8'}));
+  const state = readDeliveryState(directory,budget);
   requireObservation(directory === process.env.GP_RUN_STATE && directory === receipt.stateDirectory
     && process.env.GP_RUN_PRIVATE === receipt.privateDirectory && process.env.GP_RUN_ROOT === receipt.rootDirectory
     && process.env.GP_RUN_MODE === 'development' && receipt.mode === 'development'
@@ -74,7 +78,7 @@ async function observe(phase, directory, image) {
   const steps = read(file('delivery-steps.json'));
   const revision = state.consumerBinding.engineCommit;
   const emit = (name, observed, control, extra) => console.log(JSON.stringify({schema:'experimental-envelope-f13/v1',
-    case:name, observed, control, profile:'node', digest:state.digest, revision, ...extra}));
+    case:name, observed, control, profile:'node', runId:receipt.runId, digest:state.digest, revision, ...extra}));
   checkStage(steps, 'evidence', state, image);
   checkStage(steps, 'sourceRecheck', state, image);
   if (phase === 'preissuance') {
@@ -98,11 +102,11 @@ async function observe(phase, directory, image) {
     await checkClassicAbsent(target);
     emit('f13-ci', 'MISSING_RESULTS', 'ci-verification-gate',
       {beforeResultsExit:0,authorizedExit:42,inventoryComplete:true,authenticatedPredicates:beforeTypes,
-       discovery:before.source,classic:'MANIFEST_UNKNOWN'});
+       resultsPresent:false,stableInventory:true,discovery:before.source,classic:'MANIFEST_UNKNOWN'});
     // Probe the real coordinator's read-only prerequisite before any OCI publication or API-server request.
     const work = path.join(receipt.privateDirectory,'f13-incomplete-envelopes');
     const catalog = file('f13-incomplete-catalog.json');
-    rejectedPreparation(() => prepareDelivery(directory, work, catalog, 'tfm-golden', state.cluster),
+    rejectedPreparation(() => prepareDelivery(directory, work, catalog, 'tfm-golden', state.cluster,{budget}),
       'DELIVERY_STAGE_NOT_ESTABLISHED');
     requireObservation(!fs.existsSync(work) && !fs.existsSync(catalog), 'Incomplete preparation produced outputs');
     emit('f13-admission', 'NOT_EXECUTED', 'trusted-preparation',
@@ -114,7 +118,7 @@ async function observe(phase, directory, image) {
   checkGate(read(file('CI-authorized.result.json')), image, 'authorized', false, 0);
   const publication = read(file('envelope-publication.json'));
   requireObservation(publication.catalog === file('envelope-catalog.json') && publication.image === image, 'Recovery preparation changed image or catalog');
-  const catalog = validateCatalog(fs.readFileSync(publication.catalog), publication.catalogSha256);
+  const catalog = validateCatalog(safeRead(publication.catalog,budget), publication.catalogSha256);
   const entry = catalog.images.find(item => item.image === image);
   requireObservation(entry && catalog.admission.namespace === 'tfm-golden' && catalog.admission.context === state.cluster,
     'Recovery preparation changed admission scope');
@@ -129,7 +133,7 @@ async function observe(phase, directory, image) {
     'Restricted initial creation and same-digest rollout not established');
   emit('f13-recovery', 'ACCEPT', 'restricted-actor/admission',
     {authorizedExit:0,authenticatedPredicates:fullTypes,preissuanceAdmission:'NO_GO',partialCatalog:'INVALID_CATALOG_IMAGE',
-     rollout:'PASS',deployedDigest:state.digest,http:'PASS'});
+     create:'PASS',rollout:'PASS',deployedDigest:state.digest,http:'PASS'});
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

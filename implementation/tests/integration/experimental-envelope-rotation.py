@@ -7,9 +7,6 @@ import subprocess
 import time
 
 
-CASES = ('rotation-e1-warm', 'rotation-e1-after-repack', 'rotation-e1-fresh-controller',
-         'rotation-e2-first', 'rotation-e2-repeat', 'rotation-original-restored',
-         'wrong-source-context', 'source-context-restored')
 RESOURCE = 'clusterimagepolicy.policy.sigstore.dev'
 
 

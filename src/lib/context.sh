@@ -120,9 +120,11 @@ delivery_source_recheck() {
   if [[ "${execution_profile:-}" == consumer-v1 ]]; then
     node "$engine_root/consumer.mjs" capture "$repository_root" "$consumer_root" > "$private/source-recheck.json"
     cmp "$state_dir/consumer-inputs.json" "$private/source-recheck.json"
-    jq -e --slurpfile expected "$private/source-recheck.json" '.consumerBinding==$expected[0].binding' "$state_dir/state.json" >/dev/null
+    local hash
+    hash=$(sha256sum "$state_dir/delivery-config.json" | cut -d ' ' -f 1)
+    jq -e --slurpfile expected "$private/source-recheck.json" --arg hash "$hash" \
+      '.consumerBinding==$expected[0].binding and .configurationSha256==$hash' "${1:-$state_dir/state.json}" >/dev/null
     jq -e --slurpfile expected "$private/source-recheck.json" '.==$expected[0].binding' "$state_dir/consumer-binding.json" >/dev/null
-    [[ "$(sha256sum "$state_dir/delivery-config.json" | cut -d ' ' -f 1)" == "$(get configurationSha256)" ]] || fail 'Delivery configuration changed.'
     return
   fi
   [[ "$(git -C "$root" rev-parse HEAD)" == "$(get sourceCommit)" ]] || fail 'Source revision changed.'
@@ -137,7 +139,7 @@ delivery_step() {
   node "$contract" delivery-step "$state_dir" "$step" PASS
 }
 
-delivery_result() { node "$contract" delivery-result "$state_dir" "$1" "$2"; }
+delivery_result() { node "$contract" delivery-result "$state_dir" "$1" "$2" "${admission_backend:-kyverno}"; }
 
 delivery_package() {
   [[ "${evidence_mode:-legacy}" == legacy ]] || { echo 'Explicit candidate finalization is required; development never packages.' >&2; return 2; }

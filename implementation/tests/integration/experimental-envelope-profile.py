@@ -2,6 +2,7 @@
 """Own one independent consumer fixture and report the M1 supervisor's actual outcome."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import runpy
@@ -15,6 +16,9 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 ENGINE = HERE.parents[2]
 ORIGIN = 'https://github.com/tfm-goldenpath/golden-path-lab'
+contract = runpy.run_path(str(HERE / 'experimental-envelope-observations.py'))
+Observations = contract['Observations']
+PROFILES = ('fixed', 'node', 'java', 'pair', 'f13', 'retirement', 'kyverno')
 
 
 def git(root, *args):
@@ -80,7 +84,9 @@ def supervise(profile, work, report):
                '--parent', str(parent), '--kind', 'delivery', '--mode', 'development',
                '--', 'bash', str(HERE / 'experimental-envelope-admission.sh'), '--delivery-child', profile, str(work)]
     # Keep the independent consumer until M1 has stopped its producer and clients.
-    # Only its final bounded receipt is held in memory. All source logs stream.
+    # Accumulate only bounded semantic records. Stream logs even after a
+    # malformed record so M1 can report the producer error and finish cleanup.
+    records = Observations(profile)
     with subprocess.Popen(command, stdout=subprocess.PIPE) as proc:
         def forward(signum, _frame):
             if proc.poll() is None:
@@ -91,6 +97,8 @@ def supervise(profile, work, report):
             for block in iter(lambda: proc.stdout.readline(65537), b''):
                 sys.stdout.buffer.write(block)
                 sys.stdout.buffer.flush()
+                if block.lstrip().startswith((b'{', b'Development checks ')):
+                    records.add(block.lstrip().decode('utf-8', errors='replace'))
                 last = block
             code = proc.wait()
             identity = work / 'run-id'
@@ -102,9 +110,23 @@ def supervise(profile, work, report):
                 if (isinstance(receipt, dict) and receipt.get('schema') == 'evidence-lifecycle-summary/v1'
                         and receipt.get('runId') == identity.read_text().strip()
                         and receipt.get('mode') == 'development' and receipt.get('operation') == 'run'):
-                    report['lifecycle'] = {key: receipt.get(key) for key in
-                        ('runId', 'exitStatus', 'functionalExitStatus', 'cleanupStatus', 'retentionStatus', 'retained')}
-            return code
+                    report['lifecycle'] = {key: receipt.get(key) for key in contract['LIFECYCLE_FIELDS']}
+            report['producerExit'] = code if code >= 0 else 128-code
+            if code:
+                report['missingObservations'] = records.missing()
+                return code
+            try:
+                run_id = records.validate(report['engineSha'])
+                if not report.get('lifecycle') or run_id != report['lifecycle']['runId']:
+                    raise ValueError('M1 identity differs from the active producer')
+            except ValueError as error:
+                report['integrity'] = 'ERROR'
+                report['missingObservations'] = records.missing()
+                report['integrityReason'] = str(error)
+                print('Observation integrity error: ' + str(error), file=sys.stderr)
+                return 1
+            report['matrixComplete'] = True
+            return 0
         finally:
             for sig, old in previous.items():
                 signal.signal(sig, old)
@@ -265,130 +287,206 @@ def public_diagnostic(line):
         'ERROR','Error','error','INTEGRATION_ERROR','CONFIGURATION_ERROR','POLICY_REJECTED') else 'unattributed tool error'
 
 
+def project(group, name, line):
+    """Project individual diagnostics without changing the validator's input."""
+    if line.startswith(('Java test summary ', 'Java test diagnostic ')):
+        record = java_test_observation(line) if name == 'java' else None
+        if record:
+            kind, item = record
+            group.setdefault('javaTests', {}).setdefault(kind, item)
+        return
+    if line.startswith('Producer checkpoint '):
+        phase = line.removeprefix('Producer checkpoint ')
+        if re.fullmatch(r'(begin|end) [A-Za-z0-9_-]+', phase):
+            group['producerCheckpoint'] = phase
+        return
+    if line.startswith('Development checks '):
+        result = json.loads(line.removeprefix('Development checks '))
+        # Capture the failing stage before the renderer bounds free-text diagnostics.
+        if re.fullmatch(r'sha256:[a-f0-9]{64}', result.get('imageDigest') or ''):
+            group['imageDigest'] = result['imageDigest']
+        group['checkStatus'] = result['status']
+        group['stopped'] = result['stopped']
+        group['lastCompleted'] = result['completed'][-1:] if result['completed'] else []
+        return
+    if line.startswith('Experimental download '):
+        item = json.loads(line.removeprefix('Experimental download '))
+        components = ('policy-controller-0.10.8.tgz', '300-clusterimagepolicy.yaml', '300-trustroot.yaml',
+                      '200-clusterrole.yaml', '200-role.yaml', 'sigstore-trusted-root.json')
+        if (item.get('component') in components and item.get('result') in
+                ('retry', 'failed', 'verified', 'checksum-mismatch') and item.get('attempt') in (1, 2, 3)
+                and type(item.get('exit')) is int and 0 <= item['exit'] <= 255
+                and (item.get('http') is None or type(item['http']) is int and 0 <= item['http'] <= 599)
+                and 'http' in item):
+            records = group.setdefault('downloads', {}).setdefault(item['component'], [])
+            if len(records) < 3:
+                records.append({k: item[k] for k in ('attempt', 'exit', 'http', 'result')})
+        return
+    if line.startswith('Experimental admission '):
+        record = install_observation(line)
+        if record and (record['operation'] in ('native-readiness-negative', 'authorized-readiness-positive')
+                       or record['operation'].startswith('selected-policy-dry-run-') or record['exit'] != 0):
+            group.setdefault('installation', {})[record['operation']] = record
+        return
+    if line.startswith('Development analysis '):
+        projection = blocking_analysis(line)
+        if projection is not None:
+            group['blockingAnalysis'] = projection
+            return
+    if not line.startswith('{'):
+        safe = public_diagnostic(line)
+        if safe.startswith(('Java APT diagnostic ', 'Java APT verified ')):
+            if safe not in group.setdefault('apt', []):
+                group['apt'].append(safe)
+            return
+        if safe not in group['diagnostics'] and len(group['diagnostics']) < 8:
+            group['diagnostics'].append(safe)
+        return
+    doc = json.loads(line)
+    schema = doc.get('schema')
+    if schema == 'experimental-envelope-f13/v1':
+        if doc.get('case') in contract['F13']:
+            # Never include unknown discovery strings, predicate URLs or
+            # failed input payloads in the public failure diagnostic.
+            for field, pattern in (('runId','RUN_ID'),('revision','REVISION'),('digest','DIGEST')):
+                contract['token'](contract[pattern], doc.get(field), field)
+            contract['validate_f13_case'](doc['case'], doc, doc['revision'], doc['runId'], doc['digest'])
+            allowed = {'case', 'runId', 'profile', 'revision', 'digest', 'authenticatedPredicates',
+                       'deployedDigest', 'discovery'} | contract['F13'][doc['case']].keys()
+            group.setdefault('f13', {}).setdefault(doc['case'], {k:v for k,v in doc.items() if k in allowed})
+    elif schema == 'experimental-envelope-pair/v1':
+        for field in ('initial', 'replacement'):
+            if not re.fullmatch(r'sha256:[0-9a-f]{64}', doc[field]):
+                raise ValueError('Invalid pair digest')
+        group['preparedImages'] = [doc['initial'], doc['replacement']]
+    elif schema == 'experimental-envelope-recovery-attempt/v1':
+        group.setdefault('attempts', []).append(doc)
+    elif schema == 'experimental-envelope-admission-case/v1':
+        if not re.fullmatch(r'[a-z0-9-]{1,80}', doc['case']) or doc['observed'] not in (
+                'ACCEPT','NOT_EXECUTED','POLICY_REJECTED','INTEGRATION_ERROR','CONFIGURATION_ERROR'):
+            raise ValueError('Unexpected case')
+        if not re.fullmatch(r'[a-zA-Z0-9./-]{1,100}', doc['control']):
+            raise ValueError('Unexpected control')
+        group['cases'].setdefault(doc['case'], [doc['observed'], doc['control']])
+        if doc['case'] in ('registry-unavailable', 'deadline-expired', 'registry-webhook-ready', 'deadline-webhook-ready'):
+            group.setdefault('availability', {})[doc['case']] = doc.get('detail', '')[:280]
+        if doc.get('detail', '').startswith('phase=recovery '):
+            group.setdefault('recovery', {})[doc['case']] = doc['detail'][:280]
+        if doc['matched'] is False and len(group['diagnostics']) < 8:
+            group['diagnostics'].append(doc['case'] + ' ' + doc.get('detail','')[:360])
+    elif schema == 'experimental-envelope-admission-summary/v1':
+        group['candidate'] = doc['candidate']
+        group['matrixStatus'] = doc['integrationStatus']
+        group['notExecuted'] = {key:reason for key,reason in doc['notExecuted'].items()
+                                if contract['UNEXERCISED'].get(key) == reason}
+    elif schema in ('experimental-envelope-profile/v1', 'evidence-lifecycle-summary/v1', 'experimental-envelope-retirement/v1'):
+        key = schema.split('/')[0]
+        if schema == contract['LIFECYCLE']:
+            doc = {k:v for k,v in doc.items() if k in (*contract['LIFECYCLE_FIELDS'], 'schema', 'mode', 'operation', 'finishedAt')}
+            if doc.get('operation') == 'recovery':
+                key = 'recoveredLifecycle'
+        elif schema == contract['PROFILE']:
+            doc = {k:v for k,v in doc.items() if k in ('profile','fixture','engineSha','matrixStarted','matrixComplete',
+                   'producerExit','exitStatus','integrity','admissionMatrix','runnerSnapshotRequest','runnerGlibcSnapshotRequest')}
+        group.setdefault(key, doc)
+
+
+def read_note(note, selected):
+    groups = {name: {'cases':{}, 'capacity':[], 'diagnostics':[]} for name in selected}
+    records = {name: Observations(name) for name in selected}
+    with note.open() as stream:
+        for raw in stream:
+            raw = raw.rstrip('\n')
+            if raw.startswith('{'):
+                try:
+                    capacity = json.loads(raw)
+                    if capacity['profile'] in groups:
+                        groups[capacity['profile']]['capacity'].append(capacity)
+                except (KeyError, ValueError, TypeError):
+                    for data in records.values():
+                        data.problem = 'Malformed capacity record'
+                continue
+            name, _, line = raw.partition(' ')
+            if name not in groups:
+                if name not in PROFILES:
+                    for data in records.values():
+                        data.problem = 'Unknown profile in CI note'
+                continue
+            group, rows = groups[name], records[name]
+            if line.startswith('Producer exit '):
+                if 'producerExit' in group or not re.fullmatch(r'Producer exit [0-9]{1,3}', line):
+                    rows.problem = 'Invalid producer status'
+                else:
+                    group['producerExit'] = int(line.split()[-1])
+                continue
+            line = line.lstrip()
+            rows.add(line)
+            try:
+                project(group, name, line)
+            except (KeyError, ValueError, TypeError, RecursionError, AttributeError, IndexError):
+                rows.problem = 'Malformed or truncated observation'
+    return groups, records
+
+
 def report_ci(note, selected=None):
-    """Keep each native notice below GitHub's 4096-byte check annotation limit."""
-    groups = {name: {'profile':name, 'cases':{}, 'capacity':[], 'diagnostics':[]}
-              for name in ('fixed', 'node', 'java', 'pair', 'f13', 'retirement', 'kyverno')}
-    for raw in note.read_text().splitlines():
-        if raw.startswith('{'):
-            observation = json.loads(raw)
-            groups[observation['profile']]['capacity'].append(observation)
-            continue
-        name, _, line = raw.partition(' ')
-        if name not in groups:
-            raise ValueError('Unknown profile in CI note')
-        group = groups[name]
-        if line.startswith(('Java test summary ', 'Java test diagnostic ')):
-            record = java_test_observation(line) if name == 'java' else None
-            if record:
-                kind, item = record
-                group.setdefault('javaTests', {}).setdefault(kind, item)
-            continue
-        if line.startswith('Producer checkpoint '):
-            phase = line.removeprefix('Producer checkpoint ')
-            if re.fullmatch(r'(begin|end) [A-Za-z0-9_-]+', phase):
-                group['producerCheckpoint'] = phase
-            continue
-        if line.startswith('Development checks '):
-            result = json.loads(line.removeprefix('Development checks '))
-            # Capture the failing stage before the renderer bounds free-text diagnostics.
-            if re.fullmatch(r'sha256:[a-f0-9]{64}', result.get('imageDigest') or ''):
-                group['imageDigest'] = result['imageDigest']
-            group['checkStatus'] = result['status']
-            group['stopped'] = result['stopped']
-            group['lastCompleted'] = result['completed'][-1:] if result['completed'] else []
-            continue
-        if line.startswith('Experimental download '):
-            item = json.loads(line.removeprefix('Experimental download '))
-            components = ('policy-controller-0.10.8.tgz', '300-clusterimagepolicy.yaml', '300-trustroot.yaml',
-                          '200-clusterrole.yaml', '200-role.yaml', 'sigstore-trusted-root.json')
-            if (item.get('component') in components and item.get('result') in
-                    ('retry', 'failed', 'verified', 'checksum-mismatch') and item.get('attempt') in (1, 2, 3)
-                    and type(item.get('exit')) is int and 0 <= item['exit'] <= 255
-                    and (item.get('http') is None or type(item['http']) is int and 0 <= item['http'] <= 599)
-                    and 'http' in item):
-                records = group.setdefault('downloads', {}).setdefault(item['component'], [])
-                if len(records) < 3:
-                    records.append({k: item[k] for k in ('attempt', 'exit', 'http', 'result')})
-            continue
-        if line.startswith('Experimental admission '):
-            record = install_observation(line)
-            if record and (record['operation'] in ('native-readiness-negative', 'authorized-readiness-positive')
-                           or record['operation'].startswith('selected-policy-dry-run-') or record['exit'] != 0):
-                group.setdefault('installation', {})[record['operation']] = record
-            continue
-        if line.startswith('Development analysis '):
-            projection = blocking_analysis(line)
-            if projection is not None:
-                group['blockingAnalysis'] = projection
-                continue
-        if not line.startswith('{'):
-            safe = public_diagnostic(line)
-            if safe.startswith(('Java APT diagnostic ', 'Java APT verified ')):
-                if safe not in group.setdefault('apt', []):
-                    group['apt'].append(safe)
-                continue
-            if safe not in group['diagnostics'] and len(group['diagnostics']) < 8:
-                group['diagnostics'].append(safe)
-            continue
-        doc = json.loads(line)
-        schema = doc.get('schema')
-        if schema == 'experimental-envelope-f13/v1':
-            if (name != 'f13' or doc['case'] not in ('f13-ci', 'f13-admission', 'f13-recovery')
-                    or not re.fullmatch(r'sha256:[a-f0-9]{64}', doc['digest'])
-                    or not re.fullmatch(r'[a-f0-9]{40}', doc['revision'])):
-                raise ValueError('Invalid F13 observation')
-            observations = group.setdefault('f13', {})
-            if doc['case'] in observations:
-                raise ValueError('Duplicate F13 observation')
-            if doc.get('profile') != 'node' or any((entry['digest'], entry['revision']) != (doc['digest'], doc['revision'])
-                                                 for entry in observations.values()):
-                raise ValueError('Mixed F13 deliveries')
-            observations[doc['case']] = doc
-        elif schema == 'experimental-envelope-pair/v1':
-            for field in ('initial', 'replacement'):
-                if not re.fullmatch(r'sha256:[0-9a-f]{64}', doc[field]):
-                    raise ValueError('Invalid pair digest')
-            group['preparedImages'] = [doc['initial'], doc['replacement']]
-        elif schema == 'experimental-envelope-recovery-attempt/v1':
-            group.setdefault('attempts', []).append(doc)
-        elif schema == 'experimental-envelope-admission-case/v1':
-            group['cases'][doc['case']] = [doc['observed'], doc['control']]
-            if doc['case'] in ('registry-unavailable', 'deadline-expired', 'registry-webhook-ready', 'deadline-webhook-ready'):
-                group.setdefault('availability', {})[doc['case']] = doc.get('detail', '')[:280]
-            if doc.get('detail', '').startswith('phase=recovery '):
-                group.setdefault('recovery', {})[doc['case']] = doc['detail'][:280]
-            if doc['matched'] is False and len(group['diagnostics']) < 8:
-                group['diagnostics'].append(doc['case'] + ' ' + doc.get('detail','')[:360])
-        elif schema == 'experimental-envelope-admission-summary/v1':
-            group['candidate'] = doc['candidate']
-            group['matrixStatus'] = doc['integrationStatus']
-            group['notExecuted'] = doc['notExecuted']
-        elif schema in ('experimental-envelope-profile/v1', 'evidence-lifecycle-summary/v1', 'experimental-envelope-retirement/v1'):
-            group[schema.split('/')[0]] = doc
+    """Verify original observations before reporting success in bounded native notices."""
+    selected = selected or PROFILES
+    if not set(selected) <= set(PROFILES):
+        raise ValueError('Unknown profile selection')
+    groups, records = read_note(note, selected)
+    revision = git(ENGINE, 'rev-parse', '--verify', 'HEAD^{commit}')
+    status = 0
+
     def notice(name, section, data):
         content = json.dumps({'profile': name, 'section':section, **data},separators=(',',':'),ensure_ascii=True)
         if len(content.encode()) > 3800:
-            raise ValueError('Admission observation exceeds the native notice budget')
+            content = json.dumps({'profile': name, 'section':section, 'diagnostic':'Section exceeds notice budget'})
         print('::notice title=Admission ' + name + '::' + content.replace('%','%25'))
 
     for name, group in groups.items():
-        if selected and name not in selected:
-            continue
-        if not (group['cases'] or group['capacity'] or group['diagnostics'] or len(group) > 4):
-            continue
+        rows = records[name]
+        missing = rows.missing()
+        failed = group.get('producerExit')
+        if failed is None:
+            failed = group.get('experimental-envelope-profile', {}).get('exitStatus')
+        if type(failed) is int and 0 < failed <= 255:
+            # The producer's functional failure takes priority over truncated
+            # output or a failed recovery. Never claim a complete profile here.
+            status = status or failed
+            inner = group.get('experimental-envelope-profile', {})
+            group['integrity'] = 'INCOMPLETE'
+            if inner.get('integrity') == 'ERROR' and inner.get('producerExit') == 0:
+                group['integrity'] = 'ERROR'
+                try:
+                    rows.validate(revision)
+                except ValueError as error:
+                    group['reason'] = str(error)
+        else:
+            try:
+                if os.environ.get('GITHUB_ACTIONS') == 'true' and revision != os.environ.get('GITHUB_SHA'):
+                    raise ValueError('Checkout differs from the Actions revision')
+                rows.validate(revision, supervisor=True)
+                if group.get('producerExit') != 0:
+                    raise ValueError('Missing successful producer exit')
+                group.update(integrity='PASS', engineSha=revision)
+            except ValueError as error:
+                status = status or 1
+                group.update(integrity='ERROR', reason=str(error))
+                print('Observation integrity error for ' + name + ': ' + str(error), file=sys.stderr)
         cases = group.pop('cases')
         diagnostics = group.pop('diagnostics')
         recovery = group.pop('recovery', {})
-        if name == 'f13':
-            group['missingObservations'] = [case for case in ('f13-ci', 'f13-admission', 'f13-recovery')
-                                            if case not in group.get('f13', {})]
+        if len(missing) > 10:
+            notice(name, 'unreached', {'missingObservations':missing})
+        else:
+            group['missingObservations'] = missing
+        if len(json.dumps(group.get('capacity'))) > 1200:
+            notice(name, 'capacity', {'measurements':group.pop('capacity')})
         if 'blockingAnalysis' in group:
             notice(name, 'blockingAnalysis', group.pop('blockingAnalysis'))
         for section in ('f13', 'installation', 'javaTests', 'apt', 'attempts', 'downloads', 'availability'):
             if section in group:
                 notice(name, section, {'observations': group.pop(section)})
-        group.pop('profile')
         notice(name, 'outcome', group)
         if recovery:
             notice(name, 'recovery', {'cases': recovery})
@@ -404,13 +502,15 @@ def report_ci(note, selected=None):
         if batch:
             notice(name, 'cases', {'cases':batch})
 
+    return status
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('profile', choices=('fixed', 'node', 'java', 'pair', 'f13'))
     profile = parser.parse_args().profile
     report = {'schema': 'experimental-envelope-profile/v1', 'profile': profile,
-              'engineSha': None, 'matrixStarted': False, 'lifecycle': None}
+              'engineSha': None, 'matrixStarted': False, 'matrixComplete': False, 'lifecycle': None}
     status = 1
     def interrupt(signum, _frame):
         raise InterruptedError(signum, 'Profile preparation interrupted')
@@ -432,11 +532,7 @@ def main():
                         report[key] = {'diagnostic': type(error).__name__}
             status = supervise(profile, work, report)
             report['matrixStarted'] = (work / 'matrix-started').is_file()
-            receipt = report['lifecycle']
-            if (not receipt or any(receipt[key] != 0 for key in ('exitStatus', 'functionalExitStatus',
-                                                                  'cleanupStatus', 'retentionStatus'))
-                    or receipt['retained'] is not False
-                    or not report['matrixStarted'] or git(ENGINE, 'rev-parse', 'HEAD') != sha):
+            if not report['matrixStarted'] or not report['matrixComplete'] or git(ENGINE, 'rev-parse', 'HEAD') != sha:
                 status = status or 1
     except InterruptedError as error:
         status = 128 + error.errno
@@ -455,6 +551,6 @@ def main():
 
 if __name__ == '__main__':
     if len(sys.argv) >= 3 and sys.argv[1] == '--report-ci':
-        report_ci(Path(sys.argv[2]), sys.argv[3:])
+        sys.exit(report_ci(Path(sys.argv[2]), sys.argv[3:]))
     else:
         sys.exit(main())

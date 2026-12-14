@@ -36,6 +36,8 @@ jobs:
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
           PROFILE: ${{ inputs.profile || 'auto' }}
         run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          echo "::notice title=Evaluated revision::head=${PR_HEAD:-$GITHUB_SHA} checkout=$GITHUB_SHA tree=$(git rev-parse HEAD^{tree})"
           python3 implementation/tests/unit/test_ci_scope.py
           python3 implementation/scripts/ci-scope.py "$BASE_SHA" "$GITHUB_SHA" --pr-head "$PR_HEAD" --envelope "$PROFILE" >> "$GITHUB_OUTPUT"
 
@@ -249,10 +251,11 @@ jobs:
                     print profile " " $0 >> note
                   next
                 }
-                /^(#[0-9]+ [0-9.]+ )?(Java APT (snapshot|diagnostic|verified) |E: |W: Failed to fetch |Err:)|^F13 integration error:|^Admission matrix (integration|primary|recovery) error:|^CI verification failed:|^Authenticated bundle content failed:|^Experimental (admission|download) |^Producer checkpoint |^(INTEGRATION_ERROR|CONFIGURATION_ERROR|POLICY_REJECTED):|^ERROR:|^Error:|^error:|^Development (checks|analysis) |^\{"schema" *: *"(experimental-envelope-|evidence-lifecycle-summary)/ {
-                  if ($0 ~ /^\{"schema"/ || $0 ~ /^Development (checks|analysis) |^Experimental (admission|download) |Java APT (diagnostic|verified) / || ++n <= 36)
+                /^(#[0-9]+ [0-9.]+ )?(Java APT (snapshot|diagnostic|verified) |E: |W: Failed to fetch |Err:)|^F13 integration error:|^Admission matrix (integration|primary|recovery) error:|^CI verification failed:|^Authenticated bundle content failed:|^Experimental (admission|download) |^Producer checkpoint |^(INTEGRATION_ERROR|CONFIGURATION_ERROR|POLICY_REJECTED):|^ERROR:|^Error:|^error:|^Development (checks|analysis) |^[[:space:]]*\{.*"schema" *: *"(experimental-envelope-|evidence-lifecycle-summary)/ {
+                  if ($0 ~ /^[[:space:]]*\{.*"schema"/ || $0 ~ /^Development (checks|analysis) |^Experimental (admission|download) |Java APT (diagnostic|verified) / || ++n <= 36)
                     print profile " " substr($0,1,7000) >> note
                 }' || result=$?
+              echo "$profile Producer exit $result" >> "$note"
               capacity "$profile" after >> "$note"
               [[ "$result" == 0 ]] || status=1
               # Never start a second cluster if the last run reports unfinished retirement.
@@ -265,17 +268,21 @@ jobs:
             capacity retirement before >> "$note"
             retirement_status=0
             bash implementation/tests/integration/experimental-controller-trial.sh --retirement-drill 2>&1 |
-              awk -v note="$note" '/^Controller retirement drill failed:|^\{"schema": ?"experimental-envelope-retirement/ {
+              awk -v note="$note" '/^Controller retirement drill failed:|^[[:space:]]*\{.*"schema" *: *"(experimental-envelope-retirement|evidence-lifecycle-summary)/ {
                 print "retirement " substr($0,1,2000) >> note
               }' || retirement_status=$?
+            echo "retirement Producer exit $retirement_status" >> "$note"
             capacity retirement after >> "$note"
             [[ "$retirement_status" == 0 ]] || exit "$retirement_status"
             # The drill has verified retirement. Exercise the ordinary backend on this exact checkout.
             capacity kyverno before >> "$note"
+            kyverno_status=0
             bash bin/deliver local --evidence-mode development 2>&1 |
-              awk -v note="$note" '/^Development (checks|analysis) |^\{"schema": ?"evidence-lifecycle-summary/ {
+              awk -v note="$note" '/^Development (checks|analysis) |^[[:space:]]*\{.*"schema" *: *"evidence-lifecycle-summary/ {
                 print "kyverno " substr($0,1,7000) >> note
-              }' || status=1
+              }' || kyverno_status=$?
+            echo "kyverno Producer exit $kyverno_status" >> "$note"
+            [[ "$kyverno_status" == 0 ]] || status=1
             capacity kyverno after >> "$note"
             exit "$status"
             TRIAL
@@ -314,5 +321,5 @@ jobs:
         run: |
           note=implementation/.tmp/compatibility-${{ github.run_id }}-${{ github.run_attempt }}.txt
           test -s "$note" && test ! -L "$note"
+          trap 'rm -- "$note"' EXIT
           python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" retirement kyverno
-          rm -- "$note"

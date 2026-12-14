@@ -7,7 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {spawnSync} from 'node:child_process';
-import {prepareDelivery, prepareEnvelopeAuthorization, validateCatalog, EVIDENCE_TYPES} from '../../../src/envelope-authorization.mjs';
+import {readDeliveryState, prepareDelivery, prepareEnvelopeAuthorization, validateCatalog, EVIDENCE_TYPES} from '../../../src/envelope-authorization.mjs';
 import {CHECKS} from '../../../src/contracts.mjs';
 
 const sha = value => createHash('sha256').update(value).digest('hex');
@@ -391,5 +391,68 @@ for (const [label, change] of [
   change(f);
   fs.writeFileSync(path.join(f.second,'state.json'),JSON.stringify(f.secondState));
   assert.throws(f.preparePair);
+  assert.ok(!fs.existsSync(f.output) && !fs.existsSync(f.workPrivate));
+});
+
+test('both delivery states share a bounded read budget before authorization',t=>{
+  const f=pair(t), budget={used:0};
+  assert.deepEqual(readDeliveryState(f.dir,budget),f.state);
+  assert.deepEqual(readDeliveryState(f.second,budget),f.secondState);
+  const bytes=budget.used;
+  assert.ok(bytes>0 && bytes<2*1024*1024);
+  budget.used=128*1024*1024-bytes+1;
+  assert.throws(()=>prepareDelivery(f.dir,f.workPrivate,f.output,'tfm-golden',f.state.cluster,
+    {replacement:true,budget,cosign:f.options.cosign}),failure('INTEGRATION_ERROR','INPUT_BUDGET_EXCEEDED'));
+  assert.ok(!fs.existsSync(f.output) && !fs.existsSync(f.workPrivate));
+});
+
+for(const [label,change] of [
+  ['missing',file=>fs.unlinkSync(file)],
+  ['empty',file=>fs.writeFileSync(file,'')],
+  ['truncated',file=>fs.writeFileSync(file,'{"identity":')],
+  ['incomplete',file=>fs.writeFileSync(file,'{}')],
+  ['oversized',file=>fs.truncateSync(file,1024*1024+1)],
+  ['directory',file=>{fs.unlinkSync(file);fs.mkdirSync(file);}],
+  ['symlink',file=>{fs.renameSync(file,file+'.orig');fs.symlinkSync(file+'.orig',file);}],
+  ['linked parent',(_,f)=>{fs.renameSync(f.second,f.second+'.orig');fs.symlinkSync(f.second+'.orig',f.second);}],
+  ['hard link',file=>fs.linkSync(file,file+'.link')],
+]) test('no authorization for '+label+' replacement state or implicit downgrade to one image',t=>{
+  const f=pair(t);
+  change(path.join(f.second,'state.json'),f);
+  assert.throws(f.preparePair);
+  assert.throws(()=>prepareDelivery(f.dir,f.workPrivate,f.output,'tfm-golden',f.state.cluster),
+    failure('CONFIGURATION_ERROR','INCOMPLETE_REPLACEMENT'));
+  assert.ok(!fs.existsSync(f.output) && !fs.existsSync(f.workPrivate) && !fs.existsSync(path.join(f.dir,'calls')));
+});
+
+test('same-byte replacement during a read closes the descriptor and invalidates the operation',t=>{
+  const f=pair(t), file=path.join(f.second,'state.json');
+  fs.copyFileSync(file,file+'.next');
+  const read=fs.readSync;
+  let descriptor;
+  t.mock.method(fs,'readSync',function(fd,...args) {
+    const n=read(fd,...args);
+    if(descriptor===undefined) {
+      descriptor=fd;
+      fs.renameSync(file+'.next',file);
+    }
+    return n;
+  });
+  assert.throws(()=>readDeliveryState(f.second,{used:0}),failure('INTEGRATION_ERROR','INPUT_CHANGED'));
+  assert.throws(()=>fs.fstatSync(descriptor),{code:'EBADF'});
+  assert.ok(!fs.existsSync(f.output));
+});
+
+test('state replacement after selecting I1 aborts the complete catalog and retires staged files',t=>{
+  const f=pair(t),file=path.join(f.second,'state.json');
+  const original=fs.writeFileSync;
+  t.mock.method(fs,'writeFileSync',(name,...args)=>{
+    original(name,...args);
+    if(name===path.join(f.workPrivate,'results.envelope.json')) {
+      fs.copyFileSync(file,file+'.next');
+      fs.renameSync(file+'.next',file);
+    }
+  });
+  assert.throws(f.preparePair,failure('INTEGRATION_ERROR','INPUT_CHANGED'));
   assert.ok(!fs.existsSync(f.output) && !fs.existsSync(f.workPrivate));
 });
