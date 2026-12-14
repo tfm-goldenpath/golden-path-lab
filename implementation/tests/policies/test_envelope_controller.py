@@ -17,6 +17,123 @@ spec.loader.exec_module(backend)
 
 
 class EnvelopeControllerTests(unittest.TestCase):
+    def test_running_controller_cannot_use_another_service_account(self):
+        self.pod['spec']['serviceAccountName'] = 'default'
+        with self.assertRaisesRegex(ValueError, 'service account'):
+            backend.check_pod(self.pod, self.version)
+
+    def test_roles_reject_wildcards_extra_rights_aggregation_and_wrong_scope(self):
+        role = {'rules': [{'apiGroups':[''], 'resources':['secrets'], 'verbs':['get']}]}
+        backend.check_role(role, role['rules'])
+        with self.assertRaises(ValueError):
+            backend.check_role(dict(role, aggregationRule={}), role['rules'])
+        for key in ('apiGroups', 'resources', 'verbs'):
+            expanded = copy.deepcopy(role)
+            expanded['rules'][0][key].append('*')
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                backend.check_role(expanded, expanded['rules'])
+        writer = {'rules':[{'apiGroups':[group], 'resources':[name],
+                            'verbs':['get','list','watch','create','update','patch']}
+                           for group,name in [('', 'pods'), ('apps', 'deployments')]]}
+        backend.check_writer(writer)
+        for extra in ({'resources':['pods','secrets']}, {'apiGroups':['apps']}, {'verbs':['*']},
+                      {'resourceNames':['another']}):
+            changed = copy.deepcopy(writer)
+            changed['rules'][0].update(extra)
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                backend.check_writer(changed)
+
+    def test_inherited_discovery_roles_cannot_grant_resource_access(self):
+        rules = [{'verbs':['get'],'nonResourceURLs':['/apis/*']},
+                 {'verbs':['create'],'apiGroups':['authentication.k8s.io'],'resources':['selfsubjectreviews']}]
+        backend.check_bootstrap({'rules':rules})
+        for extra in ({'verbs':['*'],'nonResourceURLs':['/apis/*']},
+                      {'verbs':['get'],'nonResourceURLs':['/*']},
+                      {'verbs':['get'],'apiGroups':[''],'resources':['secrets']},
+                      {'verbs':['create'],'apiGroups':['authorization.k8s.io'],'resources':['subjectaccessreviews']}):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                backend.check_bootstrap({'rules':rules+[extra]})
+
+    def test_bindings_include_both_scopes_and_exclude_indirect_grants(self):
+        def binding(namespace, name, subject_ns, account):
+            return {'metadata':{'name':name, 'namespace':namespace},
+                    'roleRef':{'name':name, 'apiGroup':'rbac.authorization.k8s.io',
+                               'kind':'Role' if namespace else 'ClusterRole'},
+                    'subjects':[{'kind':'ServiceAccount', 'namespace':subject_ns, 'name':account}]}
+        controller = binding('',backend.ROLE,backend.SYSTEM,backend.ROLE)
+        local = binding(backend.SYSTEM,backend.ROLE,backend.SYSTEM,backend.ROLE)
+        actor = binding(backend.WORKLOAD,'deployment-writer',backend.WORKLOAD,'deployer')
+        discovery = binding('', 'system:discovery', '', '')
+        discovery['subjects'] = [{'kind':'Group','name':'system:authenticated','apiGroup':'rbac.authorization.k8s.io'}]
+        cluster, namespaced = [controller,discovery], [local,actor]
+        self.assertEqual(backend.check_bindings(cluster, namespaced), {'system:discovery'})
+        with self.assertRaises(ValueError):
+            backend.check_bindings(cluster+[local], [actor])
+        for bad in ([actor], [local], [local,actor,actor],
+                    [dict(local, roleRef=controller['roleRef']),actor],
+                    [dict(local, subjects=actor['subjects']),actor],
+                    [local,dict(actor, subjects=actor['subjects']+local['subjects'])]):
+            with self.assertRaises(ValueError):
+                backend.check_bindings(cluster, bad)
+        for subject in ({'kind':'Group','name':'system:serviceaccounts:'+backend.WORKLOAD},
+                        {'kind':'Group','name':'system:authenticated'},
+                        {'kind':'User','name':'system:serviceaccount:'+backend.SYSTEM+':'+backend.ROLE},
+                        {'kind':'ServiceAccount','name':'default','namespace':backend.WORKLOAD}):
+            extra = dict(binding('elsewhere','extra','',''), subjects=[subject])
+            with self.subTest(subject=subject), self.assertRaises(ValueError):
+                backend.check_bindings(cluster, namespaced+[extra])
+        with self.assertRaises(ValueError):
+            backend.check_bindings([controller,dict(discovery,roleRef=controller['roleRef'])],namespaced)
+
+    def test_effective_review_requires_unambiguous_api_decision(self):
+        cluster = object.__new__(backend.Cluster)
+        for status in ({}, {'allowed':0}, {'allowed':True}, {'allowed':False,'evaluationError':'incomplete'}):
+            def response(*args, data, **kwargs):
+                return json.dumps(dict(json.loads(data),status=status))
+            cluster.k = response
+            with self.subTest(status=status), self.assertRaisesRegex(ValueError,'access review'):
+                cluster.review_access('workload','get','secrets',backend.SYSTEM)
+        for malformed in ([], {'status':'wrong type'}):
+            cluster.k = Mock(return_value=json.dumps(malformed))
+            with self.assertRaisesRegex(ValueError, 'access review'):
+                cluster.review_access('controller','get','secrets',backend.SYSTEM,allowed=True)
+        cluster.k = Mock(side_effect=RuntimeError('transport failure'))
+        with self.assertRaisesRegex(RuntimeError,'transport failure'):
+            cluster.review_access('deployer','create','pods',backend.SYSTEM)
+
+    def test_review_uses_owned_admin_and_service_account_groups_without_reading_secrets(self):
+        cluster = object.__new__(backend.Cluster)
+        seen = set()
+        def response(*args, data, **kwargs):
+            request = json.loads(data)
+            spec = request['spec']
+            kind = request['kind']
+            self.assertEqual(args, ('create','--raw','/apis/authorization.k8s.io/v1/'+kind.lower()+'s','-f','-'))
+            attr = spec['resourceAttributes']
+            user, action = spec.get('user'), (attr['verb'], attr['resource'], attr.get('namespace'))
+            if user:
+                self.assertEqual(kind,'SubjectAccessReview')
+                self.assertEqual(set(spec['groups']),{'system:authenticated','system:serviceaccounts',
+                                 'system:serviceaccounts:'+user.split(':')[2]})
+                seen.add((user,action))
+                allow = ((user.endswith(':deployer') and action[1] in ('pods','deployments') and action[2]==backend.WORKLOAD)
+                         or (user.endswith(':'+backend.ROLE) and (action[1] in ('clusterimagepolicies','trustroots') and
+                             action[0] in ('patch','update') or action[1]=='secrets' and
+                             (action[0]=='get' or action[2]==backend.SYSTEM))))
+            else:
+                self.assertEqual(kind,'SelfSubjectAccessReview')
+                allow = True
+            return json.dumps(dict(request,status={'allowed':allow}))
+        cluster.k = response
+        counts = cluster.review_permissions()
+        self.assertEqual(set(counts), {'installer','preparer','controller','deployer','workload'})
+        for ns, name in [(backend.SYSTEM,backend.ROLE),(backend.WORKLOAD,'deployer'),(backend.WORKLOAD,'default')]:
+            user = 'system:serviceaccount:'+ns+':'+name
+            for action in [('get','secrets',backend.WORKLOAD), ('bind','clusterroles',None),
+                           ('impersonate','users',None), ('escalate','clusterroles',None),
+                           ('patch','clusterimagepolicies',None), ('patch','validatingadmissionpolicies',None)]:
+                self.assertIn((user,action),seen)
+
     def test_foreign_replacement_is_rejected_before_policy_creation(self):
         controller = object.__new__(backend.Cluster)
         controller.state = dict(imageRepository='fixture', digest='sha256:' + 'a'*64, ownedContainers={'registry':'a'*64},
@@ -42,7 +159,7 @@ class EnvelopeControllerTests(unittest.TestCase):
         self.container = {'Id': 'b' * 64, 'Name': '/' + self.registry, 'State': {'Running': True},
                           'Config': {'Labels': {'tfm.lab': self.cluster}},
                           'NetworkSettings': {'Networks': {'kind': {'IPAddress': '172.18.0.3'}}}}
-        self.pod = {'spec': {'containers': [{'name': 'webhook', 'image': backend.IMAGE}]},
+        self.pod = {'spec': {'serviceAccountName':backend.ROLE, 'containers': [{'name': 'webhook', 'image': backend.IMAGE}]},
                     'status': {'containerStatuses': [{'name': 'webhook', 'ready': True, 'imageID': backend.REPO + '@' + backend.PLATFORM}]}}
         self.version = json.dumps({'gitVersion': backend.BINARY_VERSION, 'gitCommit': backend.COMMIT, 'platform': 'linux/amd64'}, indent=2)
 

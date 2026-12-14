@@ -62,7 +62,7 @@ class ObservationTests(unittest.TestCase):
         rows, summary = sample('fixed')
         self.assertEqual(set(summary['notExecuted']), {'F13-pre-issuance', 'L01-second-image',
                          'selected-fail-with-unselected-pass', 'hosted-wrong-issuer',
-                         'interrupted-admission', 'incomplete-cleanup'})
+                         'interrupted-delivery', 'incomplete-cleanup'})
         for change in (dict(integrationStatus='OBSERVED'), dict(notExecuted={}), dict(observed={}),
                        dict(notExecuted={**summary['notExecuted'], 'http':'missing'})):
             with self.assertRaises(ValueError):

@@ -27,7 +27,7 @@ UNEXERCISED = {'F13-pre-issuance': 'The separate f13 profile tests CI before iss
                'L01-second-image': 'The fixed profile has one digest. See the separate pair profile for two Node revisions.',
                'selected-fail-with-unselected-pass': 'A failing real delivery stops before issuing results. The synthetic oracle is recorded separately.',
                'hosted-wrong-issuer': 'This delivery uses its own local development key.',
-               'interrupted-admission': 'Requires separate supervised interruption and recovery.',
+               'interrupted-delivery': 'Cancelling one admission client does not interrupt the entire delivery supervisor.',
                'incomplete-cleanup': 'Requires separate retirement-failure injection.'}
 
 
@@ -95,6 +95,8 @@ FIXED = {
     'registry-restored': RECOVERED,
     'deadline-webhook-ready': (ACCEPT, 'sigstore/CIP-schema'),
     'deadline-expired': (ERROR, 'apiserver/webhook-deadline'),
+    'admission-client-interrupted': (ERROR, 'apiserver/interrupted-pod-create'),
+    'interrupted-state-intact': (ACCEPT, 'persisted-uid-generation-and-spec'),
     'timeout-restored': RECOVERED,
     'invalid-policy': (REJECT, 'sigstore/CIP-schema'),
     'expected-hash-missing': ('CONFIGURATION_ERROR', 'renderer/results-identity'),
