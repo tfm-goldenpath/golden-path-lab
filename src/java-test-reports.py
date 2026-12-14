@@ -148,7 +148,8 @@ def validate(directory, started_ns, exit_status):
 if __name__ == '__main__':
     if sys.argv[1] == 'check':
         root = Path(sys.argv[2])
-        saved = json.loads((root/'java-tests.json').read_text())
+        # Check the bytes already read and matched to the delivery receipt by contracts.mjs.
+        saved = json.loads(sys.stdin.buffer.read().decode('utf-8'))
         observed = validate(root/'java-test-reports', saved['startedNs'],
                             int((root/'java-test-exit.txt').read_text()))
         if (any(saved[k] != v for k, v in observed.items())
