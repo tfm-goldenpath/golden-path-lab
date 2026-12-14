@@ -393,6 +393,61 @@ def registry_webhook_ready(matrix, case, original):
 
 
 @contextmanager
+def loopback_registry(matrix, identifier, name):
+    # A stopped container loses its network endpoint. Waiting for an absent
+    # address can consume the whole webhook deadline, which is a separate test.
+    # Keep the original address routable, with no listener on its service port.
+    target = identifier + ':/etc/zot/config.json'
+    def configure(source):
+        status = container(identifier, name)['State']['Status']
+        if status == 'running':
+            checked(run('docker', 'stop', '--time', '5', identifier), 'stop owned registry')
+        if container(identifier, name)['State']['Status'] != 'exited':
+            raise RuntimeError('Expected stopped registry before changing its listener')
+        checked(run('docker', 'cp', source, target), 'configure owned registry listener')
+        checked(run('docker', 'start', identifier), 'start owned registry')
+        live = container(identifier, name)
+        address = live['NetworkSettings']['Networks']['kind']['IPAddress']
+        if live['State']['Status'] != 'running' or address + ':5000' != matrix.image.split('/', 1)[0]:
+            raise RuntimeError('Registry address or state changed')
+
+    # original_fixture has validated the supervisor, private root, container
+    # and published image. Keep the exact original for restoration in finally.
+    with tempfile.TemporaryDirectory(dir=os.environ['GP_RUN_PRIVATE'], prefix='zot-listener-') as scratch:
+        original = Path(scratch) / 'original.json'
+        isolated = Path(scratch) / 'loopback.json'
+        checked(run('docker', 'cp', target, original), 'read owned registry configuration')
+        if original.is_symlink() or not original.is_file() or original.stat().st_size > 4096:
+            raise ValueError('Unsafe registry configuration')
+        config = json.loads(original.read_bytes())
+        if config.get('http') != {'address':'0.0.0.0', 'port':'5000'}:
+            raise ValueError('Unexpected registry listener')
+        config['http']['address'] = '127.0.0.1'
+        isolated.write_text(json.dumps(config))
+        isolated.chmod(original.stat().st_mode & 0o777)
+        try:
+            configure(isolated)
+            yield
+        finally:
+            configure(original)
+
+
+@contextmanager
+def paused_registry(identifier, name):
+    try:
+        checked(run('docker', 'pause', identifier), 'pause owned registry')
+        if container(identifier, name)['State']['Status'] != 'paused':
+            raise RuntimeError('Registry pause could not be established')
+        yield
+    finally:
+        status = container(identifier, name)['State']['Status']
+        if status == 'paused':
+            checked(run('docker', 'unpause', identifier), 'resume owned registry')
+        elif status != 'running':
+            raise RuntimeError('Registry in unexpected state during recovery: ' + status)
+
+
+@contextmanager
 def interrupted_registry(matrix, *, pause):
     original_fixture(matrix)
     state = json.loads((matrix.state / 'state.json').read_text())
@@ -410,19 +465,11 @@ def interrupted_registry(matrix, *, pause):
     if not registry_webhook_ready(matrix, 'deadline-webhook-ready' if pause else 'registry-webhook-ready', original_config):
         yield False
         return
-    expected = 'paused' if pause else 'exited'
+    fault = paused_registry(identifier, name) if pause else loopback_registry(matrix, identifier, name)
     try:
-        interrupt = ['pause'] if pause else ['stop', '--time', '5']
-        checked(run('docker', *interrupt, identifier), 'interrupt owned registry')
-        if container(identifier, name)['State']['Status'] != expected:
-            raise RuntimeError('Registry fault could not be established')
-        yield True
+        with fault:
+            yield True
     finally:
-        status = container(identifier, name)['State']['Status']
-        if status == expected:
-            checked(run('docker', 'unpause' if pause else 'start', identifier), 'resume owned registry')
-        elif status != 'running':
-            raise RuntimeError('Registry in unexpected state during recovery: ' + status)
         until = time.monotonic() + 45
         while True:
             try:
@@ -457,7 +504,7 @@ def registry_outage(matrix):
         observed, control = restored_decision(matrix, result, None)
         matrix.record('registry-unavailable', 'INTEGRATION_ERROR', observed,
                       'sigstore/owned-registry-transport' if exact else control,
-                      fault_detail('registry-stopped', 'Pod-CREATE-dry-run', result, start,
+                      fault_detail('registry-loopback', 'Pod-CREATE-dry-run', result, start,
                                    f'{response} dial={dial} {cause}'))
     after_restore(matrix, 'registry-restored')
 
