@@ -39,8 +39,7 @@ en `67a7f2f5f1e416fa540223aff53615afb54e7e67`: investigación optativa de consis
 independiente SBOM/imagen con observaciones acotadas de dpkg declaradas, **no
 fusionada ni adoptada**. Se leyó el informe de la PR; no se repitieron sus
 experimentos ni se recuperaron sus artefactos. Reutilizar su diseño si se acepta
-por separado, en lugar de duplicarlo. Siguen abiertas las actualizaciones de
-herramientas #72/#82 y la propuesta AJV superada #23; resolverlas es trabajo separado.
+por separado, en lugar de duplicarlo. Ver la [decisión de herramientas](dependabot-tooling.md) para #23, #72, #82 y #97.
 
 ### Hallazgo temporal sobre admisión
 

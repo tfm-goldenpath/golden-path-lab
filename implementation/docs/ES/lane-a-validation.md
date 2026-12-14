@@ -95,10 +95,7 @@ La revisión automatizada del lanzador examinó entradas, ejecución CLI, public
 y variables de [devcontainers/ci](https://github.com/devcontainers/ci/tree/513af61f4de4f75d37e4438f184ba4358f0fc1ca),
 fijado en `513af61f4de4f75d37e4438f184ba4358f0fc1ca` (v0.3; padre fuente
 `00115d9fb3fc4a15dc9b460cce0af467b77dbe21`). Revisión humana pendiente.
-Su instalación de respaldo usa una versión flotante: por eso el lock npm existente
-incluye `@devcontainers/cli` 0.89.0 exacto e integridad. Se copia fuera del checkout
-antes de arrancar para que el `npm ci` de postCreate no elimine el lanzador activo.
-No se cambian las versiones ni la instalación de las herramientas del laboratorio.
+Lane A y los jobs experimentales seleccionan Node del host desde `implementation/versions.env` antes de instalar CLI 0.92.0 (Node ≥22.12.0). El lanzador comprueba manifiesto, URL del registro, SHA-512 y requisito de Node y ejecuta `npm ci` con una copia privada de las entradas de tooling en `RUNNER_TEMP`. Verifica ruta, ayuda y versión antes de iniciar la acción. La instalación alternativa mediante npm del host solo dispone de una caché vacía sin red. El contenedor ejecuta su propio `postCreateCommand` en el checkout. El job de desarrollo verifica ambas instalaciones, la integridad de la entrega y la retirada.
 
 `inheritEnv: false` solicita únicamente `CI=true`. La acción también monta y
 transfiere sus cuatro archivos de comandos GitHub (`GITHUB_OUTPUT`, `GITHUB_ENV`,
@@ -107,10 +104,10 @@ los escenarios y usa un archivo temporal propio para capturar la identidad de la
 ejecución. No transfiere tokens ni variables `GP_*` arbitrarias; permite
 `GP_VULNERABILITY_DB` explícita para repetición local.
 
-Tras autorización separada, ejecutar el workflow ya integrado en `main`:
+Para desarrollo autorizado indicar siempre el propósito. Omitirlo selecciona la campaña histórica y publica artefactos. Las instrucciones de conservación posteriores corresponden únicamente a esa modalidad con autorización separada.
 
 ```bash
-gh workflow run lane-a-validation.yml --repo tfm-goldenpath/golden-path-lab --ref main
+gh workflow run lane-a-validation.yml --repo tfm-goldenpath/golden-path-lab --ref main -f purpose=development
 ```
 
 El workflow integrado se ejecutó correctamente en `36881119588`, revisado abajo.

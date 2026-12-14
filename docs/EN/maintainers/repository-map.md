@@ -139,7 +139,7 @@ propagation and the distinction between content checks and authentication.
 | --- | --- |
 | P01 — `chore/product-foundation` | Product-first EN/ES journey, separate lab entry, complete tracked inventory and compatibility contract. Documentation/inventory checks; no Kubernetes. Human review and owner decisions remain explicit. |
 | P03 — `refactor/delivery-core` | Implemented and merged in #61; [original validation](delivery-core-validation.md) remains revision-specific. Human/custody gates are separate. |
-| Refresh A — `chore/dependency-refresh` | Merged #62: bounded AJV/fast-uri correction; [record](dependency-refresh-validation.md). Actions (#70) and updater setup (#71) are also merged; #72 compatibility and #23 disposition remain separate. |
+| Refresh A — `chore/dependency-refresh` | Merged #62: bounded AJV/fast-uri correction; [record](dependency-refresh-validation.md). Actions (#70) and updater setup (#71) are also merged; see [tooling status](dependabot-tooling.md) for the later proposals. |
 | Refresh B — `chore/devcontainer-refresh` | Merged #63: pinned runtimes/images, three profiles and optional Codex; [exact checks and limits](devcontainer-refresh-validation.md), without claiming a Codespaces UI Full Rebuild. |
 | Refresh C — `chore/security-toolchain-refresh` | Merged #64: pinned tools and recorded local/hosted validation; [record](security-toolchain-refresh-validation.md). CEL adoption remains blocked separately. |
 | P01b — physical repository separation | Merged in PR #74 at `e0f2f56980ffbb00b926521ecf58eed64c713f1b` with recorded sparse-checkout and lab validation; broader acceptance remains separate. Broader physical moves are not complete. See [validation](delivery-core-validation.md#p01b-observed-execution-and-handoff). |

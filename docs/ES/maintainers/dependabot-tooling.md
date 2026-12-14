@@ -46,15 +46,17 @@ No forzar upgrades ni inferir ejecución del servicio a partir de pruebas locale
    Mantener resolución offline, hashes, rechazo de discrepancias, formatos completos
    e internacionales y ausencia de coerción/defaults. No derivar versiones aceptadas
    del manifiesto editado por el bot ni retirar guardas para lograr CI verde.
-4. Ejecutar pruebas pertinentes y suite compartida. CLI **0.89.0** tiene una
-   expectativa independiente en [pruebas Lane A](../../../implementation/tests/unit/lane_a_validation_test.py).
-   [El launcher](../../../implementation/scripts/lane-a-validation.py) instala el lock
-   y copia la CLI fuera de la ruta reinstalada durante el lifecycle. Sus upgrades
-   pueden requerir integración launcher/devcontainer en su propia PR; este calendario no.
+4. Ejecutar las pruebas SBOM, del lanzador y la suite compartida. Las [pruebas de Lane A](../../../implementation/tests/unit/lane_a_validation_test.py) comprueban CLI **0.92.0** de forma independiente. Verificar las tres configuraciones con la CLI fijada y probar el [lanzador de implementación](../../../implementation/docs/ES/lane-a-validation.md) en desarrollo.
 5. Fusionar solo tras revisión. Si falla una guarda en una PR limitada a paquetes,
    diagnosticar y proponer compatibilidad revisada o aplazar/rechazar. No eludir CI.
 
-## PR #23, evidencia y reversión
+## Decisión de herramientas · 14 de diciembre de 2026
+
+Los [cambios de CLI](https://github.com/devcontainers/cli/blob/v0.92.0/CHANGELOG.md) abarcan referencias con tag y digest y enlaces en 0.90, argumentos Docker y diagnóstico OCI en 0.91, y dependencias y [Node ≥22.12.0](https://github.com/devcontainers/cli/blob/v0.92.0/package.json) en 0.92. Usar directamente 0.92.0. La expectativa independiente de 0.89.0 explica el [fallo de #97](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49235447771/job/151469097701). El timeout del registro en su base anterior no demostró una regresión de la CLI.
+
+Revisar la sustitución de #72 y #97 solo tras integrar y verificar en main el cambio conjunto. Dependabot ya sustituyó #82 por #97. Conservar AJV 8.20.0 y fast-uri 3.1.9 al retirar #23. Mantener #81 independiente.
+
+## Inspección histórica de #23 · noviembre de 2026
 
 La [PR #23](https://github.com/tfm-goldenpath/golden-path-lab/pull/23) sigue abierta
 en `7d5734000e2b3a71d4585c463c1aead004b9a26d`: su patch de dos archivos actualiza

@@ -37,8 +37,7 @@ GitHub also reports draft [PR #81](https://github.com/tfm-goldenpath/golden-path
 open at `67a7f2f5f1e416fa540223aff53615afb54e7e67`: an optional independent SBOM/image
 spike with reported bounded dpkg observations, **not merged or adopted**. Its PR
 report was read; its experiments/artifacts were not rerun or retrieved. Reuse its
-design if separately accepted, rather than duplicate it. Tooling updates #72/#82
-and superseded AJV proposal #23 remain open; their disposition is separate work.
+design if separately accepted, rather than duplicate it. See [tooling disposition](dependabot-tooling.md) for #23, #72, #82 and #97.
 
 ### Time-sensitive admission finding
 
