@@ -212,6 +212,45 @@ test('nonempty or stale logs cannot authorize the seven canonical checks',t=>{
  steps.evidence.image=image.replace(/b/g,'c');save();assert.throws(()=>validateDeliveryChecks(d,repository,commit),/Mandatory/);
 });
 
+test('Java validates the exact guarded summary once without reopening its path',t=>{
+ const d=directory(t), repository='https://example.invalid/java', commit='a'.repeat(40);
+ const binding={profile:'java-http-consumer/v1',producer:'bin/deliver:java-http-consumer/v1',
+  engineRepository:'https://github.com/tfm-goldenpath/golden-path-lab',engineCommit:'b'.repeat(40),
+  engineSnapshot:'c'.repeat(64),configurationSha256:'d'.repeat(64),consumerSnapshot:'e'.repeat(64)};
+ const config=JSON.stringify({binding});
+ const state={profile:'consumer-v1',consumerBinding:binding,sourceRepository:repository,sourceCommit:commit,
+  sourceSnapshot:binding.consumerSnapshot,imageRepository:'registry.invalid/java',digest:'sha256:'+'f'.repeat(64),
+  configurationSha256:hash(config)};
+ const image=state.imageRepository+'@'+state.digest;
+ const xml='<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase name="pass" classname="Example"/></testsuite>';
+ mkdirSync(join(d,'java-test-reports'));
+ writeFileSync(join(d,'java-test-reports/TEST-example.xml'),xml);
+ writeFileSync(join(d,'java-test-exit.txt'),'0');
+ writeFileSync(join(d,'unit-tests.log'),'synthetic');
+ writeFileSync(join(d,'java-build-artifacts.json'),'{}');
+ const summary=JSON.stringify({schema:'java-test-results/v1',tests:1,exitStatus:0,startedNs:1,
+  reports:{'TEST-example.xml':hash(xml)},logSha256:hash('synthetic'),artifactsSha256:hash('{}'),
+  toolchain:JSON.parse(readFileSync(join(root,'../src/java-toolchain.json')))});
+ const steps={};
+ for(const check of CHECKS) {
+  const stage=['signature','sbom','provenance'].includes(check)?'evidence':check;
+  steps[stage]??={status:'PASS',sourceSnapshot:state.sourceSnapshot,sourceCommit:commit,image,evidence:{}};
+  steps[stage].evidence[check]=hash(check==='unitTests'?summary:'synthetic');
+ }
+ const files={'state.json':JSON.stringify(state),'delivery-config.json':config,'delivery-steps.json':JSON.stringify(steps),
+  'CI-authorization.result.json':JSON.stringify({status:'VERIFIED',phase:'before-results',image})};
+ const verify=readSummary=>validateDeliveryChecks(d,repository,commit,name=>
+  Buffer.from(name==='java-tests.json'?readSummary():files[name]??'synthetic'));
+ // No summary exists on disk. A rejected read must stop before Python checks the XML.
+ assert.throws(()=>verify(()=>{throw new Error('unsafe Java summary');}),/unsafe Java summary/);
+ let reads=0;
+ assert.doesNotThrow(()=>verify(()=>{reads++;return summary;}));
+ assert.equal(reads,1);
+ assert.throws(()=>verify(()=>summary+' '),/Mandatory delivery check/);
+ writeFileSync(join(d,'java-test-reports/TEST-example.xml'),xml+' ');
+ assert.throws(()=>verify(()=>summary),/Java test evidence changed/);
+});
+
 test('cleanup validates immutable IDs, is repeatable and preserves the first diagnostics',t=>{
  for(const changed of [false,true]) {
  const d=directory(t), owned='a'.repeat(64), actual=(changed?'b':'a').repeat(64);
