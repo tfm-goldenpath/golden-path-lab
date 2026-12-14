@@ -1,7 +1,6 @@
 // Synthetic registry/crypto responses exercise the real gate. Real Cosign and
 // admission evidence is recorded separately; these tests make no trust claims.
 import test from 'node:test';
-import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {mkdtempSync, readFileSync, writeFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
@@ -65,64 +64,71 @@ test('restoration requires a new fetch and new authentication, not a saved accep
 // Exercise the actual verifier adapter with a synthetic process boundary. This
 // checks exact command arguments and content binding, not cryptographic validity.
 import {authenticateBundle} from '../../scripts/ci-verification-gate.mjs';
-test('gate verifier binds exact bundle, digest and local trust without issuance',t=>{
-  const mode='local';
+for (const mode of ['local','github']) test(`gate verifier binds exact bundle, digest and ${mode} trust without issuance`,t=>{
   const f=setup(t);
   const bundle=f.f.bundles[0];
   const options={...f.options,mode,repository:'https://github.com/example/lab',commit:'b'.repeat(40),
     identity:'https://github.com/example/lab/.github/workflows/golden-path.yml@refs/heads/main',ref:'refs/heads/main'};
   writeFileSync(join(f.directory,'fresh.bundle.json'),JSON.stringify(bundle));
-  let observed;
-  const runner=(command,args)=>{observed={command,args}; return {status:0};};
+  const calls=[];
+  const runner=(command,args)=>{calls.push({command,args}); return {status:0};};
   const result=authenticateBundle(options,bundle,signature,join(f.directory,'fresh.bundle.json'),join(f.directory,'adapter'),runner);
   assert.equal(result.predicateType,signature);
-  assert.equal(observed.command,'cosign');
-  const args=observed.args;
+  assert.deepEqual(calls.map(c=>c.command),['cosign']);
+  const args=calls[0].args;
+  assert.equal(args[args.indexOf('--trusted-root')+1],join(f.directory,mode==='local'?'local-trusted-root.json':'sigstore-trusted-root.json'));
+  if(mode==='local') assert.equal(args[args.indexOf('--key')+1],join(f.directory,'development-public-key.pem'));
   assert.equal(args[0],'verify-blob-attestation');
   assert.equal(args[args.indexOf('--bundle')+1],join(f.directory,'fresh.bundle.json'));
   assert.equal(args[args.indexOf('--digest')+1],f.options.image.split('@sha256:')[1]);
   assert.equal(args[args.indexOf('--type')+1],signature);
   assert.equal(args.includes('--insecure-ignore-tlog'),mode==='local');
   assert.equal(args.includes('--key'),mode==='local');
+  if(mode==='github') {
+    assert.equal(args[args.indexOf('--certificate-identity')+1],options.identity);
+    assert.equal(args[args.indexOf('--certificate-oidc-issuer')+1],'https://token.actions.githubusercontent.com');
+    assert.equal(args.includes('--insecure-ignore-sct'),false);
+  }
   assert.throws(()=>authenticateBundle(options,bundle,signature,'fresh',join(f.directory,'rejected'),()=>({status:19})),/Cryptographic verification failed/);
   const wrong={...options,image:options.image.replace(/a{64}$/,'b'.repeat(64))};
   assert.throws(()=>authenticateBundle(wrong,bundle,signature,join(f.directory,'fresh.bundle.json'),join(f.directory,'wrong'),runner),/required digest and type/);
 });
-test('hosted selection joins the OCI manifest rather than the position of a referrer', async t=>{
+test('hosted provenance uses the exact retrieved bundle with all existing identity/source constraints',t=>{
   const f=setup(t);
-  const snapshot=await f.f.run();
-  const expected=snapshot.inventory.artifacts.map(row=>row.bundleDigest);
-  snapshot.inventory.artifacts.unshift({kind:'non-sigstore',manifestDigest:'sha256:'+'5'.repeat(64)});
-  const observed=[];
-  f.options.mode='github';
-  f.dependencies.download=()=>snapshot;
-  f.dependencies.authenticate=async (options,bundle)=>{observed.push(options.selectedBundleDigest);return bundle;};
-  await f.run();
-  assert.deepEqual(observed, expected);
-  snapshot.inventory.artifacts.push(snapshot.inventory.artifacts[1]);
-  f.options.prefix='ambiguous';
-  await assert.rejects(f.run(),/manifest/);
-});
-test('hosted adapter rejects a valid verifier row for an unselected provenance bundle',t=>{
-  const f=setup(t), repository='https://github.com/example/lab', ref='refs/heads/main', commit='a'.repeat(40);
+  const repository='https://github.com/example/lab',commit='b'.repeat(40),ref='refs/heads/main';
   const identity=repository+'/.github/workflows/golden-path.yml@'+ref;
-  const name='ghcr.io/example/lab-quotes-node', digest='sha256:'+'c'.repeat(64);
-  const options={...f.options,mode:'github',image:name+'@'+digest,repository,commit,identity,ref};
-  const file=join(f.directory,'selected.json'), selected=f.f.bundles[0];
-  const bytes=Buffer.from(JSON.stringify(selected));writeFileSync(file,bytes);
-  options.selectedBundleDigest='sha256:'+createHash('sha256').update(bytes).digest('hex');
-  // Synthetic response from a different native attestation; a scoped lookup
-  // must not use that row, even though its statement and identity are valid.
-  const row={attestation:{bundle:{other:true}},verificationResult:{statement:{
-    _type:'https://in-toto.io/Statement/v1',subject:[{name,digest:{sha256:digest.slice(7)}}],
-    predicateType:provenance,predicate:{buildDefinition:{buildType:'https://actions.github.io/buildtypes/workflow/v1',
-      externalParameters:{workflow:{repository,path:'.github/workflows/golden-path.yml',ref}},
-      resolvedDependencies:[{digest:{gitCommit:commit}}]},runDetails:{builder:{id:identity}}}},
-    signature:{certificate:{subjectAlternativeName:identity,issuer:'https://token.actions.githubusercontent.com',
-      sourceRepositoryURI:repository,sourceRepositoryDigest:commit,sourceRepositoryRef:ref,runnerEnvironment:'github-hosted'}},
-    verifiedTimestamps:[{type:'Tlog',timestamp:'2026-09-28T00:00:00Z'}]}};
-  const runner=(cmd,args,{stdio})=>{if(cmd==='gh')writeFileSync(stdio[1],JSON.stringify([row]));return {status:0};};
-  assert.throws(()=>authenticateBundle(options,selected,provenance,file,join(f.directory,'other-row'),runner));
+  const options={...f.options,mode:'github',image:'ghcr.io/example/image@sha256:'+'a'.repeat(64),repository,commit,identity,ref};
+  const output=[{verificationResult:{statement:{_type:'https://in-toto.io/Statement/v1',subject:[{name:'ghcr.io/example/image',digest:{sha256:'a'.repeat(64)}}],predicateType:provenance,predicate:{buildDefinition:{buildType:"https://actions.github.io/buildtypes/workflow/v1",externalParameters:{workflow:{repository}},resolvedDependencies:[{digest:{gitCommit:commit}}]},runDetails:{builder:{id:identity}}}},
+    signature:{certificate:{subjectAlternativeName:identity,issuer:'https://token.actions.githubusercontent.com',sourceRepositoryURI:repository,sourceRepositoryDigest:commit,sourceRepositoryRef:ref,runnerEnvironment:'github-hosted'}},verifiedTimestamps:[{timestamp:'2026-09-28T00:00:00Z'}]}}];
+  const calls=[];
+  const runner=(command,args,{stdio})=>{calls.push({command,args}); writeFileSync(stdio[1],JSON.stringify(output)); return {status:0};};
+  assert.deepEqual(authenticateBundle(options,{},provenance,'retrieved.bundle.json',join(f.directory,'native'),runner),output);
+  assert.deepEqual(calls.map(c=>c.command),['gh']);
+  const [observed]=calls;
+  assert.ok(!observed.args.includes('--signer-digest'));
+  assert.ok(!observed.args.includes('--cert-oidc-issuer'));
+  for(const [flag,value] of [['--bundle','retrieved.bundle.json'],['--cert-identity',identity],['--source-digest',commit],['--source-ref',ref],['--repo','example/lab']])
+    assert.equal(observed.args[observed.args.indexOf(flag)+1],value);
+  assert.ok(observed.args.includes('--deny-self-hosted-runners'));
+  assert.ok(!observed.args.includes('--bundle-from-oci'));
+  output[0].verificationResult.signature.certificate.issuer='untrusted';
+  assert.throws(()=>authenticateBundle(options,{},provenance,'retrieved.bundle.json',join(f.directory,'wrong-issuer'),runner),/issuer mismatch/);
+  assert.deepEqual(calls.map(c=>c.command),['gh','gh']);
+  const denied=command=>{calls.push({command});return {status:4};};
+  assert.throws(()=>authenticateBundle(options,{},provenance,'retrieved.bundle.json',join(f.directory,'denied'),denied),/verification failed/);
+  assert.deepEqual(calls.map(c=>c.command),['gh','gh','gh']);
+});
+test('the hosted workflow keeps using the ordinary gate',()=>{
+  const read=file=>readFileSync(new URL('../../../'+file,import.meta.url),'utf8');
+  const workflow=read('.github/workflows/golden-path.yml');
+  assert.match(workflow,/bash scripts\/demo[.]sh github finish\s*$/m);
+  const demo=read('implementation/scripts/demo.sh');
+  const shell=read('src/lib/attestations.sh');
+  assert.match(demo,/attestations_verify_delivery/);
+  assert.match(shell,/ci-verification-gate[.]mjs/);
+  const cli=read('src/ci-verification-gate.mjs').split('if (process.argv[1]')[1];
+  assert.match(cli,/await verifyDelivery[(]/);
+  for (const script of [workflow,demo,shell,cli]) assert.doesNotMatch(script,/verifyExperimentalHostedDelivery|authenticateExperimentalHostedBundle/);
 });
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';

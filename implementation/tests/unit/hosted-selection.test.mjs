@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtempSync, writeFileSync, rmSync} from 'node:fs';
+import {mkdtempSync, readFileSync, writeFileSync, rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {validateSelectedHostedResult} from '../../../src/github-attestation.mjs';
-import {authenticateBundle} from '../../../src/ci-verification-gate.mjs';
+import * as gate from '../../../src/ci-verification-gate.mjs';
 
 const repository = 'https://github.com/example/lab', ref = 'refs/heads/main';
 const path = '.github/workflows/golden-path.yml', commit = 'a'.repeat(40);
@@ -111,7 +111,7 @@ for (const type of [signature, sbom, provenance, results]) test('both official v
     return {status:0};
   };
   const options={...expected, mode:'github', image:image+'@'+digest, directory:dir, selectedBundleDigest:f.selected};
-  const value=authenticateBundle(options, f.bundle, type, file, join(dir,'selected'),run);
+  const value=gate.authenticateExperimentalHostedBundle(options, f.bundle, type, file, join(dir,'selected'),run);
   assert.equal(type===provenance ? value[0].verificationResult.statement.predicateType : value.predicateType,type);
   assert.deepEqual(calls.map(c=>c.cmd),['cosign','gh']);
   for(const c of calls) {
@@ -131,10 +131,12 @@ for (const type of [signature, sbom, provenance, results]) test('both official v
   }
   assert.ok(calls[1].args.includes('--deny-self-hosted-runners'));
   for(const failed of ['cosign','gh']) {
-    assert.throws(()=>authenticateBundle(options,f.bundle,type,file,join(dir,failed),
-      (cmd,args,opts)=>cmd===failed?{status:1}:run(cmd,args,opts)),/Cryptographic verification failed/);
+    const attempts=[];
+    assert.throws(()=>gate.authenticateExperimentalHostedBundle(options,f.bundle,type,file,join(dir,failed),
+      cmd=>{attempts.push(cmd); return {status:cmd===failed?1:0};}),/Cryptographic verification failed/);
+    assert.deepEqual(attempts,failed==='cosign'?['cosign']:['cosign','gh']);
   }
-  assert.throws(()=>authenticateBundle({...options,binding:{}},f.bundle,type,file,join(dir,'consumer'),run),/hosted laboratory/);
+  assert.throws(()=>gate.authenticateExperimentalHostedBundle({...options,binding:{}},f.bundle,type,file,join(dir,'consumer'),run),/hosted laboratory/);
 });
 
 test('neither a different GHCR path nor a changed input between verifiers can supply the selected digest', t => {
@@ -144,7 +146,7 @@ test('neither a different GHCR path nor a changed input between verifiers can su
   writeFileSync(file, f.bytes);
   const options={...expected,mode:'github',image:image+'@'+digest,directory:dir,selectedBundleDigest:f.selected};
   const calls=[];
-  assert.throws(()=>authenticateBundle(options, f.bundle, provenance, file, join(dir,'changed'), (cmd,args,{stdio})=>{
+  assert.throws(()=>gate.authenticateExperimentalHostedBundle(options, f.bundle, provenance, file, join(dir,'changed'), (cmd,args,{stdio})=>{
     calls.push(cmd);
     if (cmd==='cosign') writeFileSync(file, fixture(provenance,'foreign').bytes);
     else {writeFileSync(file, f.bytes); writeFileSync(stdio[1],JSON.stringify([f.row]));}
@@ -154,3 +156,134 @@ test('neither a different GHCR path nor a changed input between verifiers can su
   const wrong={...expected,image:'ghcr.io/example/staging'};
   assert.throws(()=>validateSelectedHostedResult([f.row],f.bytes,f.selected,provenance,wrong),/repository/);
 });
+
+
+test('image, payload and reserialized envelope digests cannot identify the registry bundle',()=>{
+  const f=fixture();
+  const envelope=f.bundle.dsseEnvelope;
+  for(const other of [digest,hash(Buffer.from(envelope.payload,'base64')),hash(JSON.stringify(envelope))]) {
+    assert.throws(()=>check({...f,selected:other}),/descriptor/);
+  }
+});
+
+// Synthetic registry, synthetic verifier responses, real dispatch and content checks.
+function delivery(t,types=[signature,sbom,provenance,results]) {
+  const directory=mkdtempSync(join(tmpdir(),'hosted-gate-'));
+  t.after(()=>rmSync(directory,{recursive:true}));
+  const options={...expected,mode:'github',image:image+'@'+digest,directory,prefix:'gate',phase:'authorized'};
+  const inputs=types.map(type=>fixture(type));
+  const artifacts=inputs.map((input,i)=>({kind:'sigstore-bundle-v0.3',manifestDigest:hash('manifest-'+i),
+    bundleDigest:input.selected,subjectDigest:digest,predicateType:types[i]}));
+  const snapshot={inventory:{image:options.image,artifacts}, bundles:inputs.map(f=>f.bundle),
+    rawArtifacts:inputs.map((f,i)=>({manifestDigest:artifacts[i].manifestDigest,bundle:b64(f.bytes)}))};
+  artifacts.unshift({kind:'non-sigstore',manifestDigest:hash('unrelated')});
+  const calls=[];
+  const download=()=>snapshot;
+  const run=(cmd,args,{stdio})=>{
+    const type=args[args.indexOf(cmd==='gh'?'--predicate-type':'--type')+1];
+    calls.push([cmd,type]);
+    if(cmd==='gh') writeFileSync(stdio[1],JSON.stringify([inputs[types.indexOf(type)].row]));
+    return {status:0};
+  };
+  const report=()=>JSON.parse(readFileSync(join(directory,options.prefix+'.result.json')));
+  return {options,download,run,inputs,calls,artifacts,report};
+}
+
+test('ordinary GitHub uses gh for native provenance and Cosign alone for the other three requirements',async t=>{
+  const f=delivery(t);
+  // A descriptor is registry data and cannot select a backend.
+  f.artifacts[1].backend='experimental';
+  const authenticate=(...args)=>gate.authenticateBundle(...args,f.run);
+  const result=await gate.verifyDelivery(f.options,{download:f.download,authenticate});
+  assert.equal(result.status,'VERIFIED');
+  assert.deepEqual(f.calls,[['cosign',signature],['cosign',sbom],['gh',provenance],['cosign',results]]);
+});
+
+test('the authority is fixed before inventory retrieval even if caller options later change',async t=>{
+  const f=delivery(t);
+  const download=()=>{
+    f.options.mode='local';
+    f.options.identity='local-development-key';
+    return f.download();
+  };
+  const authenticate=(...args)=>gate.authenticateBundle(...args,f.run);
+  const result=await gate.verifyDelivery(f.options,{download,authenticate});
+  assert.equal(result.status,'VERIFIED');
+  assert.deepEqual(f.calls,[['cosign',signature],['cosign',sbom],['gh',provenance],['cosign',results]]);
+});
+
+test('experimental hosted selection joins OCI manifests regardless of referrer order and rejects ambiguity',async t=>{
+  const f=delivery(t);
+  f.artifacts.reverse();
+  const result=await gate.verifyExperimentalHostedDelivery(f.options,{download:f.download,run:f.run});
+  assert.equal(result.status,'VERIFIED');
+  assert.deepEqual(f.calls,[signature,sbom,provenance,results].flatMap(type=>[['cosign',type],['gh',type]]));
+  f.artifacts.push(f.artifacts.find(a=>a.predicateType===signature));
+  f.options.prefix='ambiguous';
+  await assert.rejects(gate.verifyExperimentalHostedDelivery(f.options,{download:f.download,run:f.run}),/manifest/);
+  assert.equal(f.calls.length,8);
+});
+
+for (const [missing,status] of [[signature,'MISSING_IMAGE_SIGNATURE'],[sbom,'MISSING_SBOM'],
+  [provenance,'MISSING_PROVENANCE'],[results,'MISSING_RESULTS']]) {
+  test('experimental hosted requires independent '+missing,async t=>{
+    const types=[signature,sbom,provenance,results].filter(type=>type!==missing);
+    const f=delivery(t,types);
+    const result=await gate.verifyExperimentalHostedDelivery(f.options,{download:f.download,run:f.run});
+    assert.equal(result.status,status);
+    assert.equal(result.predicate,missing);
+    assert.deepEqual(result.authenticatedPredicates,types);
+  });
+}
+
+test('experimental Cosign requires signed timestamps for Rekor entries without integrated time',t=>{
+  const f=delivery(t),input=f.inputs[0];
+  delete input.bundle.verificationMaterial.tlogEntries[0].integratedTime;
+  const bytes=Buffer.from(JSON.stringify(input.bundle));
+  const file=join(f.options.directory,'v2.json');
+  writeFileSync(file,bytes);
+  const options={...f.options,selectedBundleDigest:hash(bytes)};
+  const run=(cmd,args,opts)=>{
+    if(cmd==='cosign') assert.ok(args.includes('--use-signed-timestamps'));
+    return f.run(cmd,args,opts);
+  };
+  gate.authenticateExperimentalHostedBundle(options,input.bundle,signature,file,join(f.options.directory,'v2'),run);
+  assert.deepEqual(f.calls,[['cosign',signature],['gh',signature]]);
+});
+
+test('unknown authority, conflicting backend or local trust cannot start hosted verification',async t=>{
+  for (const invalid of [{mode:'unknown'},{authority:'local'},{backend:'unknown'},{strategy:'auto'},
+    {experimental:true},{selectedBundleDigest:digest},
+    {producer:'consumer'},{binding:{}},{identity:'local-development-key'}]) {
+    for(const verify of [gate.verifyDelivery,gate.verifyExperimentalHostedDelivery]) {
+      const f=delivery(t);
+      let downloads=0;
+      const download=()=>{downloads++;return f.download();};
+      const authenticate=(...args)=>gate.authenticateBundle(...args,f.run);
+      await assert.rejects(verify({...f.options,...invalid},{download,run:f.run,authenticate}));
+      assert.equal(downloads,0);
+      assert.deepEqual(f.calls,[]);
+    }
+  }
+  const f=delivery(t);
+  await assert.rejects(gate.verifyExperimentalHostedDelivery({...f.options,mode:'local'},{download:f.download,run:f.run}),/GitHub/);
+  assert.deepEqual(f.calls,[]);
+});
+
+for(const failure of ['registry','network','permission','identity','unselected']) {
+  test('hosted '+failure+' failure is an integration error with no fallback',async t=>{
+    const f=delivery(t,[provenance,signature,sbom,results]);
+    const download=()=>{if(failure==='registry') throw new Error('GHCR 401');return f.download();};
+    const run=(cmd,args,opts)=>{
+      const result=f.run(cmd,args,opts);
+      if(failure==='network') return {status:null,error:new Error('timeout')};
+      if(cmd==='gh' && failure==='permission') return {status:4};
+      return result;
+    };
+    if(failure==='identity') f.inputs[0].row.verificationResult.signature.certificate.issuer='untrusted';
+    if(failure==='unselected') f.inputs[0].row=fixture(provenance,'other').row;
+    await assert.rejects(gate.verifyExperimentalHostedDelivery(f.options,{download,run}));
+    assert.equal(f.report().status,'INTEGRATION_FAILURE');
+    assert.deepEqual(f.calls,failure==='registry'?[]:failure==='network'?[['cosign',provenance]]:[['cosign',provenance],['gh',provenance]]);
+  });
+}

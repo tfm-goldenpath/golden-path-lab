@@ -31,7 +31,6 @@ function validateExpected(expected) {
   requireCondition(typeof repository === 'string' && /^https:\/\/github\.com\/[^/\s]+\/[^/\s]+$/.test(repository), 'Invalid source repository.');
   requireCondition(typeof ref === 'string' && /^refs\/(heads|tags)\/[^\s]+$/.test(ref), 'Invalid source ref.');
   requireCondition(typeof identity === 'string' && identity.startsWith(`${repository}/.github/workflows/`) && identity.endsWith(`@${ref}`), 'Workflow identity must belong to the expected repository and ref.');
-  requireCondition(/^[.]github\/workflows\/[a-zA-Z0-9._-]+[.]ya?ml$/.test(identity.slice(repository.length + 1, -(ref.length + 1))), 'Workflow identity must name one workflow file.');
 }
 function checkCertificate(verification, expected) {
   const {identity, repository, commit, ref} = expected;
@@ -44,8 +43,8 @@ function checkCertificate(verification, expected) {
   requireCondition(certificate.sourceRepositoryRef === ref, 'Source ref mismatch.');
   requireCondition(certificate.runnerEnvironment === 'github-hosted', 'The laboratory requires a GitHub-hosted runner.');
 }
-// The legacy CLI checks an already verified GitHub provenance search. A caller
-// that supplied an individual registry bundle must use the selected-object check.
+// The standard GitHub gate authorises native provenance after gh succeeds.
+// The experimental adapter additionally binds a unique row to registry bytes.
 export function validateGithubVerificationResults(results, expected) {
   validateExpected(expected);
   const {image, digest, repository, commit, identity, ref} = expected;
@@ -93,6 +92,8 @@ export function validateGithubVerificationResults(results, expected) {
 // serialization. Only the authenticated registry descriptor binds the file bytes.
 export function validateSelectedHostedResult(results, bytes, bundleDigest, type, expected, schemaReport) {
   validateExpected(expected);
+  const {image, digest, repository, commit, identity, ref} = expected;
+  requireCondition(/^[.]github\/workflows\/[a-zA-Z0-9._-]+[.]ya?ml$/.test(identity.slice(repository.length + 1, -(ref.length + 1))), 'Workflow identity must name one workflow file.');
   requireCondition(expected.image === 'ghcr.io/' + expected.repository.slice('https://github.com/'.length).toLowerCase() + '-quotes-node',
     'Unexpected hosted laboratory image repository.');
   requireCondition([signatureType, 'https://cyclonedx.org/bom', predicateType, RESULTS_TYPE].includes(type),
@@ -134,7 +135,6 @@ export function validateSelectedHostedResult(results, bytes, bundleDigest, type,
   } else {
     statementFromVerifiedBundle(bytes.toString('utf8'), expected.digest, type, expected.repository, expected.commit, schemaReport);
   }
-  const {image, digest, repository, commit, identity, ref} = expected;
   return {authorised:true, matchedResult:results.indexOf(row), image, digest, repository, commit, identity, ref,
     predicateType:type, selectedBundleDigest:bundleDigest,
     prerequisite:'cosign-verify-blob-attestation-and-gh-attestation-verify', representation:'sigstore-bundle-v0.3'};
