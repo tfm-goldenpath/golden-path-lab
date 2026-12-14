@@ -124,7 +124,7 @@ local_install_envelope_admission() {
   if (( ${#options[@]} )); then
     local second
     second=$(jq -er .replacement.image "$state_dir/envelope-publication.json")
-    [[ "$second" != "$image" && "$second" == "$image_repo@$(jq -er .digest "$state_dir/replacement/state.json")" ]] ||
+    [[ "$second" != "$image" && "$second" == "$(jq -er '.images[1].image' "$catalog")" ]] ||
       fail 'Replacement publication mismatch.'
     envelope_checked_step render-selected-policy node "$engine_root/envelope-policy.mjs" "$catalog" "$hash" "$second" > "$state_dir/replacement/envelope-cip.json"
   fi

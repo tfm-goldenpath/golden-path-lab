@@ -482,7 +482,9 @@ class Cluster:
             require(replacement['imageRepository'] == self.state['imageRepository']
                     and replacement['digest'] != self.state['digest']
                     and re.fullmatch(r'sha256:[a-f0-9]{64}', replacement['digest'])
-                    and replacement['ownedContainers'] == self.state['ownedContainers'], 'invalid replacement receipt')
+                    and all(replacement[key] == self.state[key] for key in
+                            ('ownedContainers', 'cluster', 'private', 'registry', 'registryNetwork', 'identity', 'mode')),
+                    'invalid replacement receipt')
             expected_image = replacement['imageRepository'] + '@' + replacement['digest']
             require(policy['spec']['images'] == [{'glob': expected_image}], 'unexpected replacement policy scope')
         expected_name = 'gp-envelope-' + hashlib.sha256(expected_image.encode()).hexdigest()[:40]
