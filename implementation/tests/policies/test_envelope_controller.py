@@ -17,6 +17,16 @@ spec.loader.exec_module(backend)
 
 
 class EnvelopeControllerTests(unittest.TestCase):
+    def test_foreign_replacement_is_rejected_before_policy_creation(self):
+        controller = object.__new__(backend.Cluster)
+        controller.state = dict(imageRepository='fixture', digest='sha256:' + 'a'*64, ownedContainers={'registry':'a'*64},
+                                cluster='owned', private='own', registry='local', registryNetwork='kind',
+                                identity='local-development-key', mode='local')
+        for field in ('cluster', 'private', 'registry', 'registryNetwork', 'identity', 'mode', 'ownedContainers'):
+            replacement = {**controller.state, 'digest':'sha256:' + 'b'*64, field:'foreign'}
+            with self.assertRaisesRegex(ValueError, 'invalid replacement receipt'):
+                controller.install_selected_policy({}, replacement)
+
     def setUp(self):
         self.run_id = 'delivery-' + 'f' * 32
         self.cluster = 'tfm-' + self.run_id
