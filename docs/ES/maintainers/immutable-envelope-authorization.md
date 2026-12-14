@@ -73,6 +73,8 @@ El supervisor y CI contrastan las observaciones originales con la ejecución, el
 
 El ensayo independiente de retirada interrumpe el controlador instalado antes de autorizar un workload, desconecta únicamente a ese proceso de Docker durante la limpieza y ejecuta la recuperación ordinaria de M1. Comprueba el resultado de la señal, las dos limpiezas, la desaparición de cada contenedor y volumen identificados por recibo y la retirada del directorio privado.
 
+El perfil fijo distingue la indisponibilidad del registro del vencimiento del plazo del webhook. Limita temporalmente el servicio Zot propio a la interfaz de bucle local, comprueba que conserva el ID del contenedor y la dirección de red y restaura la configuración original. El webhook debe atribuir el fallo de conexión a ese registro exacto. La pausa de Zot comprueba el plazo del webhook por separado. Un timeout genérico no satisface el primer caso.
+
 La política de vulnerabilidades rechazó la plantilla Node independiente original. La captura de fuente también rechazó un cambio aplicado únicamente al Dockerfile del consumidor porque el perfil exige que coincida con la plantilla del motor fijado. La plantilla Node candidata aplica las mismas cinco versiones Alpine revisadas para la misma base de quotes-node. Los consumidores inicializados con este motor reciben la corrección. Al fijar un consumidor existente a este candidato, copia el Dockerfile de la plantilla y registra ambos cambios en Git antes de la entrega. El perfil sigue exigiendo correspondencia exacta, siete controles y firmas de la imagen real.
 
 | Ámbito | Oráculo |

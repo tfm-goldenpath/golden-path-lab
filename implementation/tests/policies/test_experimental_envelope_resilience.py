@@ -3,6 +3,7 @@ import copy
 from contextlib import nullcontext
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -197,15 +198,18 @@ class ResilienceTests(unittest.TestCase):
                 matrix.meta['uid'] = 'another-controller'
         self.assertEqual(matrix.patches, [0])
 
-    def test_registry_recovery_uses_same_owned_id_for_stop_and_pause(self):
+    def test_registry_recovery_uses_same_owned_id_for_loopback_and_pause(self):
         for pause in (False, True):
             with self.subTest(pause=pause), tempfile.TemporaryDirectory() as output:
-                matrix = Mock()
+                matrix = Mock(image='10.1.2.3:5000/example@sha256:example')
                 matrix.state = Path(output)
+                original = '{"http":{"address":"0.0.0.0","port":"5000"},"storage":{"rootDirectory":"/var/lib/registry"}}'
+                configs = []
                 identifier = 'a' * 64
                 (matrix.state / 'state.json').write_text(json.dumps({'registry':'owned', 'ownedContainers':{'owned':identifier}}))
                 state = {'Status':'running'}
-                info = {'State':state, 'HostConfig':{'AutoRemove':False, 'RestartPolicy':{'Name':'no'}}}
+                info = {'State':state, 'NetworkSettings':{'Networks':{'kind':{'IPAddress':'10.1.2.3'}}},
+                        'HostConfig':{'AutoRemove':False, 'RestartPolicy':{'Name':'no'}}}
                 order = []
                 def restart(_matrix):
                     order.append('restart')
@@ -219,20 +223,46 @@ class ResilienceTests(unittest.TestCase):
                 def docker(*args):
                     order.append(args[1])
                     self.assertEqual(args[0], 'docker')
+                    if args[1] == 'cp':
+                        target = identifier + ':/etc/zot/config.json'
+                        if args[2] == target:
+                            Path(args[3]).write_text(original)
+                        else:
+                            self.assertEqual(args[3], target)
+                            self.assertEqual(state['Status'], 'exited')
+                            configs.append(Path(args[2]).read_text())
+                        return result()
                     self.assertEqual(args[-1], identifier)
                     state['Status'] = {'stop':'exited','pause':'paused','start':'running','unpause':'running'}[args[1]]
                     return result()
-                with patch.object(resilience, 'container', return_value=info), patch.object(resilience,'run',side_effect=docker) as commands, \
+                with patch.dict(os.environ, GP_RUN_PRIVATE=output), patch.object(resilience, 'container', return_value=info), \
+                        patch.object(resilience,'run',side_effect=docker) as commands, \
                         patch.object(resilience,'original_fixture') as verified, patch.object(resilience, 'stopped_controller', side_effect=restart), \
                         patch.object(resilience,'controller_configuration'), patch.object(resilience,'registry_webhook_ready',side_effect=ready):
                     with self.assertRaisesRegex(ValueError, 'interrupted'):
                         with resilience.interrupted_registry(matrix, pause=pause):
-                            self.assertEqual(state['Status'], 'paused' if pause else 'exited')
+                            self.assertEqual(state['Status'], 'paused' if pause else 'running')
+                            if not pause:
+                                self.assertEqual(json.loads(configs[0]), {**json.loads(original),
+                                                  'http':{'address':'127.0.0.1','port':'5000'}})
                             raise ValueError('interrupted')
                 self.assertEqual(state['Status'], 'running')
-                self.assertEqual(commands.call_count, 2)
                 self.assertEqual(verified.call_count, 2)
-                self.assertEqual(order, ['restart', 'ready', 'pause' if pause else 'stop', 'unpause' if pause else 'start'])
+                operations = ['pause','unpause'] if pause else ['cp','stop','cp','start','stop','cp','start']
+                self.assertEqual(order, ['restart', 'ready', *operations])
+                if not pause:
+                    self.assertEqual(configs[1], original)
+                self.assertEqual(list(matrix.state.iterdir()), [matrix.state/'state.json'])
+                if not pause:
+                    matrix.image = '10.1.2.4:5000/example@sha256:example'
+                    configs.clear()
+                    with patch.dict(os.environ, GP_RUN_PRIVATE=output), patch.object(resilience, 'container', return_value=info), \
+                            patch.object(resilience,'run',side_effect=docker):
+                        with self.assertRaisesRegex(RuntimeError, 'address or state changed'):
+                            with resilience.loopback_registry(matrix, identifier, 'owned'):
+                                self.fail('Changed address reached admission')
+                    self.assertEqual(configs[-1], original)
+                    self.assertEqual(state['Status'], 'running')
                 with patch.object(resilience,'container',return_value=info), patch.object(resilience,'run') as command, \
                         patch.object(resilience,'original_fixture'), patch.object(resilience,'stopped_controller',side_effect=restart), \
                         patch.object(resilience,'controller_configuration'), patch.object(resilience,'registry_webhook_ready',return_value=False):
@@ -292,6 +322,8 @@ class ResilienceTests(unittest.TestCase):
         dial = 'dial tcp 10.1.2.3:5000: connect: connection refused'
         cases = [(denied+dial,'INTEGRATION_ERROR','sigstore/owned-registry-transport','dial=owned-registry'),
                  (denied+dial.replace('10.1.2.3','10.1.2.4'),'INTEGRATION_ERROR','unattributed','dial=other'),
+                 ('failed calling webhook "policy.sigstore.dev": context deadline exceeded',
+                  'INTEGRATION_ERROR','unattributed','dial=absent'),
                  ('failed calling webhook "policy.sigstore.dev": '+dial,'INTEGRATION_ERROR','unattributed','webhook-call'),
                  (denied+'failed policy: gp-test failed evaluating rego policy for type results: policy is not compliant',
                   'POLICY_REJECTED',matrix.webhook,'policy is not compliant'),
@@ -305,7 +337,7 @@ class ResilienceTests(unittest.TestCase):
                 resilience.registry_outage(matrix)
                 row = matrix.record.call_args.args
                 self.assertEqual(row[:4],('registry-unavailable','INTEGRATION_ERROR',observed,control))
-                self.assertIn('phase=registry-stopped operation=Pod-CREATE-dry-run exit=1 elapsedMs=200', row[4])
+                self.assertIn('phase=registry-loopback operation=Pod-CREATE-dry-run exit=1 elapsedMs=200', row[4])
                 self.assertIn(mark,row[4])
                 self.assertNotRegex(row[4],r'10\.1\.2|secret|::error::')
                 restored.assert_called_once_with(matrix,'registry-restored')

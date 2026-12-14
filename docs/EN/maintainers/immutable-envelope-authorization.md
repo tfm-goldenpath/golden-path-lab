@@ -73,6 +73,8 @@ The supervisor and CI check the original observations against the run ID, checke
 
 The independent retirement drill interrupts an installed controller trial before workload authorization, disconnects only that child from Docker during cleanup, and runs the normal M1 recovery command. It checks the original signal result, both cleanup outcomes, the disappearance of every receipted container and volume, and retirement of the private directory.
 
+The fixed profile separates registry unavailability from a webhook timeout. It temporarily binds the owned Zot service to loopback, checks that its container ID and network address remain the same and restores its original configuration. The webhook must report a failed connection to that exact registry. Pausing Zot tests the webhook deadline separately. A generic timeout cannot satisfy the first case.
+
 The original independent Node template was rejected by the vulnerability policy. A fixture-only Dockerfile edit was also rejected by source capture, which requires the consumer to match its pinned engine template. The candidate Node template applies the same five Alpine package pins already reviewed for the identical quotes-node base. Freshly initialized Node consumers receive those fixes. When pinning an existing consumer to this candidate, update its service Dockerfile from the candidate template and commit both changes before delivery. The profile continues to require exact source capture, all seven checks and real image-specific signatures.
 
 | Scope | Oracle |
