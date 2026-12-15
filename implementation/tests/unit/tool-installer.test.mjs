@@ -105,6 +105,27 @@ verify_helm_release '${resolve(import.meta.dirname,'../../tools.lock.json')}' ar
  });
 }
 
+for(const suffix of ['/', '/nested', '/./nested', '/../alias']) {
+ test('installer refuses linked prefix before writes or downloads: '+suffix,t=>{
+  const f=fixture(t);
+  fs.mkdirSync(join(f.root,'guard'));
+  fs.symlinkSync('guard',join(f.root,'alias'));
+  const r=f.run(`source '${installer}'
+PREFIX="$TRANSPORT_FIXTURE/alias${suffix}" install_security_tools`);
+  assert.notEqual(r.status,0);
+  assert.deepEqual(f.calls(),[]);
+  assert.deepEqual(fs.readdirSync(join(f.root,'guard')),[]);
+ });
+}
+test('installer rejects root aliases and relative directories',t=>{
+ const f=fixture(t);
+ const r=f.run(`source '${installer}'
+checked_install_path "$TRANSPORT_FIXTURE/./installed/" || exit 1
+for bad in / /// /. /tmp/.. relative; do
+  if checked_install_path "$bad"; then exit 1; fi
+done`);
+ assert.equal(r.status,0,r.stderr);
+});
 test('installer primary success verifies exact bytes and reports safe diagnostics',t=>{
  const f=fixture(t),r=f.run();assert.equal(r.status,0,r.stderr);assert.equal(fs.readFileSync(f.installed,'utf8'),payload);
  assert.match(r.stderr,/tool=fixture version=1.2.3 route=primary.*http=200.*exit=0.*elapsed=/);

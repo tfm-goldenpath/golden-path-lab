@@ -15,7 +15,9 @@ Helm 4.3.3 publica el hash y las firmas separadas. El checksum firmado coincide 
 
 ### Exposure by execution path · Exposición por ruta
 
-Each row identifies a vulnerable **version range**, then assesses actual use. A matching version alone cannot establish exploitation. Cada fila distingue el intervalo afectado del uso observado. La coincidencia de versión por sí sola no demuestra explotación.
+All four Cosign advisories affect v3 through 3.1.5 and are fixed in 3.1.6. All seven Helm advisories affect 4.0.0–4.3.2 and are fixed in 4.3.3. A matching version alone cannot establish exploitation.
+
+Los cuatro avisos de Cosign afectan a v3 hasta 3.1.5 y se corrigen en 3.1.6. Los siete de Helm afectan a 4.0.0–4.3.2 y se corrigen en 4.3.3. La coincidencia de versión por sí sola no demuestra explotación.
 
 | Advisory / Aviso | Project path, mitigation and remaining risk / Ruta, mitigación y riesgo |
 | --- | --- |
