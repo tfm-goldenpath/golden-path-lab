@@ -171,7 +171,7 @@ El clúster temporal autoriza la identidad exacta del workflow de la rama selecc
 
 ### Compatibilidad y aceptación del perfil bundle
 
-Esta rama utiliza el candidato descrito en la [guía de migración](../../cosign-bundle-migration.md), con Cosign 3.1.4 y Kyverno 1.19.2. Véanse la [validación de mantenimiento y la comprobación alojada pendiente](../../../../../docs/EN/maintainers/security-toolchain-refresh-validation.md). Todas las reglas de evidencias usan `SigstoreBundle`; `tfm-signature` exige de forma independiente `https://sigstore.dev/cosign/sign/v1`. El recorrido activo no completa anotaciones clásicas de cadena ni reintenta silenciosamente la verificación clásica.
+Esta rama utiliza el candidato descrito en la [guía de migración](../../cosign-bundle-migration.md), con Cosign 3.1.6 y Kyverno 1.19.2. Véanse la [validación de mantenimiento y la comprobación alojada pendiente](../../../../../docs/EN/maintainers/security-toolchain-refresh-validation.md). Todas las reglas de evidencias usan `SigstoreBundle`; `tfm-signature` exige de forma independiente `https://sigstore.dev/cosign/sign/v1`. El recorrido activo no completa anotaciones clásicas de cadena ni reintenta silenciosamente la verificación clásica.
 
 A usa `local-signing-config.json` sin servicios públicos de firma/transparencia y `local-trusted-root.json` sin CA ni registros alojados; la clave pública de desarrollo aporta la confianza. Solo A permite verificación sin registro/SCT y acceso HTTP al registro aislado. B conserva `sigstore-trusted-root.json` autenticado, identidad y emisor GitHub exactos, confianza del certificado y transparencia/evidencia temporal exigidas. No copies las excepciones de A para conseguir un resultado satisfactorio en B.
 
