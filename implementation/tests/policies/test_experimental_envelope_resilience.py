@@ -21,6 +21,28 @@ def result(code=0, stderr=''):
     return subprocess.CompletedProcess(['fixture'], code, '', stderr)
 
 
+def metrics(failed=4, seconds=25.002, policy=2, calling=2):
+    duration = 'apiserver_admission_webhook_admission_duration_seconds_'
+    counter = 'apiserver_admission_webhook_rejection_count'
+    hook = 'name="policy.sigstore.dev",operation="CREATE",type="validating"'
+    rejected = '{' + hook + ',rejected="true"}'
+    accepted = rejected.replace('true', 'false')
+    return '\n'.join((
+        'process_start_time_seconds 1.777e+09',
+        duration + 'count' + rejected + ' ' + str(failed),
+        duration + 'sum' + rejected + ' ' + str(seconds),
+        duration + 'count' + accepted + ' 21',
+        duration + 'sum' + accepted + ' 2.45',
+        counter + '{' + hook + ',error_type="no_error",rejection_code="403"} ' + str(policy),
+        counter + '{' + hook + ',error_type="calling_webhook_error",rejection_code="503"} ' + str(calling)))
+
+
+def sample(**values):
+    matrix = Mock(webhook='policy.sigstore.dev')
+    matrix.k.return_value = subprocess.CompletedProcess([], 0, metrics(**values), '')
+    return resilience.create_samples(matrix)
+
+
 class ControllerFixture:
     def __init__(self):
         release = {'meta.helm.sh/release-name':'gp-envelope', 'meta.helm.sh/release-namespace':'gp-envelope-system'}
@@ -355,6 +377,8 @@ class ResilienceTests(unittest.TestCase):
                     'timeoutSeconds':10, 'clientConfig':{'service':{'name':'webhook','namespace':'gp-envelope-system'}}}]}]}
                 matrix.k.return_value = result(code, message)
                 with patch.object(resilience, 'interrupted_registry', return_value=nullcontext(True)), \
+                        patch.object(resilience, 'create_samples', side_effect=[sample(failed=3, seconds=15, calling=1),
+                                                                               sample()]), \
                         patch.object(resilience.time, 'monotonic', side_effect=[100, 100 + elapsed]), \
                         patch.object(resilience, 'interrupt_client') as interrupt, \
                         patch.object(resilience, 'endpoint_ready', return_value=True), patch.object(resilience, 'after_restore'):
@@ -362,40 +386,98 @@ class ResilienceTests(unittest.TestCase):
                 self.assertEqual(matrix.record.call_args.args[3] != 'unattributed', attributed)
                 self.assertEqual(interrupt.called, attributed)
 
+    def test_deadline_is_a_positive_control_and_failed_recovery_is_never_retried(self):
+        message = ('failed calling webhook "policy.sigstore.dev": Post '
+                   '"https://webhook.gp-envelope-system.svc:443/validate?timeout=25s": context deadline exceeded')
+        initial = sample(failed=3, seconds=0.1, calling=1)
+        for last, expected in [(sample(), True), (initial, False), (sample(policy=3, calling=1), False),
+                               (sample(calling=1), False), (sample(failed=6, calling=4), False)]:
+            matrix = Mock(webhook='policy.sigstore.dev')
+            matrix.get.return_value = {'items':[{'webhooks':[{'name':matrix.webhook, 'failurePolicy':'Fail',
+                'timeoutSeconds':25, 'clientConfig':{'service':{'name':'webhook','namespace':'gp-envelope-system'}}}]}]}
+            matrix.k.return_value = result(1, message)
+            matrix.diagnostic = resilience.short_diagnostic
+            with self.subTest(sample=last), \
+                    patch.object(resilience,'interrupted_registry',return_value=nullcontext(True)), \
+                    patch.object(resilience,'create_samples',side_effect=[initial,last]), \
+                    patch.object(resilience,'endpoint_ready',return_value=True), \
+                    patch.object(resilience.time,'monotonic',side_effect=[100,125,126,126,127]), \
+                    patch.object(resilience,'interrupt_client') as interrupt, \
+                    patch.object(resilience,'probe',return_value=result(1, 'recovery failed')) as probe, \
+                    self.assertRaisesRegex(RuntimeError,'timeout-restored'):
+                resilience.deadline_expired(matrix)
+            self.assertEqual(interrupt.called, expected)
+            self.assertEqual(matrix.record.call_args_list[0].args[3] == 'apiserver/webhook-deadline', expected)
+            self.assertEqual(matrix.record.call_args.args[2], 'INTEGRATION_ERROR')
+            self.assertEqual(probe.call_count, 1)
+
     def test_interruption_requires_exact_validating_create_metrics(self):
         matrix = Mock(webhook='policy.sigstore.dev')
-        prefix = 'apiserver_admission_webhook_admission_duration_seconds_'
-        labels = '{name="policy.sigstore.dev",operation="CREATE",rejected="true",type="validating"}'
-        data = (prefix+'count'+labels+' 4\n'+prefix+'sum'+labels+' 25.002\n'
-                +prefix+'count'+labels.replace('true','false')+' 21\n')
-        matrix.k.return_value = subprocess.CompletedProcess([],0,data,'')
-        self.assertEqual(resilience.create_samples(matrix), (21,4,25.002))
-        for invalid in (data+data, data.replace('CREATE','UPDATE'), data.replace('validating','admit'),
-                        data.replace('25.002','NaN'), data.replace(matrix.webhook,'wrong.webhook')):
+        data = metrics()
+        matrix.k.return_value = subprocess.CompletedProcess([],0,data + '\n' +
+            data.splitlines()[-1].replace(matrix.webhook, 'other.webhook'), '')
+        self.assertEqual(resilience.create_samples(matrix).rejections,
+                         {('no_error','403'):2, ('calling_webhook_error','503'):2})
+        lines = data.splitlines()
+        for invalid in (data+'\n'+lines[-1], data+'\n'+lines[1], data.replace('CREATE','UPDATE'),
+                        data.replace('validating','admit'), data.replace('25.002','NaN'),
+                        data.replace(matrix.webhook,'wrong.webhook'), data.replace('name=', 'extra="x",name='),
+                        data.replace('503','601'), data.replace('403','403",rejection_code="403'),
+                        data.replace('no_error','other'), data.replace('503"} 2', '503"} 1.5'),
+                        *['\n'.join(lines[:i] + lines[i+1:]) for i in range(len(lines))]):
             matrix.k.return_value.stdout = invalid
             with self.assertRaises((KeyError, ValueError)):
                 resilience.create_samples(matrix)
 
     def test_cancelled_client_needs_one_slow_call_no_accept_and_intact_workload(self):
+        base = sample()
+        cancelled = sample(failed=5, seconds=29)
+        def extra(kind, code):
+            return cancelled._replace(rejections={**base.rejections, (kind, code):1})
         for last, code, changed, present, valid in (
-                ((10,5,29),124,False,'',True), ((10,6,29),124,False,'',False),
-                ((11,5,29),124,False,'',False), ((10,5,25.1),124,False,'',False),
-                ((10,5,29),1,False,'',False), ((10,5,29),124,True,'',True),
-                ((10,5,29),124,False,'pod/unexpected',True)):
+                (cancelled,124,False,'',True), (cancelled._replace(failed=6),124,False,'',False),
+                (cancelled._replace(accepted=22),124,False,'',False),
+                (cancelled._replace(accepted_seconds=1),124,False,'',False),
+                (cancelled._replace(failed_seconds=25.1),124,False,'',False),
+                (cancelled._replace(failed_seconds=50),124,False,'',False),
+                (cancelled._replace(started=1),124,False,'',False),
+                (sample(failed=5,seconds=29,policy=3),124,False,'',False),
+                (sample(failed=5,seconds=29,calling=3),124,False,'',False),
+                (sample(failed=5,seconds=29,policy=1,calling=3),124,False,'',False),
+                (extra('no_error','400'),124,False,'',False),
+                (extra('apiserver_internal_error','0'),124,False,'',False),
+                (extra('calling_webhook_error','500'),124,False,'',False),
+                (cancelled,1,False,'',False), (cancelled,124,True,'',False),
+                (cancelled,124,False,'pod/unexpected',False)):
             matrix = Mock()
             matrix.pod.return_value = {'metadata':{'name':'dry-run','namespace':'tfm-golden'}}
             deployment = {'metadata':{'uid':'a','generation':1},'spec':{}}
             matrix.get.side_effect = [deployment,dict(deployment,spec={'replicas':2}) if changed else deployment]
             matrix.create.return_value = result(code, 'Client timed out waiting for apiserver')
             matrix.k.return_value = subprocess.CompletedProcess([],0,present,'')
-            with patch.object(resilience, 'create_samples', side_effect=[(10,4,25),last]), \
+            with self.subTest(last=last, code=code, changed=changed, present=present), \
+                    patch.object(resilience, 'create_samples', return_value=last), \
                     patch.object(resilience.time, 'monotonic', side_effect=[10,14.2]), \
                     patch.object(resilience, 'endpoint_ready', return_value=True):
-                resilience.interrupt_client(matrix,25)
+                resilience.interrupt_client(matrix,25,base)
             matrix.create.assert_called_once_with(matrix.pod.return_value, actor=True, timeout=4)
             interrupted, intact = matrix.record.call_args_list
             self.assertEqual(interrupted.args[3]=='apiserver/interrupted-pod-create', valid)
             self.assertEqual(intact.args[2]=='ACCEPT', not (changed or present))
+            if valid:
+                self.assertIn('accepted=0 rejectionSeries=2 changed=none', interrupted.args[4])
+
+    def test_late_counter_increment_prevents_attribution_even_after_duration_matches(self):
+        matrix = Mock(webhook='policy.sigstore.dev')
+        matrix.pod.return_value = {'metadata':{'name':'dry-run','namespace':'tfm-golden'}}
+        matrix.get.return_value = {'metadata':{'uid':'a','generation':1},'spec':{}}
+        matrix.create.return_value = result(124, 'Client timed out waiting for apiserver')
+        matrix.k.side_effect = [subprocess.CompletedProcess([],0,metrics(failed=5,seconds=29),''),
+                                result(), subprocess.CompletedProcess([],0,metrics(failed=5,seconds=29,policy=3),'')]
+        with patch.object(resilience.time, 'monotonic', side_effect=[10,14.2]), \
+                patch.object(resilience, 'endpoint_ready', return_value=True):
+            resilience.interrupt_client(matrix,25,sample())
+        self.assertEqual(matrix.record.call_args_list[0].args[3], 'unattributed')
 
     def test_invalid_cip_is_submitted_as_admin_dry_run_and_remains_separate_from_workload(self):
         matrix = Mock()

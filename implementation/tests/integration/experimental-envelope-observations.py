@@ -148,6 +148,26 @@ def validate_delivery(checks, revision, run_id):
     return token(DIGEST, checks.get('imageDigest'), 'image digest')
 
 
+def validate_interruption(details):
+    # A duration-only report predating the independent counter check
+    # must not satisfy the stronger interruption contract.
+    raw = details['admission-client-interrupted']
+    detail = re.fullmatch(
+        r'clientExit=124 calls=1 webhookMs=([0-9]+) elapsedMs=([0-9]+) deadlineSeconds=([0-9]+) '
+        r'accepted=0 rejectionSeries=([0-9]+) changed=none', raw if isinstance(raw, str) else '')
+    if not detail:
+        raise ValueError('Missing interruption counter observations')
+    duration, elapsed, deadline, series = map(int, detail.groups())
+    if not (2000 <= duration <= elapsed < deadline * 1000 and deadline <= 30 and series >= 2):
+        raise ValueError('Inconsistent interruption counter observations')
+    server = details['deadline-expired']
+    positive = re.fullmatch(
+        r'phase=registry-paused operation=Pod-CREATE-dry-run exit=1 elapsedMs=([0-9]+) '
+        rf'deadlineSeconds={deadline} countedCallError=True cause=.+', server if isinstance(server, str) else '')
+    if not positive or not deadline * 1000 - 300 <= int(positive[1]) <= deadline * 1000 + 6000:
+        raise ValueError('Missing interruption counter positive control')
+
+
 def validate_matrix(profile, rows, summary, revision, run_id, digest):
     required = expectations(profile)
     pending = UNEXERCISED if profile == 'fixed' else {}
@@ -181,6 +201,8 @@ def validate_matrix(profile, rows, summary, revision, run_id, digest):
     for name in required:
         if name not in observed:
             raise ValueError('Missing admission case ' + name)
+    if profile == 'fixed':
+        validate_interruption({row['case']: row.get('detail') for row in rows})
     require(summary, 'matrix summary', observed=observed)
 
 

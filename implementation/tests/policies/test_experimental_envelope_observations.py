@@ -17,6 +17,8 @@ SHA = 'a' * 40
 RUN = 'delivery-' + 'b' * 32
 DIGEST = 'sha256:' + 'c' * 64
 OTHER = 'delivery-' + 'd' * 32
+INTERRUPTION = ('clientExit=124 calls=1 webhookMs=3960 elapsedMs=4170 deadlineSeconds=25 '
+                'accepted=0 rejectionSeries=3 changed=none')
 
 
 def receipt(**updates):
@@ -35,7 +37,10 @@ def sample(profile):
     def simulate():
         for name, (expected, control) in contract.expectations(profile).items():
             observed = 'ACCEPT' if expected == 'OBSERVATION_ONLY' else expected
-            probe.record(name, expected, observed, control)
+            details = {'admission-client-interrupted': INTERRUPTION,
+                       'deadline-expired': ('phase=registry-paused operation=Pod-CREATE-dry-run exit=1 '
+                                            'elapsedMs=25100 deadlineSeconds=25 countedCallError=True cause=timeout')}
+            probe.record(name, expected, observed, control, details.get(name,''))
 
     probe.baseline = simulate
     probe.runtime_negative = probe.defensive = probe.evidence = lambda *args: None
@@ -102,6 +107,24 @@ class ObservationTests(unittest.TestCase):
                 observed = {row['case']:row['observed'] for row in changed}
                 with self.assertRaises(ValueError):
                     self.validate('fixed', changed, dict(summary, observed=observed))
+
+    def test_interruption_requires_coherent_rejection_details(self):
+        rows, summary = sample('fixed')
+        row = next(r for r in rows if r['case'] == 'admission-client-interrupted')
+        for stale in ('', 1, INTERRUPTION.split(' accepted=')[0], INTERRUPTION.replace('Series=3', 'Series=1'),
+                      INTERRUPTION.replace('3960', '25000'), INTERRUPTION.replace('none', 'no_error'),
+                      INTERRUPTION.replace('accepted=0', 'accepted=1'), INTERRUPTION.replace('Seconds=25', 'Seconds=21')):
+            row['detail'] = stale
+            with self.subTest(detail=stale), self.assertRaisesRegex(ValueError, 'interruption counter'):
+                self.validate('fixed', rows, summary)
+        row['detail'] = INTERRUPTION
+        deadline = next(r for r in rows if r['case'] == 'deadline-expired')
+        original = deadline['detail']
+        for stale in (None, original.replace('True', 'False'), original.replace('25100', '3000'),
+                      original.replace('exit=1 ', 'exit=124 '), original.replace('25 counted', '10 counted')):
+            deadline['detail'] = stale
+            with self.subTest(detail=stale), self.assertRaisesRegex(ValueError, 'positive control'):
+                self.validate('fixed', rows, summary)
 
     def test_draining_is_informational_and_distinct_from_stopped(self):
         rows, summary = sample('fixed')

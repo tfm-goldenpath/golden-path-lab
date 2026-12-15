@@ -11,6 +11,7 @@ import runpy
 import subprocess
 import tempfile
 import time
+from typing import NamedTuple
 
 
 CONTROLLER_NS = 'gp-envelope-system'
@@ -507,36 +508,80 @@ def registry_outage(matrix):
     after_restore(matrix, 'registry-restored')
 
 
+class CreateSample(NamedTuple):
+    started: float
+    accepted: int
+    accepted_seconds: float
+    failed: int
+    failed_seconds: float
+    rejections: dict
+
+    def one_failure_since(self, before):
+        return (self.started == before.started and self.accepted == before.accepted
+                and self.accepted_seconds == before.accepted_seconds
+                and self.failed == before.failed + 1 and self.failed_seconds > before.failed_seconds)
+
+    def changed_rejections(self, before):
+        return {key for key in self.rejections.keys() | before.rejections.keys()
+                if self.rejections.get(key) != before.rejections.get(key)}
+
+
 def create_samples(matrix):
-    # Kubernetes 1.35 records the validating invocation even on client
-    # cancellation. Its rejection counter explicitly excludes cancellations.
+    # One scrape for both families. v1.35.8 admission/metrics/metrics.go
+    # defines the labels. Reject ambiguous samples instead of merging series.
     metrics = checked(matrix.k('get', '--raw', '/metrics', timeout=8), 'read admission metrics')
     prefix = 'apiserver_admission_webhook_admission_duration_seconds_'
-    samples = {}
+    rejection = 'apiserver_admission_webhook_rejection_count'
+    started, samples, rejections = None, {}, {}
     for line in metrics.splitlines():
-        if not line.startswith((prefix + 'count{', prefix + 'sum{')):
+        if line.startswith('process_start_time_seconds '):
+            if started is not None:
+                raise ValueError('Duplicate API server start time')
+            started = float(line.split(' ', 1)[1])
             continue
-        metric, _, value = line.partition(' ')
-        name, _, labels = metric.partition('{')
-        fields = dict(re.findall(r'(\w+)="([^"]*)"', labels))
-        rejected = fields.pop('rejected', None)
-        if fields != dict(name=matrix.webhook, type='validating', operation='CREATE'):
+        if not line.startswith((prefix + 'count{', prefix + 'sum{', rejection + '{')):
             continue
-        key = (rejected, name.removeprefix(prefix))
+        name, _, raw = line.partition('{')
+        labels, _, value = raw.partition('} ')
+        fields = {}
+        for pair in labels.split(','):
+            match = re.fullmatch(r'([a-z_]+)="([A-Za-z0-9._-]+)"', pair)
+            if not match or match[1] in fields:
+                raise ValueError('Malformed webhook metric labels')
+            fields[match[1]] = match[2]
+        if not fields.keys() >= {'name', 'type', 'operation'}:
+            raise ValueError('Missing webhook metric identity')
+        if (fields.pop('name') != matrix.webhook or fields.pop('type') != 'validating'
+                or fields.pop('operation') != 'CREATE'):
+            continue
         number = float(value)
-        if rejected not in ('true','false') or key in samples or not math.isfinite(number) or number < 0:
-            raise ValueError('Invalid webhook CREATE samples')
-        samples[key] = number
-    # The earlier successful probes and the server deadline must have
-    # established both series. Missing telemetry is an integration error.
-    allowed = samples['false','count']
-    failed = samples['true','count']
-    if not (allowed.is_integer() and failed.is_integer() and min(allowed, failed) >= 1):
+        if not math.isfinite(number) or number <= 0 or (name != prefix + 'sum' and not number.is_integer()):
+            raise ValueError('Invalid webhook CREATE value')
+        if name == rejection:
+            kind, code = fields.pop('error_type', ''), fields.pop('rejection_code', '')
+            if (fields or kind not in ('calling_webhook_error', 'apiserver_internal_error', 'no_error')
+                    or not re.fullmatch('0|[1-9][0-9]{0,2}', code) or int(code) > 600
+                    or (kind == 'apiserver_internal_error' and code != '0')
+                    or (kind, code) in rejections):
+                raise ValueError('Invalid webhook CREATE rejection')
+            rejections[kind, code] = int(number)
+        else:
+            rejected = fields.pop('rejected', '')
+            key = (rejected, name.removeprefix(prefix))
+            if fields or rejected not in ('true', 'false') or key in samples:
+                raise ValueError('Invalid webhook CREATE histogram')
+            samples[key] = number
+    # CounterVec only exposes combinations already seen. Prior denials and
+    # the stopped controller establish policy and calling errors respectively.
+    # A new series (including a first internal error) counts as a change.
+    if (started is None or not math.isfinite(started) or started <= 0 or len(samples) != 4
+            or not {'no_error', 'calling_webhook_error'} <= {key[0] for key in rejections}):
         raise ValueError('Missing baseline webhook CREATE observations')
-    return allowed, failed, samples['true','sum']
+    return CreateSample(started, int(samples['false','count']), samples['false','sum'],
+                        int(samples['true','count']), samples['true','sum'], rejections)
 
 
-def interrupt_client(matrix, seconds):
+def interrupt_client(matrix, seconds, baseline):
     # One isolated client, no concurrent probes. Keep the same owned registry
     # paused after the independent deadline probe. Never send a persistent Pod.
     pod = matrix.pod('gp-client-interruption')
@@ -545,29 +590,35 @@ def interrupt_client(matrix, seconds):
         obj = matrix.get('deployment', 'quotes-node', '-n', namespace)
         return obj['metadata']['uid'], obj['metadata']['generation'], obj['spec']
     before = deployed()
-    accepted, failures, duration = create_samples(matrix)
     start = time.monotonic()
     # Matrix.create uses subprocess.run(timeout=...), which kills and reaps
     # only this kubectl and maps TimeoutExpired to 124.
     result = matrix.create(pod, actor=True, timeout=4)
     end = start + min(seconds - 1, 10)
     while True:
-        ok, errors, total = create_samples(matrix)
-        if errors != failures or ok != accepted or time.monotonic() >= end:
+        current = create_samples(matrix)
+        if current != baseline or time.monotonic() >= end:
             break
         time.sleep(0.25)
     elapsed = time.monotonic() - start
-    exact = (result.returncode == 124 and result.stderr == 'Client timed out waiting for apiserver'
-             and ok == accepted and errors == failures + 1 and 2 <= total - duration <= elapsed < seconds
-             and endpoint_ready(matrix))
-    matrix.record('admission-client-interrupted', 'INTEGRATION_ERROR',
-                  'INTEGRATION_ERROR' if result.returncode else 'ACCEPT',
-                  'apiserver/interrupted-pod-create' if exact else 'unattributed',
-                  f'clientExit={result.returncode} calls={errors-failures:g} webhookMs={round((total-duration)*1000)} '
-                  f'elapsedMs={round(elapsed*1000)} deadlineSeconds={seconds}')
     persisted = checked(matrix.k('get', 'pod', pod['metadata']['name'], '-n', namespace,
                                  '--ignore-not-found', '-o', 'name'), 'check cancelled dry run')
     intact = not persisted.strip() and before == deployed()
+    # v1.35.8 validating/dispatcher.go counts rejected calls in the histogram.
+    # Only context.Canceled skips ObserveWebhookRejection for a Fail webhook.
+    # Confirm a stable second scrape because metric collections are not atomic.
+    duration = current.failed_seconds - baseline.failed_seconds
+    changed = current.changed_rejections(baseline)
+    causes = ','.join(sorted({kind for kind, _ in changed})) or 'none'
+    exact = (result.returncode == 124 and result.stderr == 'Client timed out waiting for apiserver'
+             and current.one_failure_since(baseline) and not changed and 2 <= duration <= elapsed < seconds
+             and intact and endpoint_ready(matrix) and create_samples(matrix) == current)
+    matrix.record('admission-client-interrupted', 'INTEGRATION_ERROR',
+                  'INTEGRATION_ERROR' if result.returncode else 'ACCEPT',
+                  'apiserver/interrupted-pod-create' if exact else 'unattributed',
+                  f'clientExit={result.returncode} calls={current.failed-baseline.failed} webhookMs={round(duration*1000)} '
+                  f'elapsedMs={round(elapsed*1000)} deadlineSeconds={seconds} accepted={current.accepted-baseline.accepted} '
+                  f'rejectionSeries={len(baseline.rejections)} changed={causes}')
     matrix.record('interrupted-state-intact', 'ACCEPT', 'ACCEPT' if intact else 'INTEGRATION_ERROR',
                   'persisted-uid-generation-and-spec')
 
@@ -583,25 +634,35 @@ def deadline_expired(matrix):
     with interrupted_registry(matrix, pause=True) as ready:
         if not ready:
             return
+        before = create_samples(matrix)
         start = time.monotonic()
         # The client deadline exceeds the maximum server-side webhook deadline.
         result = matrix.k('--request-timeout=36s', 'create', '--dry-run=server', '-f', '-',
                           obj=matrix.pod('gp-deadline-expired'), actor=True)
         elapsed = time.monotonic() - start
         text = result.stderr
-        exact = (result.returncode != 124 and text.count('failed calling webhook "') == 1
+        exact = (result.returncode == 1 and text.count('failed calling webhook "') == 1
                  and 'failed calling webhook "' + matrix.webhook + '"' in text
                  and 'https://webhook.' + CONTROLLER_NS + '.svc' in text
                  and re.search(r'\?timeout=' + str(seconds) + r's["\s]', text) is not None
                  and 'context deadline exceeded' in text and seconds - 0.3 <= elapsed <= seconds + 6
                  and endpoint_ready(matrix))
+        # Positive control for the same rejection counter before interrupting
+        # the next client. No previous call in this isolated trial was cancelled.
+        baseline = create_samples(matrix)
+        changed = baseline.changed_rejections(before)
+        counted = (baseline.one_failure_since(before) and len(changed) == 1
+                   and next(iter(changed))[0] == 'calling_webhook_error'
+                   and sum(before.rejections.values()) == before.failed
+                   and sum(baseline.rejections.values()) == baseline.failed)
+        exact = exact and counted
         matrix.record('deadline-expired', 'INTEGRATION_ERROR', 'INTEGRATION_ERROR' if result.returncode else 'ACCEPT',
                       'apiserver/webhook-deadline' if result.returncode and exact else 'unattributed',
                       f'phase=registry-paused operation=Pod-CREATE-dry-run exit={result.returncode} '
-                      f'elapsedMs={round(elapsed * 1000)} deadlineSeconds={seconds} '
+                      f'elapsedMs={round(elapsed * 1000)} deadlineSeconds={seconds} countedCallError={counted} '
                       + ('cause=' + short_diagnostic(result) if result.returncode else 'cause=accepted'))
         if exact:
-            interrupt_client(matrix, seconds)
+            interrupt_client(matrix, seconds, baseline)
     after_restore(matrix, 'timeout-restored')
 
 
