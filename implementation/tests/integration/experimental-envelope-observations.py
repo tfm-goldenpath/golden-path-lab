@@ -149,16 +149,17 @@ def validate_delivery(checks, revision, run_id):
 
 
 def validate_interruption(details):
-    # A duration-only report predating the independent counter check
-    # must not satisfy the stronger interruption contract.
+    # Historical elapsedMs included scraping and cannot prove client duration.
     raw = details['admission-client-interrupted']
     detail = re.fullmatch(
-        r'clientExit=124 calls=1 webhookMs=([0-9]+) elapsedMs=([0-9]+) deadlineSeconds=([0-9]+) '
+        r'clientExit=124 calls=1 clientElapsedMs=([0-9]+) webhookMs=([0-9]+) '
+        r'observationElapsedMs=([0-9]+) deadlineSeconds=([0-9]+) '
         r'accepted=0 rejectionSeries=([0-9]+) changed=none', raw if isinstance(raw, str) else '')
     if not detail:
         raise ValueError('Missing interruption counter observations')
-    duration, elapsed, deadline, series = map(int, detail.groups())
-    if not (2000 <= duration <= elapsed and 4000 <= elapsed < deadline * 1000 and deadline <= 30 and series >= 2):
+    client, webhook, observation, deadline, series = map(int, detail.groups())
+    if not (2000 <= webhook <= observation and 4000 <= client <= observation < deadline * 1000
+            and deadline <= 30 and series >= 2):
         raise ValueError('Inconsistent interruption counter observations')
     server = details['deadline-expired']
     positive = re.fullmatch(

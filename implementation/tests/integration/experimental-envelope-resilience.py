@@ -594,13 +594,15 @@ def interrupt_client(matrix, seconds, baseline):
     # Matrix.create uses subprocess.run(timeout=...), which kills and reaps
     # only this kubectl and maps TimeoutExpired to 124.
     result = matrix.create(pod, actor=True, timeout=4)
-    end = start + min(seconds - 1, 10)
+    client_elapsed = time.monotonic() - start
     while True:
         current = create_samples(matrix)
-        if current != baseline or time.monotonic() >= end:
+        observation_elapsed = time.monotonic() - start
+        if not math.isfinite(client_elapsed) or not math.isfinite(observation_elapsed):
+            raise ValueError('Invalid interruption duration')
+        if current != baseline or observation_elapsed >= min(seconds - 1, 10):
             break
         time.sleep(0.25)
-    elapsed = time.monotonic() - start
     persisted = checked(matrix.k('get', 'pod', pod['metadata']['name'], '-n', namespace,
                                  '--ignore-not-found', '-o', 'name'), 'check cancelled dry run')
     intact = not persisted.strip() and before == deployed()
@@ -610,14 +612,20 @@ def interrupt_client(matrix, seconds, baseline):
     duration = current.failed_seconds - baseline.failed_seconds
     changed = current.changed_rejections(baseline)
     causes = ','.join(sorted({kind for kind, _ in changed})) or 'none'
+    # Cancellation may reach the server after the client exits. Both intervals
+    # must fit within the observation ending at the first changed scrape.
     exact = (result.returncode == 124 and result.stderr == 'Client timed out waiting for apiserver'
-             and current.one_failure_since(baseline) and not changed and 2 <= duration <= elapsed < seconds
-             and elapsed >= 4 and intact and endpoint_ready(matrix) and create_samples(matrix) == current)
+             and current.one_failure_since(baseline) and not changed
+             and 2 <= duration <= observation_elapsed < seconds and 4 <= client_elapsed <= observation_elapsed
+             and intact and endpoint_ready(matrix) and create_samples(matrix) == current)
+    # Report whole elapsed milliseconds without rounding up to the deadline.
+    observed_ms = math.floor(observation_elapsed * 1000) if current != baseline else 'unknown'
     matrix.record('admission-client-interrupted', 'INTEGRATION_ERROR',
                   'INTEGRATION_ERROR' if result.returncode else 'ACCEPT',
                   'apiserver/interrupted-pod-create' if exact else 'unattributed',
-                  f'clientExit={result.returncode} calls={current.failed-baseline.failed} webhookMs={round(duration*1000)} '
-                  f'elapsedMs={round(elapsed*1000)} deadlineSeconds={seconds} accepted={current.accepted-baseline.accepted} '
+                  f'clientExit={result.returncode} calls={current.failed-baseline.failed} '
+                  f'clientElapsedMs={math.floor(client_elapsed * 1000)} webhookMs={math.floor(duration * 1000)} '
+                  f'observationElapsedMs={observed_ms} deadlineSeconds={seconds} accepted={current.accepted-baseline.accepted} '
                   f'rejectionSeries={len(baseline.rejections)} changed={causes}')
     matrix.record('interrupted-state-intact', 'ACCEPT', 'ACCEPT' if intact else 'INTEGRATION_ERROR',
                   'persisted-uid-generation-and-spec')

@@ -430,6 +430,57 @@ class ResilienceTests(unittest.TestCase):
             with self.assertRaises((KeyError, ValueError)):
                 resilience.create_samples(matrix)
 
+    def test_client_clock_stops_before_metrics_and_observation_stops_at_first_change(self):
+        baseline = sample()
+        # The webhook may record cancellation just after kubectl has returned.
+        changed = baseline._replace(failed=5, failed_seconds=baseline.failed_seconds + 4.125)
+        for delayed, first_change, expected_ms in [(False, 5, 5000), (True, 4.5, 4500), (False, 5.9999, 5999)]:
+            matrix = Mock()
+            matrix.pod.return_value = {'metadata':{'name':'dry-run','namespace':'tfm-golden'}}
+            matrix.get.return_value = {'metadata':{'uid':'a','generation':1},'spec':{}}
+            matrix.k.return_value = result()
+            clock = Mock(return_value=10)
+            def create(*args, **kwargs):
+                clock.return_value += 4
+                return result(124, 'Client timed out waiting for apiserver')
+            matrix.create.side_effect = create
+            readings = iter(([(4.125, baseline)] if delayed else []) +
+                            [(first_change, changed), (7, changed)])
+            def scrape(_):
+                offset, current = next(readings)
+                clock.return_value = 10 + offset
+                return current
+            with self.subTest(delayed=delayed, observed=first_change), \
+                    patch.object(resilience.time, 'monotonic', clock), \
+                    patch.object(resilience.time, 'sleep') as sleep, \
+                    patch.object(resilience, 'create_samples', side_effect=scrape), \
+                    patch.object(resilience, 'endpoint_ready', return_value=True):
+                resilience.interrupt_client(matrix, 6, baseline)
+                self.assertEqual(sleep.call_count, int(delayed))
+                interrupted = matrix.record.call_args_list[0].args
+                self.assertEqual(interrupted[3], 'apiserver/interrupted-pod-create')
+                self.assertIn(f'clientElapsedMs=4000 webhookMs=4125 observationElapsedMs={expected_ms} ', interrupted[4])
+
+    def test_slow_scrape_cannot_mask_early_return_or_missing_observation(self):
+        baseline = sample()
+        changed = sample(failed=5, seconds=29)
+        matrix = Mock()
+        matrix.pod.return_value = {'metadata':{'name':'dry-run','namespace':'tfm-golden'}}
+        matrix.get.return_value = {'metadata':{'uid':'a','generation':1},'spec':{}}
+        matrix.create.return_value = result(124, 'Client timed out waiting for apiserver')
+        matrix.k.return_value = result()
+        for last, client, observed in [(changed, 3.9999, 4.5), (changed, 4.5, 4.1),
+                                       (changed, 4, 25), (baseline, 4, 10)]:
+            with self.subTest(client=client, observed=observed), \
+                    patch.object(resilience.time, 'monotonic', side_effect=[0, client, observed]), \
+                    patch.object(resilience, 'create_samples', return_value=last), \
+                    patch.object(resilience, 'endpoint_ready', return_value=True):
+                resilience.interrupt_client(matrix, 25, baseline)
+                interrupted = matrix.record.call_args_list[-2].args
+                self.assertEqual(interrupted[3], 'unattributed')
+                if last == baseline:
+                    self.assertIn('observationElapsedMs=unknown', interrupted[4])
+
     def test_cancelled_client_needs_one_slow_call_no_accept_and_intact_workload(self):
         base = sample()
         cancelled = sample(failed=5, seconds=29)
@@ -458,7 +509,7 @@ class ResilienceTests(unittest.TestCase):
             matrix.k.return_value = subprocess.CompletedProcess([],0,present,'')
             with self.subTest(last=last, code=code, changed=changed, present=present), \
                     patch.object(resilience, 'create_samples', return_value=last), \
-                    patch.object(resilience.time, 'monotonic', side_effect=[10,14.2]), \
+                    patch.object(resilience.time, 'monotonic', side_effect=[10,14,14.2]), \
                     patch.object(resilience, 'endpoint_ready', return_value=True):
                 resilience.interrupt_client(matrix,25,base)
             matrix.create.assert_called_once_with(matrix.pod.return_value, actor=True, timeout=4)
@@ -475,7 +526,7 @@ class ResilienceTests(unittest.TestCase):
         matrix.create.return_value = result(124, 'Client timed out waiting for apiserver')
         matrix.k.side_effect = [subprocess.CompletedProcess([],0,metrics(failed=5,seconds=29),''),
                                 result(), subprocess.CompletedProcess([],0,metrics(failed=5,seconds=29,policy=3),'')]
-        with patch.object(resilience.time, 'monotonic', side_effect=[10,14.2]), \
+        with patch.object(resilience.time, 'monotonic', side_effect=[10,14,14.2]), \
                 patch.object(resilience, 'endpoint_ready', return_value=True):
             resilience.interrupt_client(matrix,25,sample())
         self.assertEqual(matrix.record.call_args_list[0].args[3], 'unattributed')

@@ -17,8 +17,8 @@ SHA = 'a' * 40
 RUN = 'delivery-' + 'b' * 32
 DIGEST = 'sha256:' + 'c' * 64
 OTHER = 'delivery-' + 'd' * 32
-INTERRUPTION = ('clientExit=124 calls=1 webhookMs=3960 elapsedMs=4170 deadlineSeconds=25 '
-                'accepted=0 rejectionSeries=3 changed=none')
+INTERRUPTION = ('clientExit=124 calls=1 clientElapsedMs=4010 webhookMs=3960 observationElapsedMs=4170 '
+                'deadlineSeconds=25 accepted=0 rejectionSeries=3 changed=none')
 
 
 def receipt(**updates):
@@ -112,8 +112,16 @@ class ObservationTests(unittest.TestCase):
     def test_interruption_requires_coherent_rejection_details(self):
         rows, summary = sample('fixed')
         row = next(r for r in rows if r['case'] == 'admission-client-interrupted')
+        # A late cancellation can outlast the client, up through the first changed scrape.
+        row['detail'] = INTERRUPTION.replace('3960', '4170')
+        self.validate('fixed', rows, summary)
         for stale in ('', 1, INTERRUPTION.split(' accepted=')[0], INTERRUPTION.replace('Series=3', 'Series=1'),
                       INTERRUPTION.replace('3960', '25000'), INTERRUPTION.replace('none', 'no_error'),
+                      INTERRUPTION.replace('clientElapsedMs=4010 ', '').replace('observationElapsedMs', 'elapsedMs'),
+                      INTERRUPTION.replace('4010', '3999'), INTERRUPTION.replace('4010', '4171'),
+                      INTERRUPTION.replace('3960', '4171'), INTERRUPTION.replace('4170', '25000'),
+                      INTERRUPTION.replace('4010', '-1'), INTERRUPTION.replace('3960', 'nan'),
+                      INTERRUPTION.replace('4170', 'inf'), INTERRUPTION.replace('4170', '4170.5'),
                       INTERRUPTION.replace('3960', '2100').replace('4170', '2500'),
                       INTERRUPTION.replace('accepted=0', 'accepted=1'), INTERRUPTION.replace('Seconds=25', 'Seconds=21')):
             row['detail'] = stale
@@ -254,6 +262,7 @@ class ProfileIntegrityTests(unittest.TestCase):
                 self.assertIn('"integrity":"PASS"', output)
                 if profile == 'fixed':
                     self.assertIn('"matrixStatus":"PARTIAL"', output)
+                    self.assertIn('"admission-client-interrupted":"' + INTERRUPTION + '"', output)
                 if profile == 'f13':
                     self.assertIn('"observed":"NOT_EXECUTED"', output)
                 self.assertNotEqual(self.report(profile, [], status=None)[0], 0)
