@@ -29,33 +29,67 @@ jobs:
         with:
           fetch-depth: 1
           persist-credentials: false
+      - &host-version
+        name: Read pinned Node version
+        id: versions
+        run: |
+          source implementation/versions.env
+          echo "node=$NODE_VERSION" >> "$GITHUB_OUTPUT"
+      - &host-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ steps.versions.outputs.node }}
+          package-manager-cache: false
       - name: Install the locked host launcher outside the checkout
         run: |
           output=$(mktemp -d "$RUNNER_TEMP/gp-development-launcher.XXXXXXXX")
           python3 implementation/scripts/lane-a-validation.py launcher --suite demo --output "$output"
-      - name: Verify the locked host launcher version
+      - &verify-launcher
+        name: Verify the locked host launcher
         run: |
-          expected=$(node -p "require('./implementation/tooling/package-lock.json').packages['node_modules/@devcontainers/cli'].version")
-          test "$(devcontainer --version)" = "$expected"
+          python3 implementation/scripts/lane-a-validation.py verify-launcher
+          test ! -L implementation/tooling/node_modules
+          test ! -e implementation/tooling/node_modules
       - name: Validate one temporary local delivery
         id: delivery
         uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca
+        # Fail closed if this action attempts its floating host npm installer.
+        env: &host-only
+          NPM_CONFIG_OFFLINE: 'true'
+          NPM_CONFIG_CACHE: ${{ env.GP_LAUNCHER }}/empty-cache
         with:
           configFile: .devcontainer/implementation/devcontainer.json
           push: never
           inheritEnv: false
           runCmd: |
             bash -o pipefail <<'DELIVERY'
+            set -eu
             mkdir -p implementation/.tmp
             note=implementation/.tmp/ci-development-${{ github.run_id }}-${{ github.run_attempt }}.txt
-            (set -o noclobber; : > "$note") || exit 1
+            (set -o noclobber; : > "$note")
+            source implementation/versions.env
+            node_version=$(node --version)
+            npm_version=$(npm --version)
+            cli_version=$(implementation/tooling/node_modules/.bin/devcontainer --version)
+            expected=$(node -p "require('./implementation/tooling/package.json').dependencies['@devcontainers/cli']")
+            test "$node_version" = "v$NODE_VERSION"
+            test "$npm_version" = "$NPM_VERSION"
+            test "$cli_version" = "$expected"
+            echo 'kyverno Producer checkpoint end postCreateCommand' >> "$note"
+            python3 implementation/tests/integration/experimental-envelope-capacity.py kyverno before >> "$note"
+            status=0
             bash bin/deliver local --evidence-mode development 2>&1 | awk -v note="$note" '
-              { print }
-              /^Development analysis / { analysis=substr($0,1,7000) }
-              /^Development checks / { checks=substr($0,1,1500) }
-              /^\{"schema": "evidence-lifecycle-summary\/v1"/ { lifecycle=$0 }
-              END { print analysis > note; print checks >> note; print substr(lifecycle,1,8192) >> note }
-            '
+              { print "| " $0 }
+              /^Development (checks|analysis) |^[[:space:]]*\{.*"schema" *: *"evidence-lifecycle-summary/ {
+                if (++n <= 8) print "kyverno " substr($0,1,7000) >> note
+              }
+              END { if (n > 8) exit 1 }
+            ' || status=$?
+            echo "kyverno Producer exit $status" >> "$note"
+            measured=0
+            python3 implementation/tests/integration/experimental-envelope-capacity.py kyverno after >> "$note" || measured=$?
+            if [[ "$status" != 0 ]]; then exit "$status"; fi
+            exit "$measured"
             DELIVERY
       - name: Report development outcome
         if: always()
@@ -64,20 +98,14 @@ jobs:
         run: |
           note=implementation/.tmp/ci-development-${{ github.run_id }}-${{ github.run_attempt }}.txt
           echo "Development delivery on $GITHUB_SHA · $OUTCOME" >> "$GITHUB_STEP_SUMMARY"
-          if [[ -f "$note" && ! -L "$note" ]]; then
-            level=notice
-            [[ "$OUTCOME" == success ]] || level=error
-            while IFS= read -r line; do
-              line=${line//$'\r'/}
-              if [[ "$line" == '{'* ]]; then
-                line=$(jq -ce '{runId,mode,exitStatus,functionalExitStatus,cleanupStatus,retentionStatus,retained,operation}' <<< "$line") || line='Lifecycle summary unreadable'
-              fi
-              [[ -z "$line" ]] || printf '::%s title=Development delivery::%s\n' "$level" "${line//%/%25}"
-            done < "$note"
-            rm -- "$note"
-          elif [[ "$OUTCOME" == failure ]]; then
+          if [[ -L "$note" || ! -f "$note" ]]; then
             echo '::error title=Development delivery::The container action failed before producing a delivery summary.'
+            exit 1
           fi
+          trap 'rm -- "$note"' EXIT
+          python3 implementation/tests/integration/experimental-envelope-profile.py --report-ci "$note" kyverno
+          grep -Fxq 'kyverno Producer checkpoint end postCreateCommand' "$note"
+          python3 implementation/scripts/lane-a-validation.py verify-launcher
   validation:
     if: inputs.purpose != 'development'
     runs-on: ubuntu-24.04
@@ -94,12 +122,16 @@ jobs:
           persist-credentials: false
       - name: Record source and establish trusted local main
         run: python3 implementation/scripts/lane-a-validation.py prepare --suite ${{ matrix.suite }} --output implementation/evidence/lane-a/${{ matrix.suite }} --refresh-main
+      - *host-version
+      - *host-node
       - name: Install the locked launcher CLI
         run: |
           python3 implementation/scripts/lane-a-validation.py launcher --suite ${{ matrix.suite }} --output implementation/evidence/lane-a/${{ matrix.suite }}
+      - *verify-launcher
       - name: Run lane A in the pinned devcontainer
         id: container
         uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca # v0.3.1900000450; review in lane-a-validation.md
+        env: *host-only
         with:
           configFile: .devcontainer/implementation/devcontainer.json
           push: never

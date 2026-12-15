@@ -368,7 +368,8 @@ def project(group, name, line):
         if not re.fullmatch(r'[a-zA-Z0-9./-]{1,100}', doc['control']):
             raise ValueError('Unexpected control')
         group['cases'].setdefault(doc['case'], [doc['observed'], doc['control']])
-        if doc['case'] in ('registry-unavailable', 'deadline-expired', 'registry-webhook-ready', 'deadline-webhook-ready'):
+        if doc['case'] in ('registry-unavailable', 'deadline-expired', 'registry-webhook-ready', 'deadline-webhook-ready',
+                           'admission-client-interrupted'):
             group.setdefault('availability', {})[doc['case']] = doc.get('detail', '')[:280]
         if doc.get('detail', '').startswith('phase=recovery '):
             group.setdefault('recovery', {})[doc['case']] = doc['detail'][:280]

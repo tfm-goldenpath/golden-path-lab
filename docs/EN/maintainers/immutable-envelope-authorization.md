@@ -99,8 +99,43 @@ On `b035f448`, the first legitimate request after the Deployment and endpoints b
 
 The Java starter keeps the signed Ubuntu noble-security/main AMD64 index of 9 November 2026 for APT and libapt `2.8.4ubuntu0.1`. On `2773049c`, Trivy reported Ubuntu HIGH `CVE-2026-136270` for `libc-bin`, `libc6` and `locales` at `2.39-0ubuntu8.9`. The template pins these three packages to Ubuntu’s fixed version `2.39-0ubuntu8.13` using a second dated index, `20261210T150000Z`. Each transaction verifies the Ubuntu signature, package versions and SHA-256 values before offline installation. Transport failures allow at most two acquisitions per index. An unexpected package, bad signature or digest stops the build. On `c0546c75`, attempt 1 stopped before Surefire during Maven resolution. The second attempt on the same tree verified both Ubuntu materials, passed Java tests and completed the directed runtime recovery with the restricted actor. Its native recovery receipt recorded 248 ms. The workflow now gives each consumer its own reporting step to preserve the full case and cleanup notices. Consumers adopting this engine must commit the candidate template Dockerfile together with the new engine pin. [Trivy findings and original delivery](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48586844270/job/149304212996) · [Current candidate](https://github.com/tfm-goldenpath/golden-path-lab/pull/90).
 
+### Privilege and interruption checks
+
+Before scaling the isolated controller, verify the pinned Role and ClusterRole, both bindings, the deployment writer and inherited grants across namespaces. Ask Kubernetes for effective access with 50 access reviews. These checks read authorization decisions without fetching secrets. The installer and trusted preparer share kind administrator credentials. They exercise different operations but have no separation of duties.
+
+The controller can read individual secrets across namespaces, manage secrets in its namespace and patch ClusterImagePolicies and TrustRoots. These permissions exceed this local experiment’s needs. The deployment actor can write Pods and Deployments in the workload namespace. The observed workload must use the default account without an automounted API token. Neither account should have direct secret access or administrative grants. Pod creation can still expose credentials through mounts or other accounts. Keep the namespace dedicated and free of unrelated secrets. Require narrower upstream grants and workload identity constraints before adoption.
+
+In the fixed profile, after the separate server deadline, keep the owned registry paused and interrupt one restricted Pod CREATE server dry run after four seconds. Require the exact validating webhook's CREATE duration and count to confirm one interrupted call before its deadline, no additional acceptance, no persisted Pod and unchanged Deployment UID, generation and spec. A client timeout alone proves nothing. Restore the registry and check the first authorized request. This is an integration error under test. Interrupting the whole delivery during admission and live backend rollback remain untested. The separate retirement drill exercises M1 recovery. Starting a new Kyverno delivery checks the default path only.
+
+<a id="admission-readiness"></a>
+### Admission decision for owner review · 14 December 2026
+
+**D1.** Keep four independent selections per image, one for each of signature, SBOM, provenance and results. The image digest identifies the subject. The OCI descriptor identifies the bundle. SHA-256 of the decoded, signed payload identifies the statement. **E** hashes the complete classic DSSE layer including its final newline. Re-serializing JSON proves neither original byte sequence.
+
+| Choice | Consequence for one delivery | Recommendation |
+| --- | --- | --- |
+| Original signed statement | Stable across signatures over identical bytes. Requires an authenticated exact selector before field evaluation. | Preserve the [original requirement](attestation-selection-contract.md). NO_GO on the inspected releases. |
+| Prepared E | The trusted administrator fixes source, image, trust, policy and scope before deployment. A changed envelope after signing or repacking requires fresh preparation. | Local opt-in only. Extra publication, lookup and policy per image. Owner must accept this identity change. |
+| Newest or any favorable statement | A newer statement can displace an authorized older one. An unrelated PASS can hide a selected FAIL under existential matching. | Reject both. Neither binds the delivery choice. |
+
+For E, identical duplicates and ordering cannot change the decision. A different authenticated object cannot replace, rescue or revoke the selected one. Require a fresh trusted decision on scope or policy change. Check warm and cold cache, missing selection and restoration under that decision. Registry failures are integration errors. Continuous revocation and freshness checks are outside the contract. Native hosted verification still lacks a binding to original E and certificate together. See [the observed boundaries](#m2-review).
+
+**D2.** Keep the [local GP-RC1 scope](cloud-execution-plan.md) with seven mandatory checks, four authenticated requirements and supported admission. Exclude general Java support, untested platforms, production clusters, hosted trust, signed quality results and continuous runtime vulnerability detection.
+
+**D4.** [Kubernetes maintenance](https://github.com/kubernetes/website/blob/f8458564efbde1604328cd5aedae469cd133138a/data/releases/schedule.yaml) covers 1.35, 1.36 and 1.37 until 28 February, 28 June and 28 October 2027 respectively. The lab pins 1.35.8. The 1.35 branch enters maintenance mode on 28 December 2026. A supported minor still needs patch review.
+
+| Option | Support and observation | Operations, risk and exit | Decision |
+| --- | --- | --- | --- |
+| [Kyverno 1.19.2](https://github.com/kyverno/kyverno/releases/tag/v1.19.2) ClusterPolicy | Historical lab passes on 1.35.8. Already outside the [community patch schedule](https://github.com/kyverno/website/blob/1507de9f1cb8600adb5e41730000b2f7dbd6b0e2/src/content/docs/docs/installation/releases.md). | Existing cluster admission privileges and lowest change cost. Freeze to disposable labs now. Isolate or retire before further exposure. | NO_GO for supported delivery. |
+| [Kyverno 1.20.0 CEL](kyverno-cel-migration.md#m2-1) | Supported on 1.34–1.37 until 1.21, estimated February 2027. #18049 selects newest. #18164 and #18228 confirm legacy enforcement ends. | Requires rewriting policies and validating new permissions on a separate cluster. [Development code](https://github.com/kyverno/kyverno/blob/b88eb2242c51e92b01fdb3fdb8e4cee2c3f21fe5/pkg/image/verifiers/ivpol/cosign/verifier.go) still selects newest. | NO_GO for exact selection. Do not upgrade in place. |
+| [Policy controller 0.15.1](https://github.com/sigstore/policy-controller/releases/tag/v0.15.1) plus native workload policy | Release matrix and chart details above. [Upstream main](https://github.com/sigstore/policy-controller/blob/36603894f3b34cb6efe7d481a16931e4d346f745/README.md#support-policy) documents CI through 1.34 for 0.15.x. [#2040](https://github.com/sigstore/policy-controller/pull/2040) moved only some tests forward. [Three development jobs](https://github.com/sigstore/policy-controller/actions/runs/49347584184) passed on 1.35–1.37. | Extra controller, CRDs, secret access and webhook lifecycle. Chart 0.10.8 defaults to 0.13.1. The [installer](../../../src/envelope-controller.py) overrides the image by digest. Retire the isolated cluster. | NO_GO for adoption. Neither those jobs nor our 1.35.8 experiment extend release support. |
+| Native workload rules alone | Can restrict image and runtime settings. No registry-backed authentication of the four selected objects. | Small operational footprint. Removing the verifier loses a required check. | NO_GO as a substitute. |
+| Defer migration | No qualifying released selector or supported E combination identified. | Keep development isolated. Evaluate replacements alongside the last protected environment. Switch only after negative, cache, privilege and rollback tests. | Recommended. Block GP-RC1 and keep the default unchanged. |
+
+**Security review before reuse.** [Kyverno 1.19.2](https://github.com/kyverno/kyverno/blob/v1.19.2/go.mod), [1.20.0](https://github.com/kyverno/kyverno/blob/v1.20.0/go.mod) and [policy-controller](https://github.com/sigstore/policy-controller/blob/v0.15.1/go.mod) embed Cosign 3.1.2, 3.1.3 and 3.0.5 respectively. Updating the standalone CLI cannot patch those libraries. [Cosign advisories](https://github.com/sigstore/cosign/security/advisories) cover CLI 3.1.4 through 3.1.5, fixed in 3.1.6. Retain the independent [signature predicate check](https://github.com/sigstore/cosign/security/advisories/GHSA-8984-84r5-8mvx) and review classic format, timestamp and local registry exposure. [Helm advisories](https://github.com/helm/helm/security/advisories) cover 4.3.1, fixed in 4.3.3. Pinned chart bytes limit input exposure. Review archive handling, credentials and cache separately. A version match prompts reachability checks. It does not demonstrate an affected execution. Require a dedicated security refresh before any candidate.
+
 <a id="m2-review"></a>
-### M2 joint review · four draft PRs
+### M2 observations · merged stack #96
 
 | Case and authority | Observation at the named review layer |
 | --- | --- |
@@ -109,10 +144,10 @@ The Java starter keeps the signed Ubuntu noble-security/main AMD64 index of 9 No
 | [F13 before issuance](https://github.com/tfm-goldenpath/golden-path-lab/pull/94) · CI | Node passed before-results (0), then returned MISSING_RESULTS (42). Three authenticated types, stable referrers API and MANIFEST_UNKNOWN at the classic tag. |
 | F13 · admission | CREATE NOT_EXECUTED. Preparation stopped at DELIVERY_STAGE_NOT_ESTABLISHED. The in-memory three-E control returned INVALID_CATALOG_IMAGE, confirming NO_GO for this capability. |
 | F13 · positive counterpart | The same digest passed authorized (0) with four authentic types, restricted CREATE, rollout, runtime digest and HTTP. |
-| Hosted selection · fourth draft | Synthetic mapping tests passed. Historical signature checks are separate. New issuance and admission NOT_EXECUTED. |
+| Hosted selection · #95 | Synthetic mapping tests passed. Historical signature checks are separate. New issuance and admission NOT_EXECUTED. |
 | Regression · L01 PR | Fixed profile covered 56 cases, including conflicting unselected results, duplicates, cache and fault recovery. Independent Node covered 13 and Java 15. Default Kyverno reached HTTP. The retirement drill recovered after signal 143 and deliberate cleanup failure. |
 
-Each row belongs to its own profile and revision. See the draft summaries for exact SHAs, run links, first failures and the cumulative replay. The real producer stops before signing failed checks, so selected FAIL with an unselected PASS remains synthetic. An interruption during installation cannot establish interruption during workload admission. Incomplete cleanup requires its own injected failure and a verified recovery receipt. Human acceptance, controller adoption and publication remain pending.
+Each row belongs to its own profile and revision. See the PR summaries for exact SHAs, run links, first failures and the cumulative replay. The real producer stops before signing failed checks, so selected FAIL with an unselected PASS remains synthetic. An interruption during installation cannot establish interruption during workload admission. Incomplete cleanup requires its own injected failure and a verified recovery receipt. Human acceptance, controller adoption and publication remain pending.
 
 ### Hosted identity and limits
 
@@ -382,7 +417,7 @@ Final pinned-PATH `make -C implementacion doctor` and `make -C implementacion te
 passed on the executed harness bytes above. Fourteen focused harness tests and
 ten inventory tests pass; inventory covers 525 tracked paths. Relative documentation
 links, Bash examples and `git diff --check` pass. Normal CI on the final commit is
-linked in the draft PR; it does not establish admission or hosted compatibility.
+linked in the PR; it does not establish admission or hosted compatibility.
 
 Local package: `implementacion/evidence/packages/immutable-envelope-authorization-7ba200f-20261101.tar.gz`,
 **268,811 bytes / 339 members**, SHA-256

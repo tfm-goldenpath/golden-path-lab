@@ -288,22 +288,20 @@ class Matrix:
         observed = self.file('deployed-image.json')
         pods = observed['pods']
         owned = bool(pods) and observed['status'] == 'PASS' and observed['toImage'] == self.image
-        accounts = set()
         for index, item in enumerate(pods):
             pod = self.get('pod',item['name'],'-n',NAMESPACE)
-            accounts.add(pod['spec']['serviceAccountName'])
+            # Bind the actual Pods to the identity reviewed before activation.
+            owned = (owned and pod['spec']['serviceAccountName'] == 'default'
+                     and pod['spec'].get('automountServiceAccountToken') is False)
             replica = controller_reference(pod,'ReplicaSet')
             rs = self.get('replicaset',replica['name'],'-n',NAMESPACE)
             owned = owned and pod['metadata']['uid'] == item['uid'] and replica['uid'] == rs['metadata']['uid'] and controller_reference(rs,'Deployment')['uid'] == deployment['metadata']['uid']
             if index == 0:
                 self.generated_pod = pod['metadata']['name']
         self.record('generated-pods',ACCEPT,ACCEPT if owned else ERROR,'deployment-replicaset-pod-ownership')
-        if not owned or len(accounts) != 1:
-            raise ValueError('Cannot identify the account used by the protected workload')
-        account = accounts.pop()
-        if not re.fullmatch(r'[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?', account):
-            raise ValueError('Unexpected workload service account name')
-        self.workload_user = 'system:serviceaccount:' + NAMESPACE + ':' + account
+        if not owned:
+            raise ValueError('Unexpected workload owner, service account or token mount')
+        self.workload_user = 'system:serviceaccount:' + NAMESPACE + ':default'
         self.decision('pod-create',self.create(self.pod('envelope-pod-create')),ACCEPT,'server-dry-run','')
         update = copy.deepcopy(deployment)
         update['metadata'].setdefault('annotations',{})['tfm-goldenpath.dev/experimental-probe'] = 'authorized-update'

@@ -60,7 +60,8 @@ jobs:
           work=$(mktemp -d "$RUNNER_TEMP/envelope.XXXXXXXX")
           printf '%s.%s\n' "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > "$work/.owner"
           echo "ENVELOPE_WORK=$work" >> "$GITHUB_ENV"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+      - &host-node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: ${{ steps.versions.outputs.node }}
           package-manager-cache: false
@@ -111,13 +112,28 @@ jobs:
           persist-credentials: false
       - name: Measure capacity before producer
         run: python3 implementation/tests/integration/experimental-envelope-capacity.py producer before
-      - name: Install locked development container launcher
+      - &host-version
+        name: Read pinned Node version
+        id: versions
+        run: |
+          source implementation/versions.env
+          echo "node=$NODE_VERSION" >> "$GITHUB_OUTPUT"
+      - *host-node
+      - &install-launcher
+        name: Install locked development container launcher
         run: |
           output=$(mktemp -d "$RUNNER_TEMP/envelope-launcher.XXXXXXXX")
           python3 implementation/scripts/lane-a-validation.py launcher --suite demo --output "$output"
+      - &verify-launcher
+        name: Verify the locked host launcher
+        run: python3 implementation/scripts/lane-a-validation.py verify-launcher
       - name: Check one real local delivery before retirement
         id: producer
         uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca
+        # Never let the action fetch a floating CLI if its host probe fails.
+        env: &host-only
+          NPM_CONFIG_OFFLINE: 'true'
+          NPM_CONFIG_CACHE: ${{ env.GP_LAUNCHER }}/empty-cache
         with:
           configFile: .devcontainer/implementation/devcontainer.json
           push: never
@@ -170,15 +186,8 @@ jobs:
           persist-credentials: false
       - name: Measure capacity before controller
         run: python3 implementation/tests/integration/experimental-envelope-capacity.py controller before
-      - name: Read pinned Node version
-        id: versions
-        run: |
-          source implementation/versions.env
-          echo "node=$NODE_VERSION" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: ${{ steps.versions.outputs.node }}
-          package-manager-cache: false
+      - *host-version
+      - *host-node
       - name: Install verified tools and try the controller in an owned cluster
         run: |
           set -eo pipefail
@@ -220,13 +229,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install locked development container launcher
-        run: |
-          output=$(mktemp -d "$RUNNER_TEMP/envelope-launcher.XXXXXXXX")
-          python3 implementation/scripts/lane-a-validation.py launcher --suite demo --output "$output"
+      - *host-version
+      - *host-node
+      - *install-launcher
+      - *verify-launcher
       - name: Exercise F13, L01, fixed, independent Node and Java sequentially
         id: profiles
         uses: devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca
+        env: *host-only
         with:
           configFile: .devcontainer/implementation/devcontainer.json
           push: never

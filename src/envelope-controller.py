@@ -24,6 +24,8 @@ WORKLOAD = 'tfm-golden'
 OWNER = 'tfm-goldenpath.dev/envelope-owner'
 HOOK = 'policy.sigstore.dev'
 ROLE = RELEASE + '-webhook'
+RBAC_GROUP = 'rbac.authorization.k8s.io'
+ACCOUNTS = {'controller': (SYSTEM, ROLE), 'deployer': (WORKLOAD, 'deployer'), 'workload': (WORKLOAD, 'default')}
 TAG = 'v0.15.1'
 # The signed linux/amd64 release embeds this Go module version (vcs.modified=true).
 # Upstream GetVersionInfo reports the module stamp in preference to the tag ldflag.
@@ -226,7 +228,90 @@ def cip_socket_refused(stderr, routes):
     return False
 
 
+def check_role(role, expected):
+    rules = role['rules']
+    require(rules and rules == expected and 'aggregationRule' not in role and
+            all('*' not in value for rule in rules for values in rule.values() for value in values),
+            'unexpected controller permissions or wildcard grant')
+
+
+def check_writer(role):
+    verbs = {'get', 'list', 'watch', 'create', 'update', 'patch'}
+    rules = role['rules']
+    remaining = {('', 'pods'), ('apps', 'deployments')}
+    for rule in rules:
+        require(set(rule) == {'apiGroups', 'resources', 'verbs'} and set(rule['verbs']) == verbs and
+                len(rule['apiGroups']) == len(rule['resources']) == 1, 'unexpected deployment writer permissions')
+        resource = (rule['apiGroups'][0], rule['resources'][0])
+        require(resource in remaining, 'unexpected deployment writer resource')
+        remaining.remove(resource)
+    require(not remaining, 'incomplete deployment writer role')
+
+
+def check_bootstrap(role):
+    # Kubernetes v1.35.8 plugin/pkg/auth/authorizer/rbac/bootstrappolicy/policy.go.
+    # Limit inherited grants to the API discovery URLs and self reviews.
+    discovery = {'/livez', '/readyz', '/healthz', '/version', '/version/', '/api', '/api/*', '/apis', '/apis/*',
+                 '/openapi', '/openapi/*', '/.well-known/openid-configuration', '/.well-known/openid-configuration/',
+                 '/openid/v1/jwks', '/openid/v1/jwks/'}
+    self_reviews = {'authentication.k8s.io': {'selfsubjectreviews'},
+                    'authorization.k8s.io': {'selfsubjectaccessreviews', 'selfsubjectrulesreviews'}}
+    require('aggregationRule' not in role, 'unexpected aggregated bootstrap role')
+    for rule in role['rules']:
+        if 'nonResourceURLs' in rule:
+            require(set(rule) == {'verbs','nonResourceURLs'} and rule['verbs'] == ['get']
+                    and set(rule['nonResourceURLs']) <= discovery, 'unexpected inherited URL access')
+        else:
+            require(rule['verbs'] == ['create'] and len(rule['apiGroups']) == 1
+                    and set(rule['resources']) <= self_reviews.get(rule['apiGroups'][0], set()),
+                    'unexpected inherited resource grant')
+
+
+def account_identity(namespace, name):
+    return {'user': f'system:serviceaccount:{namespace}:{name}',
+            'groups': ['system:authenticated', 'system:serviceaccounts', 'system:serviceaccounts:' + namespace]}
+
+
+def check_bindings(cluster, local):
+    # A binding in another namespace may still grant rights to one of these SAs.
+    accounts = [account_identity(*pair) for pair in ACCOUNTS.values()]
+    users = {a['user'] for a in accounts}
+    groups = {g for a in accounts for g in a['groups']}
+    expected = {('', ROLE): ACCOUNTS['controller'], (SYSTEM, ROLE): ACCOUNTS['controller'],
+                (WORKLOAD, 'deployment-writer'): ACCOUNTS['deployer']}
+    # Kubernetes 1.35 bootstrap grants for authenticated users and service accounts.
+    bootstrap = {'system:discovery', 'system:basic-user', 'system:public-info-viewer',
+                 'system:service-account-issuer-discovery'}
+    inherited = set()
+    require(all(not b['metadata'].get('namespace') for b in cluster) and
+            all(b['metadata'].get('namespace') for b in local), 'unexpected binding scope')
+    for binding in cluster + local:
+        meta, ref = binding['metadata'], binding['roleRef']
+        ns, name = meta.get('namespace', ''), meta['name']
+        subjects = binding.get('subjects') or []
+        target = {'apiGroup': RBAC_GROUP, 'kind': 'Role' if ns else 'ClusterRole', 'name': name}
+        if (ns, name) in expected:
+            account_ns, account = expected.pop((ns, name))
+            require(ref == target and subjects == [{'kind':'ServiceAccount', 'name':account, 'namespace':account_ns}],
+                    'unexpected RBAC binding target')
+            continue
+        require(ns not in (SYSTEM, WORKLOAD) and ref['name'] != ROLE, 'unexpected additional RBAC binding')
+        for subject in subjects:
+            kind, principal = subject['kind'], subject['name']
+            if kind == 'ServiceAccount':
+                require((subject.get('namespace') or ns, principal) not in ACCOUNTS.values(), 'extra account binding')
+            elif kind == 'User':
+                require(principal not in users, 'extra account user binding')
+            elif kind == 'Group' and principal in groups:
+                group = 'system:serviceaccounts' if name == 'system:service-account-issuer-discovery' else 'system:authenticated'
+                require(not ns and name in bootstrap and ref == target and principal == group, 'extra account group binding')
+                inherited.add(name)
+    require(not expected, 'missing RBAC binding')
+    return inherited
+
+
 def check_pod(pod, log):
+    require(pod['spec'].get('serviceAccountName') == ROLE, 'unexpected controller service account')
     containers = pod['spec']['containers']
     statuses = pod['status']['containerStatuses']
     require(len(containers) == len(statuses) == 1 and containers[0]['image'] == IMAGE and statuses[0]['ready']
@@ -344,6 +429,65 @@ class Cluster:
         require(isinstance(result.get('items'), list), 'expected a Kubernetes object list')
         return result['items']
 
+    def verify_bindings(self):
+        inherited = check_bindings(self.list_items('clusterrolebindings'), self.list_items('rolebindings', '--all-namespaces'))
+        for name in sorted(inherited):
+            check_bootstrap(self.get('clusterrole', name))
+
+    def review_access(self, actor, verb, qualified, namespace='', *, allowed=False):
+        # Only the authorization endpoint receives the hypothetical request.
+        # An empty/malformed reply or transport error never establishes a denial.
+        resource, _, group = qualified.partition('.')
+        attributes = {'verb':verb, 'resource':resource}
+        if group:
+            attributes['group'] = group
+        if namespace:
+            attributes['namespace'] = namespace
+        spec = {'resourceAttributes':attributes}
+        if actor in ('installer', 'preparer'):
+            kind = 'SelfSubjectAccessReview'  # same owned kind admin, distinct operations
+        else:
+            kind = 'SubjectAccessReview'
+            spec.update(account_identity(*ACCOUNTS[actor]))
+        request = {'apiVersion':'authorization.k8s.io/v1', 'kind':kind, 'spec':spec}
+        url = '/apis/authorization.k8s.io/v1/' + kind.lower() + 's'
+        reply = json.loads(self.k('create', '--raw', url, '-f', '-', data=json.dumps(request).encode(), timeout=10))
+        require(isinstance(reply, dict) and isinstance(reply.get('status'), dict), 'malformed access review')
+        status = reply['status']
+        require(all(reply.get(key) == value for key, value in request.items()) and not status.get('evaluationError')
+                and status.get('allowed') is allowed and isinstance(status.get('denied', False), bool)
+                and not (allowed and status.get('denied')),
+                f'unexpected access review for {actor} {verb} {qualified} {namespace}')
+
+    def review_permissions(self):
+        counts = {}
+        def probe(actor, *args, **kwargs):
+            self.review_access(actor, *args, **kwargs)
+            counts[actor] = counts.get(actor, 0) + 1
+        for resource in ('customresourcedefinitions.apiextensions.k8s.io', 'clusterrolebindings.' + RBAC_GROUP):
+            probe('installer', 'create', resource, allowed=True)
+        for resource in ('clusterimagepolicies.policy.sigstore.dev', 'validatingadmissionpolicies.admissionregistration.k8s.io',
+                         'validatingadmissionpolicybindings.admissionregistration.k8s.io'):
+            probe('preparer', 'create', resource, allowed=True)
+        for actor in ACCOUNTS:
+            controller = actor == 'controller'
+            for verb, resource in [('bind','clusterroles.' + RBAC_GROUP), ('escalate','clusterroles.' + RBAC_GROUP),
+                                   ('impersonate','users'), ('create','clusterrolebindings.' + RBAC_GROUP),
+                                   ('patch','namespaces'), ('patch','validatingadmissionpolicies.admissionregistration.k8s.io'),
+                                   ('patch','validatingadmissionpolicybindings.admissionregistration.k8s.io')]:
+                probe(actor, verb, resource)
+            # Pinned upstream privileges, including excess rights. Matching
+            # these grants proves lab compatibility, never least privilege.
+            for resource in ('clusterimagepolicies.policy.sigstore.dev', 'trustroots.policy.sigstore.dev'):
+                probe(actor, 'patch', resource, allowed=controller)
+            probe(actor, 'get', 'secrets', WORKLOAD, allowed=controller)
+            probe(actor, 'list', 'secrets', WORKLOAD)
+            probe(actor, 'list', 'secrets', SYSTEM, allowed=controller)
+            probe(actor, 'create', 'pods', SYSTEM)
+            probe(actor, 'create', 'pods', WORKLOAD, allowed=actor == 'deployer')
+            probe(actor, 'patch', 'deployments.apps', WORKLOAD, allowed=actor == 'deployer')
+        return counts
+
     def install(self):
         registry = json.loads(run('docker', 'inspect', '--type', 'container', self.state['registry']))[0]
         check_registry(self.state, self.run_id, registry)
@@ -391,15 +535,21 @@ class Cluster:
         for kind, rules in permissions.items():
             scoped = ['-n', SYSTEM] if kind == 'role' else []
             self.k('patch', kind, ROLE, *scoped, '--type=merge', '-p', json.dumps({'rules': rules}))
-            require(self.get(kind, ROLE, *scoped)['rules'] == rules, 'upstream controller permissions mismatch')
+            check_role(self.get(kind, ROLE, *scoped), rules)
+        check_writer(self.get('role', 'deployment-writer', '-n', WORKLOAD))
+        self.verify_bindings()
+        deployment = self.get('deployment', ROLE, '-n', SYSTEM)
+        require(deployment['spec']['template']['spec'].get('serviceAccountName') == ROLE,
+                'unexpected controller service account')
+        reviews = self.review_permissions()
         patch = [{'op': 'test', 'path': '/webhooks/0/name', 'value': HOOK},
                  {'op': 'replace', 'path': '/webhooks/0/namespaceSelector', 'value': selector(True)}]
         self.k('patch', 'mutatingwebhookconfiguration', HOOK, '--type=json', '-p', json.dumps(patch))
         self.k('scale', '-n', SYSTEM, 'deployment/' + ROLE, '--current-replicas=0', '--replicas=1')
         self.k('rollout', 'status', '-n', SYSTEM, 'deployment/' + ROLE, '--timeout=5m', timeout=320)
-        self.verify()
+        self.verify(reviews)
 
-    def verify(self):
+    def verify(self, reviews):
         end = time.monotonic() + 55
         while True:
             try:
@@ -416,9 +566,7 @@ class Cluster:
                 cip['conversion']['webhook']['clientConfig'].get('caBundle'), 'ClusterImagePolicy CRD conversion not ready')
         require(self.get('configmap', 'config-policy-controller', '-n', SYSTEM)['data'] == POLICY_CONFIG,
                 'unexpected policy-controller configuration')
-        binding = self.get('clusterrolebinding', ROLE)
-        require(binding['roleRef']['name'] == ROLE and binding['subjects'] == [{'kind': 'ServiceAccount', 'name': ROLE,
-                'namespace': SYSTEM}], 'unexpected controller RBAC binding')
+        self.verify_bindings()
         pods = self.list_items('pods', '-n', SYSTEM, '-l', 'app.kubernetes.io/instance=' + RELEASE)
         require(len(pods) == 1, 'expected one verified controller replica')
         pod = pods[0]
@@ -427,7 +575,8 @@ class Cluster:
         print(json.dumps({'controller': TAG, 'binaryVersion': BINARY_VERSION, 'commit': COMMIT, 'image': IMAGE, 'imageID': image_id,
                           'podUID': pod['metadata']['uid'], 'chartSha256': CHART_SHA, 'kubernetes': 'v1.35.8',
                           'policyConfig': POLICY_CONFIG, 'resultCache': 'upstream NoCache', 'namespace': SYSTEM,
-                          'workload': WORKLOAD, 'tagMutation': False}))
+                          'workload': WORKLOAD, 'tagMutation': False, 'accessReviews': reviews,
+                          'sharedKindAdmin': True, 'controllerCrossNamespaceSecretGet': True}))
 
     def cip_routes(self, deadline):
         def read(*resource):

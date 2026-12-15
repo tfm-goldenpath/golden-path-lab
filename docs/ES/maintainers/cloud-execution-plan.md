@@ -4,7 +4,7 @@
 
 M1 se integró mediante las PR #84–86 en `1c76f81`. El propietario autorizó iniciar M2. El 9 de diciembre de 2026, M2.1 comprobó que Kyverno 1.20.0 carece de un selector para la declaración firmada original fijada por la preparación confiable. La puerta A cerró esa vía de selección por declaración. [Decisión y matriz de M2.1](kyverno-cel-migration.md#m2-1) · [Modos y retirada](../legitimate-delivery.md#interpretar-conservar-y-retirar). Después, el propietario autorizó una [implementación aislada por envoltorio y un ensayo en Kubernetes mantenido](immutable-envelope-authorization.md#local-envelope). El cambio predeterminado y la adopción requieren sus propias puertas.
 
-El 13 de diciembre de 2026 se integraron #87–90 en `46a4527` mediante el stack [#91](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/91). El stack [#96](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/96) ensaya la preparación multiimagen acotada, los informes completos vinculados a la revisión y un verificador hosted aislado. El workflow ordinario de GitHub conserva su contrato de verificación. Kyverno sigue como opción predeterminada. Las cuatro PR de continuación quedan en borrador para revisión conjunta. La [tabla de casos](immutable-envelope-authorization.md#m2-review) separa comportamiento experimental, adopción y publicación. Las PR indican commits exactos, checks e intentos.
+Los stacks [#91](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/91) y [#96](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/96) integraron #87–90 en `46a4527` y #92–95 en `faee3d6`. El último coincide con el árbol probado `44b3672`. La [CI posterior](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49381385883) pasó la suite compartida. La [tabla de casos](immutable-envelope-authorization.md#m2-review) recoge los ensayos experimentales por separado. Kyverno sigue como predeterminado. El verificador ordinario de GitHub se conserva.
 
 El ensayo con los cuatro productores locales aceptó los envoltorios clásicos seleccionados y rechazó otro E. También completó el rollout, la comprobación del digest y HTTP con Kyverno. El backend optativo combina reglas nativas de workload y el webhook validador oficial de Sigstore. El stack de revisión registra la instalación y la admisión observadas por SHA. [Ensayo real](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48505205666) · [Revisión del backend](https://github.com/tfm-goldenpath/golden-path-lab/pull/89).
 
@@ -15,6 +15,24 @@ gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=develo
 ```
 
 Cambios de M1 integrados por orden de dependencia · [M1.1 #84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84) → [M1.2 #85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) → [M1.3 #86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86).
+
+<a id="m2-closure"></a>
+## Propuesta de cierre de M2 · 14 de diciembre de 2026
+
+La [matriz de admisión](immutable-envelope-authorization.md#admission-readiness) compara selección, soporte declarado, comportamiento observado, privilegios y costes de mantenimiento y salida. Las cuatro decisiones quedan pendientes de revisión conjunta del propietario.
+
+| Decisión | Recomendación | Qué la cambiaría |
+| --- | --- | --- |
+| Integrar este stack | Revisar en conjunto los controles, el launcher y la documentación. Exigir que el candidato final supere las comprobaciones aplicables. | Una regresión o un hallazgo sin resolver bloquea la integración. |
+| Adoptar el controlador | **NO_GO**. Mantener E local y optativo. El controlador publicado carece de soporte declarado en Kubernetes mantenido y tiene privilegios excesivos. | Exigir versiones soportadas, permisos mínimos, autoridad de preparación separada y transición protegida con reversión probada. |
+| Cerrar la investigación M2 | Aceptar el aplazamiento explícito. Kyverno CEL elige la declaración más reciente y la verificación nativa alojada pierde los bytes originales del envoltorio. | Reabrir ante un cambio relevante de los indicados abajo. La compatibilidad alojada real sigue sin determinarse. |
+| Completar M2 técnicamente e iniciar M3 | **Bloqueado**. Conservar el alcance de GP-RC1 y limitar el backend predeterminado a laboratorios desechables. | Exigir D1/D2/D4 aprobadas y toda la matriz superada en una combinación soportada antes de M3. |
+
+Con aprobación separada, una evaluación privada en Linux AMD64 podría demostrar los tres perfiles locales en clústeres desechables tras la revisión de seguridad. Mantendría los siete controles y las cuatro evidencias independientes. Quedarían fuera la elegibilidad para publicación, la admisión soportada y la confianza alojada. Esta opción mantiene intacto GP-RC1.
+
+Reevaluar cuando una versión publicada permita selección exacta, exponga los bytes autenticados originales, vincule el objeto seleccionado al certificado alojado o declare compatibilidad con Kubernetes mantenido. También procede ante un cambio de contrato aprobado o un fin de soporte próximo. Comprobar primero el código publicado, los avisos y las fechas de soporte. Ejecutar el contraejemplo mínimo afectado con dos objetos contradictorios. Solo si pasa con versiones soportadas, repetir las pruebas afectadas de CREATE/UPDATE, caché, fallos, privilegios, interrupción y reversión antes de considerar la adopción.
+
+Tras la revisión, priorizar `chore/verification-security-refresh` con independencia de M3. Evaluar Helm, Cosign, bibliotecas integradas, parches de Kubernetes y aislamiento o retirada de Kyverno 1.19 antes de ampliar la exposición. Su periodo de parches comunitarios ya terminó. Mantener la protección durante toda la transición.
 
 ## Base inspeccionada y reconciliación
 
@@ -39,8 +57,7 @@ en `67a7f2f5f1e416fa540223aff53615afb54e7e67`: investigación optativa de consis
 independiente SBOM/imagen con observaciones acotadas de dpkg declaradas, **no
 fusionada ni adoptada**. Se leyó el informe de la PR; no se repitieron sus
 experimentos ni se recuperaron sus artefactos. Reutilizar su diseño si se acepta
-por separado, en lugar de duplicarlo. Siguen abiertas las actualizaciones de
-herramientas #72/#82 y la propuesta AJV superada #23; resolverlas es trabajo separado.
+por separado, en lugar de duplicarlo. Ver la [decisión de herramientas](dependabot-tooling.md) para #23, #72, #82 y #97.
 
 ### Hallazgo temporal sobre admisión
 
@@ -52,9 +69,7 @@ y tratamiento de empates/errores. Eso **no** demuestra selección exacta del sta
 autorizado por este proyecto. La release incluye también [#18164](https://github.com/kyverno/kyverno/pull/18164)
 y [#18228](https://github.com/kyverno/kyverno/pull/18228): las políticas legacy dejan
 de aplicarse; conservar objetos/informes no demuestra protección. Son observaciones
-del código/release upstream, no validación local. M2 debe volver a comprobar versiones
-y soporte entonces; M0 no cambia los pins activos ni permite actualizar a 1.20 sin
-verificar sus consecuencias.
+del código/release upstream, no validación local. Ver la [revisión vigente de soporte](immutable-envelope-authorization.md#admission-readiness).
 
 ## Versión propuesta para cerrar: GP-RC1
 
@@ -107,8 +122,6 @@ una exención. Este plan no añade soporte general de consumidores alojados.
 | M2 · `test/experimental-f13-before-results` | F13 antes de emitir | Tres tipos autenticados, inventarios estables, salida 42 y recuperación. Distinguir detección CI de admisión. |
 | M2 · `test/experimental-hosted-trust` | Límites de confianza alojada | Identificar el objeto seleccionado y evaluar la confianza en GitHub. Separar la autorización para nuevas emisiones públicas. |
 
-Tras la revisión conjunta, reservar `chore/admission-readiness` para una capacidad o decisión nueva. D1 cubre identidad por declaración o E por entrega y conflictos. D2 delimita el alcance local y los requisitos alojados. D4 exige combinación mantenida con soporte oficial, acceso mínimo, caché, reversión y pruebas pendientes. Ante un bloqueo, aplazar o cambiar el alcance explícitamente. GP-RC1 mantiene Linux AMD64 local con quotes-node, Node independiente y Java acotado.
-
 La preparación M3 en `chore/product-release-readiness` exige D1/D2/D4, candidato exacto, D3 (auditoría o reejecución, presupuesto, destino, responsable y caducidad) y D5 (licencia y canal privado de seguridad para revisión pública). Solo la finalización autorizada aparte repite la matriz inmutable y conserva resultados desfavorables pertinentes en un conjunto deduplicado por hash. Medir pico y bytes finales por categoría, ensayar restauración limpia, rechazo de copia alterada y fallo de transferencia, y verificar bytes remotos antes de atribuir custodia. Tras GP-RC1 priorizar #81 sobre consistencia imagen/SBOM y reevaluación por digest en despliegues y redespliegues. Calidad, políticas adicionales, IA, dashboard de gestión y herramientas de contexto siguen independientes.
 
 M2 avanza por etapas: primero inspección de soporte/código/API oficiales; después,
@@ -118,7 +131,7 @@ fases posteriores innecesarias, que permanecen NOT_EXECUTED con motivo. La matri
 aprobada completa es obligatoria para GO/cierre de migración, no para documentar
 un rechazo temprano de viabilidad.
 
-En un stack, abrir PR1 contra main actual, PR2 contra PR1 y PR3 contra PR2; registrar
+En un stack, abrir la primera PR contra main actual y cada PR posterior contra la anterior. Registrar
 dependencia, SHAs de base/cabeza y cada ejecución CI pertinente. Mantener cada diff
 revisable por separado. Revisar el diff acumulado y el candidato exacto en la cima
 del stack al cerrarlo. Tras merges autorizados, reconciliar bases/CI antes de cerrar
@@ -143,7 +156,7 @@ humana. Sin merges, releases, cambios administrativos ni publicaciones ajenas si
 autoridad explícita. No reutilizar aceptación humana antigua para atribuir aprobación
 a cambios nuevos.
 
-| Decisión para revisar conjuntamente en M0 | Recomendación | Alternativa y consecuencia |
+| Decisión para revisión conjunta | Recomendación | Alternativa y consecuencia |
 | --- | --- | --- |
 | D1 — identidad de autorización | La vía por bytes de declaración sigue bloqueada en Kyverno 1.20. Mantener las cuatro asociaciones, origen y contexto de entrega. | Aprobar E por entrega explícitamente o aplazar. Un conflicto no seleccionado no rescata ni revoca lo preparado. Reempaquetar o volver a firmar exige otra preparación. |
 | D2 — alcance de versión | Mantener los tres perfiles locales de GP-RC1. Calidad sigue optativa y fuera de los resultados firmados. | Decidir si se exige identidad hosted para aceptar. Una emisión nueva requiere autorización separada. La admisión nativa bajo E es NO_GO. |
@@ -162,7 +175,7 @@ a cambios nuevos.
 | Autorización nueva en redeployments | **Decisión pendiente**. | D1/M2 deben definir autorización específica de entrega; frescura continua/sustitución/revocación se aplazan y no se deducen de seleccionar lo más reciente. |
 | Admisión soportada y selección explícita | **Necesario para cerrar** GP-RC1. | M2; no basta con que una investigación tenga éxito. |
 | Diagnóstico AI → borrador de PR de reparación | **Posterior a esta versión**. | Un futuro flujo optativo acotado de reparación; sin autorización de entrega AI ni tarea manual medida. |
-| Políticas predeterminadas adicionales | **Posterior a esta versión**. | Conservar controles existentes; nuevo alcance de cargas/excepciones exige oráculos del propietario. |
+| Políticas adicionales Kyverno y Conftest | **Posterior a esta versión**. | El propietario define los resultados esperados para cargas y excepciones. |
 | Dashboard para gestores | **Posterior a esta versión**. | La presentación de defensa existente es funcionalidad del laboratorio, no un dashboard de producto verificado. |
 | Licencia/canal de seguridad | **Decisión pendiente**, D5. | Bloquea afirmaciones de reutilización general/release pública salvo reducción explícita del alcance. |
 | Evaluación de recuperación de contexto/Serena/Repomix | **Posterior a esta versión**, optativa. | El piloto existente es INSUFFICIENT_EVIDENCE; sin adopción ni cadena de benchmarks obligatorias. |

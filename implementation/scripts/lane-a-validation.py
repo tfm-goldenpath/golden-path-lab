@@ -15,6 +15,9 @@ ROOT = Path(__file__).resolve().parents[1]
 REPOSITORY = 'https://github.com/tfm-goldenpath/golden-path-lab'
 PAIR = ('7243334fe4ee7073801a86b25c90986b7d3c5ece', 'fc58e220e2d3f38d13216b23e61ffc31271f112f')
 SUITES = ('demo', 'vulnerabilities')
+CLI = '@devcontainers/cli'
+CLI_VERSION = '0.92.0'
+CLI_INTEGRITY = 'sha512-rk3jJsealrtyrS7gl3tRFamgWHY9NHGxBcrHbszrJtJuT0rpXPaM+/Ko9fc1uJAv+yhq/BODW/OZupCJd7+pCA=='
 
 
 class StageFailure(Exception):
@@ -38,6 +41,63 @@ def child_environment():
 
 def git(*args):
     return subprocess.check_output(['git', '-C', str(ROOT.parent), *args], text=True).strip()
+
+
+def check_launcher_pin(tooling, node):
+    if not re.fullmatch(r'v\d+\.\d+\.\d+', node) or tuple(map(int, node[1:].split('.'))) < (22, 12, 0):
+        raise ValueError('The host launcher requires Node >=22.12.0')
+    manifest = read(regular(tooling / 'package.json'))
+    packages = read(regular(tooling / 'package-lock.json'))['packages']
+    entry = packages['node_modules/' + CLI]
+    if (manifest['dependencies'] != packages['']['dependencies']
+            or manifest['dependencies'].get(CLI) != CLI_VERSION or entry.get('version') != CLI_VERSION
+            or entry.get('integrity') != CLI_INTEGRITY
+            or entry.get('resolved') != f'https://registry.npmjs.org/{CLI}/-/cli-{CLI_VERSION}.tgz'
+            or entry.get('engines') != {'node': '>=22.12.0'} or entry.get('bin') != {'devcontainer': 'devcontainer.js'}):
+        raise ValueError('Unexpected Dev Containers CLI pin')
+
+
+def install_launcher(validation):
+    # Install from a private copy of the exact inputs. The host must neither supply
+    # the checkout's postCreate dependencies nor lose its own CLI when npm reinstalls.
+    parent = Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+    if parent.is_relative_to(validation.root.parent) or '\n' in str(parent) or '\r' in str(parent):
+        raise ValueError('The launcher must be outside the checkout')
+    validation.command('launcher-node', ['node', '--version'])
+    validation.command('launcher-npm', ['npm', '--version'])
+    launcher = Path(tempfile.mkdtemp(prefix='lane-a-launcher-', dir=parent))
+    for name in ('package.json', 'package-lock.json'):
+        shutil.copyfile(regular(validation.root / 'tooling' / name), launcher / name)
+    check_launcher_pin(launcher, (validation.output / 'launcher-node.log').read_text().strip())
+    validation.command('launcher-install', ['npm', 'ci', '--prefix', str(launcher), '--ignore-scripts', '--no-audit', '--no-fund'])
+    binary = launcher / 'devcontainer'
+    binary.symlink_to(regular(launcher / 'node_modules' / CLI / 'devcontainer.js'))
+    validation.command('launcher-cli', [str(binary), '--version'])
+    if (validation.output / 'launcher-cli.log').read_text().strip() != CLI_VERSION:
+        raise ValueError('Unexpected installed launcher version')
+    with Path(os.environ['GITHUB_PATH']).open('a') as stream:
+        stream.write(str(launcher) + '\n')
+    with Path(os.environ['GITHUB_ENV']).open('a') as stream:
+        stream.write('GP_LAUNCHER=' + str(launcher) + '\n')
+
+
+def verify_launcher():
+    # Check the effective PATH in a separate Actions step, before devcontainers/ci
+    # probes --help. Its own missing-CLI installer uses a floating version.
+    launcher = Path(os.environ['GP_LAUNCHER'])
+    binary = launcher / 'devcontainer'
+    if (launcher.parent != Path(os.environ['RUNNER_TEMP']).resolve(strict=True)
+            or not launcher.name.startswith('lane-a-launcher-') or launcher.is_relative_to(ROOT.parent)
+            or shutil.which('devcontainer') != str(binary)
+            or binary.resolve(strict=True) != regular(launcher / 'node_modules' / CLI / 'devcontainer.js')):
+        raise ValueError('Unexpected host launcher path')
+    node = subprocess.check_output(['node', '--version'], text=True).strip()
+    check_launcher_pin(launcher, node)
+    subprocess.run([str(binary), '--help'], stdout=subprocess.DEVNULL, check=True)
+    version = subprocess.check_output([str(binary), '--version'], text=True).strip()
+    if version != CLI_VERSION:
+        raise ValueError('Unexpected host launcher version')
+    print(f'::notice title=Host launcher::node={node} devcontainer={version} outsideCheckout=true')
 
 
 def prepare(output, suite, refresh_main=False):
@@ -248,12 +308,17 @@ class Validation:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('command', choices=('prepare', 'launcher', 'run', 'finalize'))
-    parser.add_argument('--suite', choices=SUITES, required=True)
+    parser.add_argument('command', choices=('prepare', 'launcher', 'verify-launcher', 'run', 'finalize'))
+    parser.add_argument('--suite', choices=SUITES)
     parser.add_argument('--output', type=Path)
     parser.add_argument('--refresh-main', action='store_true', help='Only the disposable Actions checkout; fetch and record main')
     parser.add_argument('--launcher-outcome', default='unknown')
     args = parser.parse_args()
+    if args.command == 'verify-launcher':
+        verify_launcher()
+        return 0
+    if args.suite is None:
+        parser.error('--suite is required')
     if args.output:
         output = args.output.absolute()
     else:
@@ -264,19 +329,7 @@ def main():
         prepare(output, args.suite, args.refresh_main)
         return 0
     if args.command == 'launcher':
-        validation = Validation(output, args.suite)
-        validation.command('launcher-node', ['node', '--version'])
-        validation.command('launcher-npm', ['npm', '--version'])
-        validation.command('launcher-install', ['npm', 'ci', '--prefix', 'tooling', '--ignore-scripts', '--no-audit', '--no-fund'])
-        # postCreate runs npm ci in the mounted checkout. Keep the running host
-        # CLI outside that tree so lifecycle installation cannot remove its files.
-        parent = Path(os.environ['RUNNER_TEMP'])
-        launcher = Path(tempfile.mkdtemp(prefix='lane-a-launcher-', dir=parent))
-        shutil.copytree(ROOT / 'tooling/node_modules/@devcontainers/cli', launcher / 'cli')
-        (launcher / 'devcontainer').symlink_to(launcher / 'cli/devcontainer.js')
-        validation.command('launcher-cli', [str(launcher / 'devcontainer'), '--version'])
-        with Path(os.environ['GITHUB_PATH']).open('a') as stream:
-            stream.write(str(launcher) + '\n')
+        install_launcher(Validation(output, args.suite))
         return 0
     if args.command == 'finalize':
         # Runs on the host even when the devcontainer never starts.

@@ -98,12 +98,7 @@ Automated source review used [devcontainers/ci v0.3](https://github.com/devconta
 at `513af61f4de4f75d37e4438f184ba4358f0fc1ca`, source parent
 `00115d9fb3fc4a15dc9b460cce0af467b77dbe21`: action inputs, CLI build/up/exec,
 push gating and environment handling were inspected. Human review is pending.
-The action's missing-CLI fallback installs a floating version, so the existing
-npm tooling lock now includes exact `@devcontainers/cli` 0.89.0 and integrity.
-The shared preparation script installs it and copies it outside the mounted
-checkout before launch; the container's `postCreateCommand` can safely run
-`npm ci` without deleting the active host launcher. Lab tool declarations and
-installation configuration are unchanged.
+Lane A and experimental jobs select the host Node version from `implementation/versions.env` before installing CLI 0.92.0 (Node ≥22.12.0). The launcher checks the manifest, registry URL, SHA-512 and engine constraint, then runs `npm ci` on a private copy of the tooling inputs in `RUNNER_TEMP`. It verifies the path, help and version before starting the action. Its host npm fallback has only an empty offline cache. The container runs its own `postCreateCommand` in the checkout. The development job verifies both installations, delivery integrity and retirement.
 
 `inheritEnv: false` and explicit `CI=true` limit requested forwarding. This action
 also mounts/forwards its four GitHub command files (`GITHUB_OUTPUT`, `GITHUB_ENV`,
@@ -112,10 +107,10 @@ scenario environments and supplies only its own temporary output file for run
 identity. It does not forward tokens or arbitrary `GP_*` variables. Local replay
 may explicitly supply `GP_VULNERABILITY_DB` as described below.
 
-After separate authorization, dispatch the merged workflow on `main`:
+For an authorized development run, pass the purpose explicitly. Omitting it selects the historical campaign and publishes artifacts. The campaign evidence instructions below apply only to that separately authorized mode.
 
 ```bash
-gh workflow run lane-a-validation.yml --repo tfm-goldenpath/golden-path-lab --ref main
+gh workflow run lane-a-validation.yml --repo tfm-goldenpath/golden-path-lab --ref main -f purpose=development
 ```
 
 The merged workflow has executed successfully in reviewed run `36881119588`

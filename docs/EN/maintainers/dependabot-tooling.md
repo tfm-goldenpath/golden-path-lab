@@ -1,6 +1,6 @@
 # Tooling version-update schedule
 
-[Español](../../ES/maintainers/dependabot-tooling.md) · [TODO](../../../implementacion/TODO.md)
+[Español](../../ES/maintainers/dependabot-tooling.md) · [TODO](../../../implementation/TODO.md)
 
 Baseline: merged main `9e68811b13cb202bc0231ba1b9b0de3e8f592ae4`, inspected on
 3 November 2026. Branch `chore/dependabot-tooling`. Repository-local checks found
@@ -45,24 +45,24 @@ parsing/CI or trigger upgrades merely to demonstrate activity.
 2. Check AJV/plugin compatibility together. Current accepted versions are AJV
    **8.20.0**, formats **3.0.1**, international formats **1.6.1**.
 3. Deliberately review/update the independent installed-version guard in
-   [validate-sbom-schema.mjs](../../../implementacion/scripts/validate-sbom-schema.mjs),
-   [SBOM tests](../../../implementacion/tests/unit/sbom-schema.test.mjs) and
-   [CycloneDX guide](../../../implementacion/schemas/cyclonedx-1.7/README.md) when needed.
+   [validate-sbom-schema.mjs](../../../implementation/scripts/validate-sbom-schema.mjs),
+   [SBOM tests](../../../implementation/tests/unit/sbom-schema.test.mjs) and
+   [CycloneDX guide](../../../implementation/schemas/cyclonedx-1.7/README.md) when needed.
    Preserve offline resolution, schema hashes, mismatch rejection, full/international
    formats and no coercion/default insertion. Never derive accepted versions from
    the bot-edited manifest or delete guards to obtain green CI.
-4. Run checks appropriate to the dependency and the required shared suite. AJV
-   changes need SBOM contract/format/mismatch tests. CLI **0.89.0** is independently
-   asserted in [Lane A tests](../../../implementacion/tests/unit/lane_a_validation_test.py);
-   [lane-a-validation.py](../../../implementacion/scripts/lane-a-validation.py)
-   installs the locked tooling and copies the launcher outside the lifecycle's
-   reinstall path. CLI changes may require separate launcher/devcontainer integration
-   in their own PR. Adding this schedule requires no such laboratory execution.
+4. Run the SBOM, launcher and shared suites. [Lane A tests](../../../implementation/tests/unit/lane_a_validation_test.py) check CLI **0.92.0** independently. Verify the three configurations with the pinned CLI and exercise the [implementation launcher](../../../implementation/docs/EN/lane-a-validation.md) in development mode.
 5. Merge only after review. A package-only bot PR may correctly fail existing
    guards: diagnose the failing contract, add an explicitly reviewed compatibility
    adjustment or reject/defer the upgrade. Do not bypass CI or approve automatically.
 
-## Existing PR #23 and evidence
+## Tooling decision · 14 December 2026
+
+[CLI changes](https://github.com/devcontainers/cli/blob/v0.92.0/CHANGELOG.md) cover tag and digest references and symlinks in 0.90, Docker arguments and OCI diagnostics in 0.91, then dependencies and [Node ≥22.12.0](https://github.com/devcontainers/cli/blob/v0.92.0/package.json) in 0.92. Use 0.92.0 directly. The independent 0.89.0 assertion explains the [#97 test failure](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49235447771/job/151469097701). The separate registry timeout on its older base did not establish a CLI regression.
+
+Review #72 and #97 for supersession only after the combined change is merged and verified on main. Dependabot already replaced #82 with #97. Preserve AJV 8.20.0 and fast-uri 3.1.9 when retiring #23. Keep #81 independent.
+
+## Historical PR #23 inspection · November 2026
 
 Read-only inspection found [PR #23](https://github.com/tfm-goldenpath/golden-path-lab/pull/23)
 still OPEN at `7d5734000e2b3a71d4585c463c1aead004b9a26d`. Its two-file patch upgrades

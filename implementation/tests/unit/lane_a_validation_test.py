@@ -3,6 +3,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -187,10 +188,116 @@ class ValidationTests(unittest.TestCase):
         E.copy_smoke(smoke, self.out / 'smoke')
         self.assertEqual({p.name for p in (self.out / 'smoke').iterdir()}, {'run.log','result.json'})
 
-    def test_workflow_has_independent_restricted_jobs_and_locked_launcher(self):
+    def test_launcher_rejects_incompatible_node_and_noncanonical_pins(self):
+        source = SCRIPTS.parent / 'tooling'
+        tooling = self.root / 'tooling'
+        manifest, lock = E.read(source / 'package.json'), E.read(source / 'package-lock.json')
+        E.write(tooling / 'package.json', manifest)
+        E.write(tooling / 'package-lock.json', lock)
+        V.check_launcher_pin(tooling, 'v22.12.0')
+        for node in ('v20.19.0', 'v22.11.99', 'v22.12.0-rc.1', 'invalid'):
+            with self.subTest(node=node), self.assertRaisesRegex(ValueError, 'Node'):
+                V.check_launcher_pin(tooling, node)
+        entry = lock['packages']['node_modules/@devcontainers/cli']
+        for field, value in [('version', '0.91.0'), ('resolved', 'https://example.invalid/cli.tgz'),
+                             ('integrity', None), ('integrity', 'sha512-' + 'A' * 86 + '=='),
+                             ('engines', {'node': '>=20.0.0'}), ('bin', {'devcontainer': 'other.js'})]:
+            with self.subTest(field=field), patch.dict(entry, {field: value}):
+                if value is None:
+                    del entry[field]
+                E.write(tooling / 'package-lock.json', lock)
+                with self.assertRaisesRegex(ValueError, 'pin'):
+                    V.check_launcher_pin(tooling, 'v24.22.1')
+        E.write(tooling / 'package-lock.json', lock)
+        manifest['dependencies']['@devcontainers/cli'] = '0.91.0'
+        E.write(tooling / 'package.json', manifest)
+        with self.assertRaisesRegex(ValueError, 'pin'):
+            V.check_launcher_pin(tooling, 'v24.22.1')
+
+    def test_external_launcher_survives_reinstallation_and_refuses_global_fallback(self):
+        # A synthetic install creates the locked entry point, without contacting npm.
+        tooling = self.root / 'tooling'
+        tooling.mkdir()
+        for name in ('package.json', 'package-lock.json'):
+            shutil.copyfile(SCRIPTS.parent / 'tooling' / name, tooling / name)
+        def executable(path, command):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('#!/bin/sh\n' + command + '\n')
+            path.chmod(0o700)
+        def install(command, **kwargs):
+            if command[:2] == ['npm', 'ci']:
+                self.assertEqual(command[2], '--prefix')
+                self.assertEqual(command[4:], ['--ignore-scripts', '--no-audit', '--no-fund'])
+                target = Path(command[3]) / 'node_modules/@devcontainers/cli/devcontainer.js'
+                executable(target, 'echo 0.92.0')
+                return subprocess.CompletedProcess(command, 0)
+            return subprocess.run(command, **kwargs)
+        with tempfile.TemporaryDirectory() as runner, patch.dict(os.environ, {
+                'RUNNER_TEMP': runner, 'GITHUB_PATH': runner + '/path', 'GITHUB_ENV': runner + '/env'}):
+            outside = Path(runner)
+            executable(outside / 'node', 'echo v24.22.1')
+            executable(outside / 'npm', 'echo 12.2.2')
+            executable(outside / 'devcontainer', 'echo 0.92.0')
+            os.environ['PATH'] = runner + os.pathsep + os.environ['PATH']
+            V.install_launcher(V.Validation(self.out, 'demo', self.root, install))
+            launcher = (outside / 'path').read_text().strip()
+            self.assertEqual(Path(launcher).parent, outside)
+            self.assertFalse((tooling / 'node_modules').exists())
+            self.assertEqual((outside / 'env').read_text(), 'GP_LAUNCHER=' + launcher + '\n')
+            os.environ['GP_LAUNCHER'] = launcher
+            with self.assertRaisesRegex(ValueError, 'path'):
+                V.verify_launcher()  # a matching version in a different location is insufficient
+            os.environ['PATH'] = launcher + os.pathsep + os.environ['PATH']
+            for attempt in range(2):
+                with self.subTest(attempt=attempt), patch('builtins.print') as notices:
+                    executable(tooling / 'node_modules/.bin/devcontainer', 'exit 1')
+                    V.verify_launcher()
+                    notices.assert_called_once_with('::notice title=Host launcher::node=v24.22.1 devcontainer=0.92.0 outsideCheckout=true')
+                    shutil.rmtree(tooling / 'node_modules')
+            entry = Path(launcher) / 'node_modules/@devcontainers/cli/devcontainer.js'
+            executable(entry, 'if [ "$1" = --help ]; then exit 19; fi; echo 0.92.0')
+            with self.assertRaises(subprocess.CalledProcessError):
+                V.verify_launcher()
+            executable(entry, 'echo 0.91.0')
+            with self.assertRaisesRegex(ValueError, 'version'):
+                V.verify_launcher()
+            (Path(launcher) / 'devcontainer').unlink()
+            (Path(launcher) / 'devcontainer').symlink_to(outside / 'devcontainer')
+            with self.assertRaisesRegex(ValueError, 'path'):
+                V.verify_launcher()
+
+    def workflow(self, name):
         # Reuse the lab's pinned parser; the devcontainer has no PyYAML.
-        parsed = subprocess.run(['conftest', 'parse', str(SCRIPTS.parents[1] / '.github/workflows/lane-a-validation.yml')], capture_output=True, text=True, check=True)
-        workflow = json.loads(parsed.stdout)
+        return json.loads(subprocess.check_output(
+            ['conftest', 'parse', str(SCRIPTS.parents[1] / '.github/workflows' / name)], text=True))
+
+    def test_pinned_host_node_precedes_every_host_launcher(self):
+        for workflow, jobs in [('lane-a-validation.yml', ('development', 'validation')),
+                               ('experimental-envelope.yml', ('producer', 'admission'))]:
+            parsed = self.workflow(workflow)
+            for job in jobs:
+                with self.subTest(workflow=workflow, job=job):
+                    steps = parsed['jobs'][job]['steps']
+                    index, = [i for i, step in enumerate(steps) if step.get('uses', '').startswith('devcontainers/ci@')]
+                    version, setup, install, verify, action = steps[index-4:index+1]
+                    self.assertEqual(version['id'], 'versions')
+                    self.assertIn('source implementation/versions.env', version['run'])
+                    self.assertIn('node=$NODE_VERSION', version['run'])
+                    self.assertEqual(setup['uses'], 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1')
+                    self.assertEqual(setup['with'], {'node-version': '${{ steps.versions.outputs.node }}',
+                                                     'package-manager-cache': False})
+                    self.assertIn('lane-a-validation.py launcher ', install['run'])
+                    self.assertIn('lane-a-validation.py verify-launcher', verify['run'])
+                    self.assertEqual(action['env'], {'NPM_CONFIG_OFFLINE': 'true',
+                                                    'NPM_CONFIG_CACHE': '${{ env.GP_LAUNCHER }}/empty-cache'})
+                    self.assertFalse(action['with']['inheritEnv'])
+                    self.assertEqual(action['with']['push'], 'never')
+                    for step in (version, setup, install, verify):
+                        self.assertNotIn('if', step)
+                        self.assertNotIn('continue-on-error', step)
+
+    def test_workflow_has_independent_restricted_jobs_and_locked_launcher(self):
+        workflow = self.workflow('lane-a-validation.yml')
         trigger = workflow.get('on', workflow.get('true'))
         self.assertEqual(set(trigger), {'workflow_dispatch'})
         inputs = trigger['workflow_dispatch']['inputs']
@@ -203,21 +310,25 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(development['if'], "inputs.purpose == 'development'")
         self.assertNotIn('strategy', development)
         self.assertEqual(development['timeout-minutes'], 90)
-        self.assertEqual(len(development['steps']), 5)
+        self.assertEqual(len(development['steps']), 7)
         self.assertNotIn('permissions', development)
         selected = development['steps'][0]
         self.assertEqual(selected['uses'], 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1')
         self.assertEqual(selected['with'], {'fetch-depth': 1, 'persist-credentials': False})
-        install = development['steps'][1]['run']
+        install = development['steps'][3]['run']
         self.assertIn('mktemp -d "$RUNNER_TEMP/gp-development-launcher.XXXXXXXX"', install)
         self.assertIn('lane-a-validation.py launcher --suite demo --output "$output"', install)
-        verify = development['steps'][2]['run']
-        self.assertIn("package-lock.json').packages['node_modules/@devcontainers/cli'].version", verify)
-        self.assertIn('test "$(devcontainer --version)" = "$expected"', verify)
-        temporary = development['steps'][3]
+        verify = development['steps'][4]['run']
+        self.assertIn('test ! -e implementation/tooling/node_modules', verify)
+        temporary = development['steps'][5]
         self.assertEqual(temporary['uses'], 'devcontainers/ci@513af61f4de4f75d37e4438f184ba4358f0fc1ca')
         self.assertIn('bash bin/deliver local --evidence-mode development', temporary['with']['runCmd'])
-        self.assertEqual(development['steps'][4]['if'], 'always()')
+        self.assertIn('implementation/tooling/node_modules/.bin/devcontainer --version', temporary['with']['runCmd'])
+        self.assertEqual(development['steps'][-1]['if'], 'always()')
+        report = development['steps'][-1]['run']
+        self.assertIn('--report-ci "$note" kyverno', report)
+        self.assertIn('kyverno Producer checkpoint end postCreateCommand', report)
+        self.assertIn('lane-a-validation.py verify-launcher', report)
         self.assertEqual({k:v for k,v in temporary['with'].items() if k != 'runCmd'}, {
             'configFile': '.devcontainer/implementation/devcontainer.json',
             'push': 'never', 'inheritEnv': False,
@@ -246,8 +357,8 @@ class ValidationTests(unittest.TestCase):
                 self.assertEqual(step['if'], 'always()')
                 self.assertNotIn('.tmp', step['with']['path'])
         lock = E.read(SCRIPTS.parent / 'tooling/package-lock.json')
-        self.assertEqual(lock['packages']['node_modules/@devcontainers/cli']['version'], '0.89.0')
-        self.assertTrue(lock['packages']['node_modules/@devcontainers/cli']['integrity'].startswith('sha512-'))
+        self.assertEqual(lock['packages']['node_modules/@devcontainers/cli']['version'], '0.92.0')
+        self.assertEqual(lock['packages']['node_modules/@devcontainers/cli']['integrity'], V.CLI_INTEGRITY)
 
     def test_main_preparation_records_explicit_ref_and_preserves_source(self):
         with patch.object(V, 'ROOT', self.root), patch.object(V, 'git', side_effect=lambda *a: V.REPOSITORY if a[:2] == ('remote','get-url') else 'mainhash' if any('origin/main' in v or 'heads/main^' in v for v in a) else 'headhash'), patch.object(V.subprocess, 'run', return_value=subprocess.CompletedProcess([],0,stdout='refs/heads/feature')), patch.dict(os.environ, {'GITHUB_ACTIONS':'true'}), patch.object(V.shutil, 'copyfile'):
