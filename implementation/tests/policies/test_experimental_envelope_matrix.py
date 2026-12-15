@@ -3,8 +3,9 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from contextlib import redirect_stdout
 import io
 
@@ -16,6 +17,85 @@ spec.loader.exec_module(m)
 
 def result(text, status=1):
     return subprocess.CompletedProcess(['kubectl'],status,'',text)
+
+
+class WorkloadIdentityTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.matrix = object.__new__(m.Matrix)
+        self.matrix.state = Path(work.name)
+        self.matrix.image = 'fixture@sha256:' + '1'*64
+        self.matrix.rows, self.matrix.identity = {}, {}
+        self.replacement = 'fixture@sha256:' + '2'*64
+        self.valid = dict(serviceAccountName='default', automountServiceAccountToken=False)
+        self.invalid = [dict(self.valid, serviceAccountName='deployer'), dict(automountServiceAccountToken=False),
+                        dict(serviceAccountName='default')]
+        self.invalid.extend(dict(self.valid, automountServiceAccountToken=v) for v in (True, None, 0, 'false'))
+
+    def revision(self, image):
+        def owner(kind, name):
+            return dict(apiVersion='apps/v1', controller=True, kind=kind, name=name, uid=name)
+        spec = dict(replicas=3, template=dict(spec=dict(containers=[dict(name='quotes-node', image=image)])))
+        deployment = dict(metadata=dict(uid='quotes-node', generation=2), spec=spec)
+        rs = dict(metadata=dict(uid='rs', ownerReferences=[owner('Deployment', 'quotes-node')]), spec=spec)
+        pods = [dict(metadata=dict(name=name, uid=name, ownerReferences=[owner('ReplicaSet', 'rs')]),
+                     spec=self.valid.copy()) for name in ('p1','p2','p3')]
+        return deployment, rs, pods
+
+    def test_baseline_requires_default_account_and_explicit_boolean_false(self):
+        deployment, rs, pods = self.revision(self.matrix.image)
+        receipt = dict(toImage=self.matrix.image, status='PASS', pods=[p['metadata'] for p in pods])
+        steps = {step:dict(image=self.matrix.image, status='PASS') for step in ('deploy','rollout','deployedDigest','http')}
+        for invalid in self.invalid:
+            with self.subTest(invalid=invalid), redirect_stdout(io.StringIO()):
+                self.matrix.rows = {}
+                pods[1]['spec'] = invalid
+                self.matrix.file = Mock(side_effect=[steps, receipt])
+                self.matrix.get = Mock(side_effect=[deployment, pods[0], rs, pods[1], rs, pods[2], rs])
+                with self.assertRaisesRegex(ValueError, 'service account'):
+                    self.matrix.baseline()
+                self.assertFalse(self.matrix.rows['generated-pods']['matched'])
+
+    def test_l01_checks_every_active_pod_in_both_revisions(self):
+        for image in (self.matrix.image, self.replacement):
+            deployment, rs, pods = self.revision(image)
+            verified = dict(pods=[p['metadata'] for p in pods])
+            pods.append(dict(metadata=dict(deletionTimestamp='2026-01-01T00:00:00Z'), spec={}))
+            rollout = subprocess.CompletedProcess([], 0, json.dumps(verified), '')
+            with self.subTest(image=image), patch.object(m.subprocess, 'run', return_value=rollout):
+                self.matrix.get = Mock(side_effect=[deployment, dict(items=pods), rs, rs, rs])
+                self.assertEqual(set(m.live_revision(self.matrix, image)['pods']), {'p1','p2','p3'})
+                for bad in self.invalid:
+                    pods[1]['spec'] = bad
+                    self.matrix.get = Mock(side_effect=[deployment, dict(items=pods), rs, rs, rs])
+                    with self.subTest(invalid=bad), self.assertRaisesRegex(ValueError, 'service account'):
+                        m.live_revision(self.matrix, image)
+
+    def test_l01_resamples_identity_after_rejecting_i3(self):
+        deployment, rs, pods = self.revision(self.replacement)
+        # Dictionary equality alone considers JSON 0 and false interchangeable.
+        changed = [*pods[:2], dict(pods[2], spec=dict(self.valid, automountServiceAccountToken=0))]
+        self.matrix.get = Mock(side_effect=[deployment, dict(items=pods), rs, rs, rs,
+                                            deployment, dict(items=changed), rs, rs, rs])
+        initial = dict(deployment='quotes-node', generation=1, replicasets=['old'], pods=['old-pod'],
+                       spec=self.revision(self.matrix.image)[0]['spec'])
+        self.matrix.file = Mock(side_effect=[dict(replacement=dict(image=self.replacement)), initial])
+        self.matrix.verify_policy = Mock()
+        self.matrix.template = deployment
+
+        def denial(name):
+            return result(f"ValidatingAdmissionPolicy '{name}' with binding '{name}' denied request: IMAGE_REPOSITORY: unprepared")
+
+        self.matrix.k = Mock(side_effect=[denial('gp-envelope-deployments'), denial('gp-envelope-pods')])
+        verified = dict(pods=[p['metadata'] for p in pods])
+        rollout = subprocess.CompletedProcess([], 0, json.dumps(verified), '')
+        with patch.object(m, 'Matrix', return_value=self.matrix), patch.object(m, 'pair_receipt'), \
+                patch.object(m.subprocess, 'run', return_value=rollout), \
+                redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, 'service account'):
+            m.observe_pair('replacement')
+        self.assertIn('l01-replacement-i3-pod-dry-run', self.matrix.rows)
+        self.assertNotIn('l01-replacement-intact', self.matrix.rows)
 
 
 class MatrixTests(unittest.TestCase):

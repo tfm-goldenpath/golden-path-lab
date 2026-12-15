@@ -114,6 +114,13 @@ def protected_spec(obj):
     return [obj['metadata']['uid'], obj['metadata']['generation'], obj['spec']]
 
 
+def workload_identity_matches(pod):
+    # Check the effective Pod, including after I3. Equality alone accepts 0 as False.
+    spec = pod.get('spec')
+    return (isinstance(spec, dict) and spec.get('serviceAccountName') == 'default'
+            and spec.get('automountServiceAccountToken') is False)
+
+
 class Matrix:
     namespace = NAMESPACE
     diagnostic = staticmethod(short_diagnostic)
@@ -290,9 +297,7 @@ class Matrix:
         owned = bool(pods) and observed['status'] == 'PASS' and observed['toImage'] == self.image
         for index, item in enumerate(pods):
             pod = self.get('pod',item['name'],'-n',NAMESPACE)
-            # Bind the actual Pods to the identity reviewed before activation.
-            owned = (owned and pod['spec']['serviceAccountName'] == 'default'
-                     and pod['spec'].get('automountServiceAccountToken') is False)
+            owned = workload_identity_matches(pod) and owned
             replica = controller_reference(pod,'ReplicaSet')
             rs = self.get('replicaset',replica['name'],'-n',NAMESPACE)
             owned = owned and pod['metadata']['uid'] == item['uid'] and replica['uid'] == rs['metadata']['uid'] and controller_reference(rs,'Deployment')['uid'] == deployment['metadata']['uid']
@@ -448,6 +453,8 @@ def live_revision(matrix, image):
     for pod in pods['items']:
         if pod['metadata'].get('deletionTimestamp'):
             continue
+        if not workload_identity_matches(pod):
+            raise ValueError('Unexpected workload service account or token mount')
         replica = controller_reference(pod, 'ReplicaSet')
         rs = matrix.get('replicaset', replica['name'], '-n', NAMESPACE)
         owner = controller_reference(rs, 'Deployment')
