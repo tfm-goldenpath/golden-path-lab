@@ -16,8 +16,22 @@ gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=develo
 
 Merged M1 changes in dependency order · [M1.1 #84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84) → [M1.2 #85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) → [M1.3 #86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86).
 
+<a id="m25"></a>
+## M2.5 review and next decision · 15 December 2026
+
+[Stack #102](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/102) merged #98–101 at `4c19967`, matching the tested tree `2f5fede`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49484318014) passed. M2.5 addresses [tool exposure](security-toolchain-refresh-validation.md#m25) and strengthens Pod identity and interruption checks. The [admission strategy](immutable-envelope-authorization.md#supported-strategy) proposes deferral and a protected exit from Kyverno 1.19. Owner acceptance remains open.
+
+| Owner choice | Benefit | Cost and limits |
+| --- | --- | --- |
+| 1 · Keep GP-RC1 requirements (recommended) | Preserve explicit selection and supported enforcement for the fixed, Node and bounded Java profiles. | Wait for a qualifying release or fund a supported alternative. Approve D1 and D4 separately before any change in trust. |
+| 2 · Authorize a separate private evaluation | Demonstrate the three local profiles in disposable Linux AMD64 clusters with all seven checks and four proofs. | Accept temporary exposure to unsupported admission and unpatched components under strict isolation. Exclude general distribution, production, hosted trust and claims of supported admission. This does not qualify GP-RC1. |
+
+If approved, start `spike/delivery-authorization-feasibility` with a review of released verifiers for option D. Stop unless one can verify an issuer-bound, target-specific grant and reject replay independently of the deployer. Only then consider a bounded counterexample and implementation. Allow **2–4 PRs** for M2.6 including feasibility, **2–3** for M3 after its gates and **one** authorized finalization. These **5–8** estimates after M2.5 depend on finding a viable supported path.
+
+Review [#81](https://github.com/tfm-goldenpath/golden-path-lab/pull/81) separately after GP-RC1. Its [historical comparison](https://github.com/tfm-goldenpath/golden-path-lab/blob/67a7f2f5f1e416fa540223aff53615afb54e7e67/docs/EN/maintainers/sbom-image-consistency.md) covers dpkg inventories on the Node image and a Temurin base. Port useful comparisons and negative cases to a fresh branch with M1 cleanup, authenticated digest binding and a reviewed Syft pin. Its old CI retention and conflicts make direct integration unsuitable. Schema validity alone cannot establish inventory completeness.
+
 <a id="m2-closure"></a>
-## M2 closure proposal · 14 December 2026
+## Historical M2 closure proposal · 14 December 2026
 
 The [admission matrix](immutable-envelope-authorization.md#admission-readiness) compares selection, declared support, observed behavior, privileges, maintenance and exit costs. All four decisions await joint owner review.
 
@@ -148,10 +162,10 @@ human acceptance to claim approval of new changes.
 
 | Decision for joint review | Recommendation | Alternative and consequence |
 | --- | --- | --- |
-| D1 — authorization identity | Statement bytes remain blocked on Kyverno 1.20. Preserve all four associations, source and delivery context. | Approve E per delivery explicitly or defer. Unselected conflicts cannot rescue or revoke the prepared object. Repacking or signing again requires a new preparation. |
-| D2 — version boundary | Keep the three local GP-RC1 profiles. Quality remains optional and outside signed results. | Define whether hosted identity is required for acceptance. New issuance needs separate authorization. Native admission under E is NO_GO. |
+| D1 — authorization identity | Preserve exact selection of four originals per digest. Keep E experimental. Unselected conflicts cannot override the trusted decision. | A changed E needs fresh preparation. Delegating trust to a delivery issuer requires separate approval. |
+| D2 — version boundary | Keep all three local GP-RC1 profiles and supported admission. Quality remains optional and outside signed results. | A [private evaluation](#m25) requires a separate scope decision. Hosted issuance remains gated. |
 | D3 — retention and final custody | Accept ephemeral development, limits below, one fresh final candidate archive; use an existing owner-approved remote destination when finalizing. | Stronger offline reexecution needs additional pinned inputs/storage. Choose that level and destination before M3 acquisition; no new storage service is a prerequisite. |
-| D4 — supported admission | NO_GO. No declared support overlap with maintained Kubernetes. | Require a supported pair, least privilege, cache and failure checks, rollback and the missing interruption tests. Defer GP-RC1 or explicitly revise scope. |
+| D4 — supported admission | NO_GO. No supported route meets the selection contract. Assess [independent authorization](immutable-envelope-authorization.md#supported-strategy) before funding implementation. | Require minimal privileges, isolated comparison, cache, failure, full interruption and protected rollback tests. |
 | D5 — license/private security channel | Owner selects reuse terms and confirms a private reporting route before a generally reusable/public release. | Keep an explicitly restricted evaluation candidate without claiming a license grant or verified private channel. No license is invented by the agent. |
 
 ## Backlog classification for this version

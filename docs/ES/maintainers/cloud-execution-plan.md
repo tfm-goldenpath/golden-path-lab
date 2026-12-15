@@ -16,8 +16,22 @@ gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=develo
 
 Cambios de M1 integrados por orden de dependencia · [M1.1 #84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84) → [M1.2 #85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) → [M1.3 #86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86).
 
+<a id="m25"></a>
+## Revisión M2.5 y próxima decisión · 15 de diciembre de 2026
+
+El [stack #102](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/102) integró #98–101 en `4c19967`, con el árbol evaluado `2f5fede`. Pasó la [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49484318014). M2.5 aborda la [exposición de herramientas](../../EN/maintainers/security-toolchain-refresh-validation.md#m25) y refuerza identidad de Pods e interrupción. La [estrategia de admisión](immutable-envelope-authorization.md#supported-strategy) propone aplazar la adopción y una salida protegida de Kyverno 1.19. La aceptación del propietario sigue pendiente.
+
+| Opción del propietario | Beneficio | Coste y límites |
+| --- | --- | --- |
+| 1 · Mantener los requisitos de GP-RC1 (recomendada) | Preserva selección explícita y aplicación soportada para los perfiles fijo, Node y Java acotado. | Esperar una publicación adecuada o financiar una alternativa soportada. Aprobar D1 y D4 por separado antes de cambiar la confianza. |
+| 2 · Autorizar una evaluación privada aparte | Demuestra los tres perfiles locales en clústeres desechables Linux AMD64 con los siete controles y cuatro evidencias. | Aceptar exposición temporal a admisión sin soporte y componentes sin parches bajo aislamiento estricto. Excluir distribución general, producción, confianza alojada y afirmaciones de soporte. No habilita GP-RC1. |
+
+Si se aprueba, iniciar `spike/delivery-authorization-feasibility` revisando verificadores publicados para la opción D. Detenerse salvo que alguno compruebe un permiso ligado al emisor y destino y rechace la reutilización con independencia del actor de despliegue. Solo entonces plantear un contraejemplo acotado y la implementación. Estimar **2–4 PR** de M2.6 incluida la viabilidad, **2–3** de M3 tras cumplir sus requisitos y **una** finalización autorizada. Las **5–8** estimadas tras M2.5 dependen de encontrar una vía soportada viable.
+
+Revisar [#81](https://github.com/tfm-goldenpath/golden-path-lab/pull/81) por separado después de GP-RC1. La [comparación histórica](https://github.com/tfm-goldenpath/golden-path-lab/blob/67a7f2f5f1e416fa540223aff53615afb54e7e67/docs/EN/maintainers/sbom-image-consistency.md) cubre inventarios dpkg de la imagen Node y una base Temurin. Portar comparaciones útiles y negativos en rama nueva con retirada M1, vínculo al digest autenticado y pin revisado de Syft. La conservación de la CI antigua y los conflictos desaconsejan la integración directa. La validez del esquema no garantiza que el inventario esté completo.
+
 <a id="m2-closure"></a>
-## Propuesta de cierre de M2 · 14 de diciembre de 2026
+## Propuesta histórica de cierre de M2 · 14 de diciembre de 2026
 
 La [matriz de admisión](immutable-envelope-authorization.md#admission-readiness) compara selección, soporte declarado, comportamiento observado, privilegios y costes de mantenimiento y salida. Las cuatro decisiones quedan pendientes de revisión conjunta del propietario.
 
@@ -158,10 +172,10 @@ a cambios nuevos.
 
 | Decisión para revisión conjunta | Recomendación | Alternativa y consecuencia |
 | --- | --- | --- |
-| D1 — identidad de autorización | La vía por bytes de declaración sigue bloqueada en Kyverno 1.20. Mantener las cuatro asociaciones, origen y contexto de entrega. | Aprobar E por entrega explícitamente o aplazar. Un conflicto no seleccionado no rescata ni revoca lo preparado. Reempaquetar o volver a firmar exige otra preparación. |
-| D2 — alcance de versión | Mantener los tres perfiles locales de GP-RC1. Calidad sigue optativa y fuera de los resultados firmados. | Decidir si se exige identidad hosted para aceptar. Una emisión nueva requiere autorización separada. La admisión nativa bajo E es NO_GO. |
+| D1 — identidad de autorización | Mantener la selección exacta de cuatro originales por digest y E experimental. Los conflictos no seleccionados no alteran la decisión de confianza. | Cambiar E exige otra preparación. Delegar confianza en un emisor de entregas requiere aprobación separada. |
+| D2 — alcance de versión | Mantener los tres perfiles locales de GP-RC1 y la admisión soportada. La calidad sigue optativa y fuera de los resultados firmados. | Una [evaluación privada](#m25) exige decidir su alcance aparte. La emisión alojada sigue restringida. |
 | D3 — conservación y custodia final | Aceptar desarrollo efímero, límites siguientes y un archivo nuevo del candidato final; usar un destino remoto existente aprobado por el propietario al finalizar. | Reejecución offline más fuerte necesita otras entradas fijadas/almacenamiento. Elegir nivel y destino antes de adquirir material para M3; no exigir un servicio de almacenamiento nuevo. |
-| D4 — admisión soportada | NO_GO. Sin coincidencia entre soporte declarado y Kubernetes mantenido. | Exigir combinación soportada, privilegios mínimos, pruebas de caché y fallos, reversión e interrupciones pendientes. Aplazar GP-RC1 o revisar explícitamente el alcance. |
+| D4 — admisión soportada | NO_GO. Ninguna vía soportada cumple el contrato de selección. Evaluar la [autorización independiente](immutable-envelope-authorization.md#supported-strategy) antes de financiar la implementación. | Exigir privilegios mínimos, comparación aislada, pruebas de caché, fallo, interrupción completa y reversión protegida. |
 | D5 — licencia/canal privado de seguridad | El propietario elige condiciones de reutilización y confirma un canal privado antes de una release pública/de reutilización general. | Mantener un candidato de evaluación explícitamente restringido, sin afirmar concesión de licencia ni canal privado verificado. El agente no inventa una licencia. |
 
 ## Clasificación del backlog para esta versión

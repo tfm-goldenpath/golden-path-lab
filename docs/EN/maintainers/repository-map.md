@@ -158,6 +158,11 @@ ephemeral development and final-candidate archival. Human acceptance and histori
 custody remain separate; admission still requires a semantic decision, demonstrated
 official capability and exact-source validation.
 
+M2.5 keeps tool acquisition and trial probes in `implementation/`. Shared
+authorization remains in `src/`. See the [security matrix](security-toolchain-refresh-validation.md#m25)
+and [admission options](immutable-envelope-authorization.md#supported-strategy).
+A delivery grant issuer and an independent Kubernetes verifier are design options only.
+
 P15's richer
 control/evidence catalogue, new quality/security/runtime controls, dashboard redesign
 and a future product release remain later work. This inventory does not authorize
