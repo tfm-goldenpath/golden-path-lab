@@ -21,6 +21,8 @@ Merged M1 changes in dependency order · [M1.1 #84](https://github.com/tfm-golde
 
 [Stack #102](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/102) merged #98–101 at `4c19967`, matching the tested tree `2f5fede`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49484318014) passed. M2.5 addresses [tool exposure](security-toolchain-refresh-validation.md#m25) and strengthens Pod identity and interruption checks. The [admission strategy](immutable-envelope-authorization.md#supported-strategy) proposes deferral and a protected exit from Kyverno 1.19. Owner acceptance remains open.
 
+Review [stack #106](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/106) together. Require a fresh cumulative Java admission result, separate client and webhook timings and both L01 integrity checks per revision. The [#105 acquisition failure](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49495249256) remains unresolved historically. Passing the corrected candidate leaves technical M2 open and M3 blocked.
+
 | Owner choice | Benefit | Cost and limits |
 | --- | --- | --- |
 | 1 · Keep GP-RC1 requirements (recommended) | Preserve explicit selection and supported enforcement for the fixed, Node and bounded Java profiles. | Wait for a qualifying release or fund a supported alternative. Approve D1 and D4 separately before any change in trust. |

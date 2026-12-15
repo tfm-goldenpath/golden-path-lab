@@ -21,6 +21,8 @@ Cambios de M1 integrados por orden de dependencia · [M1.1 #84](https://github.c
 
 El [stack #102](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/102) integró #98–101 en `4c19967`, con el árbol evaluado `2f5fede`. Pasó la [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49484318014). M2.5 aborda la [exposición de herramientas](../../EN/maintainers/security-toolchain-refresh-validation.md#m25) y refuerza identidad de Pods e interrupción. La [estrategia de admisión](immutable-envelope-authorization.md#supported-strategy) propone aplazar la adopción y una salida protegida de Kyverno 1.19. La aceptación del propietario sigue pendiente.
 
+Revisar el [stack #106](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/106) en conjunto. Exigir una nueva validación acumulada de admisión Java, tiempos de cliente y webhook separados y las dos comprobaciones de integridad L01 por revisión. La causa del [fallo de adquisición de #105](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49495249256) sigue sin determinarse. Aunque pase el candidato corregido, el cierre técnico de M2 queda pendiente y M3 sigue bloqueado.
+
 | Opción del propietario | Beneficio | Coste y límites |
 | --- | --- | --- |
 | 1 · Mantener los requisitos de GP-RC1 (recomendada) | Preserva selección explícita y aplicación soportada para los perfiles fijo, Node y Java acotado. | Esperar una publicación adecuada o financiar una alternativa soportada. Aprobar D1 y D4 por separado antes de cambiar la confianza. |

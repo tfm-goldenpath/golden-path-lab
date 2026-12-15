@@ -84,7 +84,7 @@ a label alone cannot authorize deletion. Repeated cleanup confirms absence.
 
 A failed standalone run prints one `Java test summary` JSON record. Read `phase`, `category` and `reason` first. `processExitCode` is the observed container process status and may be null. `commandExitCode` is the Python command status. Make can report 2 when the command exits 1. `cleanup` and `temporaries` describe the owned producer and private work directory. A fresh report destination you supplied remains yours to retire.
 
-Surefire assertion counts come from fresh, consistently collected XML. For compilation, dependency resolution and abnormal JVM termination, the runner looks for recognized messages in at most the last 4 KiB and 40 lines of its own log. The public diagnostic contains fixed descriptions and counts. If the available data cannot identify a cause, the category stays `unknown`. Actions keeps the console summary and a native failure annotation after retiring the temporary reports.
+The runner counts assertions from fresh Surefire XML after producer retirement. For compilation, resolution and JVM failures it checks at most the last 4 KiB and 40 lines of its own log. If Actions reports `dependency-resolution`, check `failureKind`, the reviewed component alias and any explicit HTTP status. Conflicting or incomplete signals can yield `unknown`. Keep strict checksums enabled. The summary and failure annotation survive report cleanup. See [Maven diagnostics and limits](maintainers/java-consumer-validation.md#maven-resolution).
 
 ```bash
 TEST_OUTPUT=/absolute/fresh-java-test-evidence

@@ -1,5 +1,13 @@
 # Bounded Java consumer trial — acceptance record
 
+## Maven resolution
+
+The test and quality adapters share `MAVEN_ARGS` in `src/java-tests.py`. Each run starts with an empty private repository. Quality phases share it within that run, including cached lookup failures. The separate image build keeps the fixed consumer Dockerfile and its transport defaults. JaCoCo uses pinned tools outside Maven plugin resolution.
+
+[Maven 3.10.0](https://github.com/apache/maven/blob/maven-3.10.0/pom.xml) uses Resolver 2.0.24. The pinned builder selects [ApacheTransporter](https://github.com/apache/maven-resolver/blob/maven-resolver-2.0.24/maven-resolver-transport-apache/src/main/java/org/eclipse/aether/transport/apache/ApacheTransporter.java). Its [native settings](https://github.com/apache/maven-resolver/blob/maven-resolver-2.0.24/maven-resolver-api/src/main/java/org/eclipse/aether/ConfigurationProperties.java) limit a GET to two retries on 429, 502, 503 or 504. Waits are 2 s then 4 s unless Retry-After specifies a delay. A delay over 10 s stops the request. Connect and read inactivity limits are 15 s and 60 s. Eligible I/O retries are separate. The engine never restarts Maven. Keep the 900 s test deadline, 1–300 s per quality phase and default download concurrency.
+
+Treat `resolutionScope`, `component`, `failureKind` and optional `httpStatus` as reported symptoms. Only explicit transfer statuses qualify. For 429, gateway errors or timeouts, verify availability before considering a job retry. Investigate access, missing artifacts, TLS, metadata and checksum errors directly. Keep strict checksums to reject missing or inconsistent content even after the connector's built-in reread. Never infer a cause from `unknown` or retry on log text alone.
+
 ## Renewed delivery and durable custody — 10 November 2026
 
 Both fresh deliveries PASS on actual engine
