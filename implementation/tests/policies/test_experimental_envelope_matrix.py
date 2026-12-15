@@ -1,4 +1,5 @@
 """Admission diagnostic and receipt oracles, independent of a container runtime."""
+import copy
 import importlib.util
 import json
 from pathlib import Path
@@ -72,30 +73,101 @@ class WorkloadIdentityTests(unittest.TestCase):
                     with self.subTest(invalid=bad), self.assertRaisesRegex(ValueError, 'service account'):
                         m.live_revision(self.matrix, image)
 
-    def test_l01_resamples_identity_after_rejecting_i3(self):
-        deployment, rs, pods = self.revision(self.replacement)
-        # Dictionary equality alone considers JSON 0 and false interchangeable.
-        changed = [*pods[:2], dict(pods[2], spec=dict(self.valid, automountServiceAccountToken=0))]
-        self.matrix.get = Mock(side_effect=[deployment, dict(items=pods), rs, rs, rs,
-                                            deployment, dict(items=changed), rs, rs, rs])
-        initial = dict(deployment='quotes-node', generation=1, replicasets=['old'], pods=['old-pod'],
-                       spec=self.revision(self.matrix.image)[0]['spec'])
-        self.matrix.file = Mock(side_effect=[dict(replacement=dict(image=self.replacement)), initial])
-        self.matrix.verify_policy = Mock()
-        self.matrix.template = deployment
+    def observe(self, stage, changed_after=None, mutate=None):
+        # Synthetic API snapshots, real rollout validator. A mutation after
+        # UPDATE disappears as soon as the second request is sent.
+        image = self.matrix.image if stage == 'initial' else self.replacement
+        deployment, rs, pods = self.revision(image)
+        generation = 1 if stage == 'initial' else 2
+        deployment['metadata'].update(name='quotes-node', namespace=m.NAMESPACE, generation=generation)
+        deployment['status'] = dict(observedGeneration=generation, replicas=3, updatedReplicas=3,
+                                    readyReplicas=3, availableReplicas=3)
+        for pod in pods:
+            pod['metadata'].update(namespace=m.NAMESPACE, labels=dict(app='quotes-node'))
+            pod['spec']['containers'] = [dict(name='quotes-node', image=image)]
+            pod['status'] = dict(phase='Running', conditions=[dict(type='Ready', status='True')],
+                                 containerStatuses=[dict(name='quotes-node', ready=True, imageID=image,
+                                                         state=dict(running={}))])
+        live = dict(deployment=deployment, replicaset=rs, pods=dict(items=pods))
+        damaged = copy.deepcopy(live)
+        if mutate:
+            mutate(damaged)
+        self.samples = []
+
+        def read(resource, *args):
+            step = self.matrix.k.call_count
+            if resource == 'deployment':
+                self.samples.append(step)
+            return (damaged if step == changed_after else live)[resource]
 
         def denial(name):
             return result(f"ValidatingAdmissionPolicy '{name}' with binding '{name}' denied request: IMAGE_REPOSITORY: unprepared")
 
+        self.matrix.rows = {}
         self.matrix.k = Mock(side_effect=[denial('gp-envelope-deployments'), denial('gp-envelope-pods')])
-        verified = dict(pods=[p['metadata'] for p in pods])
-        rollout = subprocess.CompletedProcess([], 0, json.dumps(verified), '')
-        with patch.object(m, 'Matrix', return_value=self.matrix), patch.object(m, 'pair_receipt'), \
-                patch.object(m.subprocess, 'run', return_value=rollout), \
-                redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError, 'service account'):
-            m.observe_pair('replacement')
-        self.assertIn('l01-replacement-i3-pod-dry-run', self.matrix.rows)
-        self.assertNotIn('l01-replacement-intact', self.matrix.rows)
+        self.matrix.get = read
+        self.matrix.verify_policy = Mock()
+        self.matrix.template = deployment
+        files = {'envelope-publication.json':dict(replacement=dict(image=self.replacement)),
+                 'deployed-image.json':dict(toImage=image, status='PASS', pods=[p['metadata'] for p in pods]),
+                 'deployment.json':deployment,
+                 'pair-initial.json':dict(deployment='quotes-node', generation=1, replicasets=['old'], pods=['old-pod'],
+                                          spec=self.revision(self.matrix.image)[0]['spec'])}
+        self.matrix.file = files.__getitem__
+        with tempfile.TemporaryDirectory(dir=self.matrix.state) as state, patch.object(self.matrix, 'state', Path(state)), \
+                patch.object(m, 'Matrix', return_value=self.matrix), patch.object(m, 'pair_receipt', return_value={}), \
+                redirect_stdout(io.StringIO()):
+            (Path(state)/'admission.log').write_text('deployment.apps/quotes-node created\n')
+            m.observe_pair(stage)
+
+    def test_l01_samples_the_same_revision_after_each_rejection(self):
+        for stage in ('initial', 'replacement'):
+            with self.subTest(stage=stage):
+                self.observe(stage)
+                self.assertEqual(self.samples, [0, 1, 2])
+                update, pod = self.matrix.k.call_args_list
+                third = 'fixture@sha256:' + '3'*64
+                self.assertEqual(json.loads(update.args[-1])[-1]['value'], third)
+                self.assertEqual(pod.args[:2], ('create', '--dry-run=server'))
+                self.assertEqual(pod.kwargs['obj']['spec']['containers'][0]['image'], third)
+                self.assertTrue(update.kwargs['actor'] and pod.kwargs['actor'])
+                row = self.matrix.rows['l01-' + stage + '-intact']
+                self.assertEqual(row['control'], 'live-revision-after-update-and-pod')
+                self.assertEqual(row['detail'], 'checkpoints=update,pod-dry-run')
+
+    def test_l01_never_hides_a_transient_change_or_continues_after_failure(self):
+        for stage in ('initial', 'replacement'):
+            for step in (1, 2):
+                with self.subTest(stage=stage, step=step):
+                    with self.assertRaisesRegex(ValueError, 'changed'):
+                        self.observe(stage, step, lambda live: live['deployment']['spec'].update(minReadySeconds=1))
+                    self.assertEqual(self.matrix.k.call_count, step)
+                    self.assertNotIn('l01-' + stage + '-intact', self.matrix.rows)
+
+    def test_l01_resamples_identity_after_rejecting_i3(self):
+        def pod(live):
+            return live['pods']['items'][1]
+
+        def advance(live):
+            live['deployment']['metadata']['generation'] += 1
+            live['deployment']['status']['observedGeneration'] += 1
+
+        for fault, mutate, reason in (
+                ('generation', advance, 'changed'),
+                ('replicaset', lambda d: d['replicaset']['metadata'].update(uid='other'), 'does not belong'),
+                ('pod', lambda d: pod(d)['metadata'].update(uid='other'), 'changed'),
+                ('account', lambda d: pod(d)['spec'].update(serviceAccountName='deployer'), 'service account'),
+                ('mount', lambda d: pod(d)['spec'].update(automountServiceAccountToken=True), 'token mount'),
+                ('numeric', lambda d: pod(d)['spec'].update(automountServiceAccountToken=0), 'token mount'),
+                ('missing', lambda d: d['pods']['items'].pop(), 'verify running image'),
+                ('unready', lambda d: pod(d)['status']['conditions'][0].update(status='False'), 'verify running image'),
+                ('digest', lambda d: pod(d)['status']['containerStatuses'][0].update(imageID='sha256:'+'3'*64),
+                 'verify running image')):
+            with self.subTest(fault=fault):
+                with self.assertRaisesRegex((ValueError, RuntimeError), reason):
+                    self.observe('replacement', 2, mutate)
+                self.assertIn('l01-replacement-i3-pod-dry-run', self.matrix.rows)
+                self.assertNotIn('l01-replacement-intact', self.matrix.rows)
 
 
 class MatrixTests(unittest.TestCase):
@@ -157,6 +229,7 @@ delivery_source_recheck() { exit 27; }
         denial = f"ValidatingAdmissionPolicy '{control}' with binding '{control}' denied request: IMAGE_REPOSITORY: unprepared"
         m.require_image_denial(result(denial), control)
         for response in (result(denial, 0), result(denial, 124), result('failed to fetch layer'),
+                         result(denial + '\nfailed calling webhook'),
                          result(denial + '\n' + denial), result(denial.replace(control, 'other')),
                          result(denial.replace('IMAGE_REPOSITORY:', 'RUNTIME:'))):
             with self.assertRaises(RuntimeError):

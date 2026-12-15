@@ -229,7 +229,7 @@ for stage in ('initial', 'replacement'):
     PAIR.update({
         f'l01-{stage}-i3-update': (REJECT, 'gp-envelope-deployments'),
         f'l01-{stage}-i3-pod-dry-run': (REJECT, 'gp-envelope-pods'),
-        f'l01-{stage}-intact': (ACCEPT, 'live-generation-template-owners-digest'),
+        f'l01-{stage}-intact': (ACCEPT, 'live-revision-after-update-and-pod'),
     })
 
 F13 = {
@@ -277,6 +277,8 @@ def validate_pair(pair, rows, revision, run_id, digest):
         expected, control = PAIR[case]
         require(row, case, **identity, digest=digest if case.startswith('l01-initial-') else second,
                 expected=expected, observed=expected, matched=True, control=control)
+        if case.endswith('-intact'):
+            require(row, case, detail='checkpoints=update,pod-dry-run')
 
 
 def validate_f13(rows, revision, run_id, digest):

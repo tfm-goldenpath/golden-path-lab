@@ -220,6 +220,8 @@ def success(profile):
             rows.append(dict(schema=contract.CASE, case=name, profile=profile, runId=RUN, revision=SHA,
                              digest=DIGEST if name.startswith('l01-initial-') else second,
                              observed=expected, expected=expected, control=control, matched=True))
+            if name.endswith('-intact'):
+                rows[-1]['detail'] = 'checkpoints=update,pod-dry-run'
     else:
         cases, summary = sample(profile)
         rows = cases + [summary]
@@ -253,6 +255,18 @@ class ProfileIntegrityTests(unittest.TestCase):
                 code = self.module.report_ci(note, [profile])
         self.assertTrue(all(len(line.encode()) < 4096 for line in output.getvalue().splitlines()))
         return code, output.getvalue(), errors.getvalue()
+
+    def test_pair_requires_both_rejection_checks_for_each_authorized_digest(self):
+        for stage in ('initial', 'replacement'):
+            for value in (None, 'checkpoints=update', 'checkpoints=pod-dry-run', 'checkpoints=pod-dry-run,update'):
+                rows = success('pair')
+                row = next(r for r in rows if r.get('case') == f'l01-{stage}-intact')
+                if value is None:
+                    del row['detail']
+                else:
+                    row['detail'] = value
+                with self.subTest(stage=stage, value=value):
+                    self.assertNotEqual(self.report('pair', rows)[0], 0)
 
     def test_complete_profiles_and_empty_reports(self):
         for profile in self.module.PROFILES:
