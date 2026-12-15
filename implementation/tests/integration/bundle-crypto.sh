@@ -161,6 +161,14 @@ run 'sign valid local provenance' cosign attest-blob "${sign_args[@]}" --type "$
   --predicate "$probe_dir/provenance-predicate.json" --bundle "$probe_dir/provenance.json" "$probe_dir/artifact.bin"
 run 'authenticate valid provenance' cosign verify-blob-attestation "${verify_args[@]}" --type "$provenance_type" --bundle "$probe_dir/provenance.json"
 run 'accept valid authenticated provenance contract' node scripts/verified-bundle-statement.mjs "$probe_dir/provenance.json" "sha256:$digest" "$provenance_type" https://github.com/example/bundle-probe aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+reject 'F07 predicate distinction: provenance cannot satisfy image signature' "invalid predicate type, expected $signature_type got $provenance_type" \
+  cosign verify-blob-attestation "${verify_args[@]}" --type "$signature_type" --bundle "$probe_dir/provenance.json"
+# Even a successfully authenticated bundle for this exact digest and signer
+# cannot satisfy the independent image signature predicate (GHSA-8984-84r5-8mvx).
+for kind in sbom provenance results; do
+  reject "authenticated $kind alone cannot replace the image signature" 'required digest and type' \
+    node scripts/verified-bundle-statement.mjs "$probe_dir/$kind.json" "sha256:$digest" "$signature_type" https://github.com/example/bundle-probe aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+done
 node --input-type=module - "$probe_dir/provenance-predicate.json" "$probe_dir/f10-predicate.json" <<'NODE'
 import fs from 'node:fs';
 import {fixturePredicate} from './scripts/provenance-scenario-evidence.mjs';

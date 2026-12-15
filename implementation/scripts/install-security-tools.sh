@@ -80,6 +80,40 @@ download() {
   fi
 }
 
+# Stream exactly one regular member to a fresh file. Never let archive paths,
+# hard links or symbolic links determine where the installer writes.
+extract_tool_member() {
+  local archive=$1 member=$2 output=$3 listing
+  [[ "$member" =~ ^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$ ]] || return 1
+  listing=$(LC_ALL=C tar --list --verbose --gzip --file "$archive" --no-recursion -- "$member") || return $?
+  [[ "$listing" == -* && "$listing" != *$'\n'* && "$listing" == *" $member" ]] || {
+    echo 'Expected exactly one regular archive member.' >&2; return 1;
+  }
+  (set -o noclobber; tar --extract --to-stdout --gzip --file "$archive" --no-recursion -- "$member" > "$output") || return $?
+  [[ -s "$output" && -f "$output" && ! -L "$output" ]]
+}
+
+# Verify the release on the integration runner before using the locked Helm
+# archive. Ordinary installs use the same SHA-256 without requiring GnuPG.
+verify_helm_release() {
+  local lock=$1 archive=$2 dir=$3 version signature sig_sha keys keys_sha fingerprint status
+  read -r version signature sig_sha keys keys_sha fingerprint < <(
+    jq -er '.tools.helm | [.version, (.verification |
+      .signature, .signatureSha256, .keySource, .keySha256, .fingerprint)] | @tsv' "$lock"
+  ) || return 1
+  [[ "$fingerprint" =~ ^[A-F0-9]{40}$ ]] || return 1
+  mkdir -m 700 -- "$dir" || return 1
+  download helm-signature "$version" "$signature" "$sig_sha" "$dir/release.asc" || return $?
+  download helm-keys "$version" "$keys" "$keys_sha" "$dir/KEYS" || return $?
+  local -a verify=(gpg --no-options --batch --no-autostart --homedir "$dir" --no-auto-key-retrieve)
+  "${verify[@]}" --import "$dir/KEYS" || return $?
+  status=$("${verify[@]}" --status-fd 1 --verify "$dir/release.asc" "$archive") || return $?
+  [[ "$(awk '$2=="VALIDSIG" {print $3}' <<< "$status")" == "$fingerprint" ]] || {
+    echo 'Unexpected Helm release signer.' >&2; return 1;
+  }
+  printf 'Verified Helm %s release signer %s\n' "$version" "$fingerprint"
+}
+
 install_security_tools() (
 set -euo pipefail
 entry_file=$(realpath -e -- "${BASH_SOURCE[0]}") || return 1
@@ -100,6 +134,7 @@ done
 jq -e '.schemaVersion == 1 and .platform == "linux/amd64" and (.tools | type == "object" and length > 0)' "$lock" >/dev/null || return 1
 work=$(mktemp -d) || return 1
 trap 'rm -rf -- "$work"' EXIT
+[[ ! -L "$prefix" && ! -L "$prefix/bin" ]] || return 1
 install -d "$prefix/bin" || return 1
 local install_download_deadline=$((SECONDS+300))
 jq -r '.tools | to_entries[] | [.key, .value.version, .value.url, .value.sha256, .value.archive, .value.member] | @tsv' "$lock" > "$work/tools.tsv" || return 1
@@ -114,14 +149,13 @@ while IFS=$'\t' read -r name version url checksum archive member; do
   case "$archive" in
     binary) binary="$target/download" ;;
     tar.gz)
-      [[ "$member" =~ ^[a-zA-Z0-9_-]+(/[a-zA-Z0-9_-]+)*$ ]] || { echo 'Invalid archive member.' >&2; exit 1; }
-      tar --extract --gzip --file "$target/download" --directory "$target" --no-same-owner "$member" || return $?
-      binary="$target/$member"
-      [[ -f "$binary" && ! -L "$binary" ]] || { echo 'The archive member must be a regular file.' >&2; exit 1; }
+      binary="$target/executable"
+      extract_tool_member "$target/download" "$member" "$binary" || return $?
       ;;
     *) echo "Unsupported download format: $archive" >&2; exit 1 ;;
   esac
-  install -m 0755 "$binary" "$prefix/bin/$name" || return $?
+  [[ ! -L "$prefix/bin/$name" ]] || return 1
+  install -T -m 0755 "$binary" "$prefix/bin/$name" || return $?
   printf 'Installed %s %s in %s/bin (SHA-256 verified).\n' "$name" "$version" "$prefix"
 done < "$work/tools.tsv"
 

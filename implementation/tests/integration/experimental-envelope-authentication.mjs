@@ -85,7 +85,7 @@ function inspectInputs(context) {
   requireValue(encode(bundle.dsseEnvelope).equals(selected), 'Local selection and canonical original disagree');
   const payload = Buffer.from(bundle.dsseEnvelope.payload, 'base64');
   const failPayload = syntheticFail(payload);
-  requireValue(JSON.parse(cosign(['version','--json'])).gitVersion === 'v3.1.4', 'Pinned Cosign required');
+  requireValue(JSON.parse(cosign(['version','--json'])).gitVersion === 'v3.1.6', 'Pinned Cosign required');
   if (!fs.existsSync(directory)) makeInputs(context, bundle, payload, failPayload, directory);
   const stat = fs.lstatSync(directory);
   requireValue(fs.realpathSync(directory) === directory && stat.isDirectory() && stat.uid === process.getuid()

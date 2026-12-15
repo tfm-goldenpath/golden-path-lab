@@ -202,10 +202,16 @@ jobs:
             read -r version url digest < <(jq -r --arg tool "$tool" '.tools[$tool] | [.version,.url,.sha256] | @tsv' implementation/tools.lock.json)
             download "$tool" "$version" "$url" "$digest" "$work/$tool.download"
           done
-          tar -xOzf "$work/helm.download" linux-amd64/helm > "$work/helm"
+          verify_helm_release implementation/tools.lock.json "$work/helm.download" "$work/gpg"
+          extract_tool_member "$work/helm.download" linux-amd64/helm "$work/helm"
           mv "$work/cosign.download" "$work/cosign"
           chmod 700 "$work"/{kind,kubectl,helm,cosign}
           export PATH="$work:$PATH"
+          helm_version=$(helm version --template '{{.Version}}')
+          cosign_version=$(cosign version --json | jq -er .gitVersion)
+          jq -e --arg helm "$helm_version" --arg cosign "$cosign_version" \
+            '.tools | ("v" + .helm.version == $helm and "v" + .cosign.version == $cosign)' implementation/tools.lock.json
+          echo "::notice title=Verified tools::Helm $helm_version GPG verified, Cosign $cosign_version"
           npm ci --prefix implementation/tooling --ignore-scripts --no-audit --no-fund
           bash implementation/tests/integration/experimental-controller-trial.sh 2>&1 | awk '
             /^INTEGRATION_ERROR:|^ERROR:|^Error:|^error:|^\{"(controller|release|schema)":/ {
