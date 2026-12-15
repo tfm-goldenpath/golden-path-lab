@@ -612,7 +612,7 @@ def interrupt_client(matrix, seconds, baseline):
     causes = ','.join(sorted({kind for kind, _ in changed})) or 'none'
     exact = (result.returncode == 124 and result.stderr == 'Client timed out waiting for apiserver'
              and current.one_failure_since(baseline) and not changed and 2 <= duration <= elapsed < seconds
-             and intact and endpoint_ready(matrix) and create_samples(matrix) == current)
+             and elapsed >= 4 and intact and endpoint_ready(matrix) and create_samples(matrix) == current)
     matrix.record('admission-client-interrupted', 'INTEGRATION_ERROR',
                   'INTEGRATION_ERROR' if result.returncode else 'ACCEPT',
                   'apiserver/interrupted-pod-create' if exact else 'unattributed',
@@ -651,16 +651,19 @@ def deadline_expired(matrix):
         # the next client. No previous call in this isolated trial was cancelled.
         baseline = create_samples(matrix)
         changed = baseline.changed_rejections(before)
+        duration = baseline.failed_seconds - before.failed_seconds
         counted = (baseline.one_failure_since(before) and len(changed) == 1
+                   and seconds - 0.3 <= duration <= elapsed
                    and next(iter(changed))[0] == 'calling_webhook_error'
                    and sum(before.rejections.values()) == before.failed
                    and sum(baseline.rejections.values()) == baseline.failed)
         exact = exact and counted
+        cause = 'context deadline exceeded' if exact else (short_diagnostic(result) if result.returncode else 'accepted')
         matrix.record('deadline-expired', 'INTEGRATION_ERROR', 'INTEGRATION_ERROR' if result.returncode else 'ACCEPT',
                       'apiserver/webhook-deadline' if result.returncode and exact else 'unattributed',
                       f'phase=registry-paused operation=Pod-CREATE-dry-run exit={result.returncode} '
-                      f'elapsedMs={round(elapsed * 1000)} deadlineSeconds={seconds} countedCallError={counted} '
-                      + ('cause=' + short_diagnostic(result) if result.returncode else 'cause=accepted'))
+                      f'elapsedMs={round(elapsed * 1000)} deadlineSeconds={seconds} webhookMs={round(duration * 1000)} '
+                      f'countedCallError={counted} cause={cause}')
         if exact:
             interrupt_client(matrix, seconds, baseline)
     after_restore(matrix, 'timeout-restored')

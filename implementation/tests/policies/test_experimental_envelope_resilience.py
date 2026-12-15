@@ -391,6 +391,7 @@ class ResilienceTests(unittest.TestCase):
                    '"https://webhook.gp-envelope-system.svc:443/validate?timeout=25s": context deadline exceeded')
         initial = sample(failed=3, seconds=0.1, calling=1)
         for last, expected in [(sample(), True), (initial, False), (sample(policy=3, calling=1), False),
+                               (sample(seconds=0.101), False), (sample(seconds=100), False),
                                (sample(calling=1), False), (sample(failed=6, calling=4), False)]:
             matrix = Mock(webhook='policy.sigstore.dev')
             matrix.get.return_value = {'items':[{'webhooks':[{'name':matrix.webhook, 'failurePolicy':'Fail',
