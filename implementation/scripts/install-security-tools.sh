@@ -114,6 +114,24 @@ verify_helm_release() {
   printf 'Verified Helm %s release signer %s\n' "$version" "$fingerprint"
 }
 
+# Use a caller-controlled tree. Check each component before traversing it,
+# including a link followed by a slash. Never collapse parent references.
+checked_install_path() {
+  local part path='' parts
+  [[ $1 == /* && $1 != *$'\n'* ]] || return 2
+  IFS=/ read -r -a parts <<< "$1"
+  for part in "${parts[@]}"; do
+    case "$part" in
+      ''|.) continue ;;
+      ..) return 2 ;;
+    esac
+    path+="/$part"
+    [[ ! -L "$path" ]] || return 2
+  done
+  [[ -n "$path" ]] || return 2
+  printf '%s\n' "$path"
+}
+
 install_security_tools() (
 set -euo pipefail
 entry_file=$(realpath -e -- "${BASH_SOURCE[0]}") || return 1
@@ -127,14 +145,14 @@ case ${1:-} in
   *) echo 'Usage: [PREFIX=/path] bash scripts/install-security-tools.sh [--with-platform-tools]' >&2; exit 2 ;;
 esac
 [[ "$(uname -s)/$(uname -m)" == Linux/x86_64 ]] || { echo 'Linux AMD64 is required.' >&2; exit 1; }
-[[ "$prefix" == /* && "$prefix" != / ]] || { echo 'PREFIX must be an absolute path other than /.' >&2; exit 2; }
+prefix=$(checked_install_path "$prefix") || { echo 'Unsafe PREFIX. Use an absolute non-root directory without symlinks or parent references.' >&2; exit 2; }
 for tool in curl jq sha256sum tar install; do
   command -v "$tool" >/dev/null || { echo "Missing required base tool $tool." >&2; exit 1; }
 done
 jq -e '.schemaVersion == 1 and .platform == "linux/amd64" and (.tools | type == "object" and length > 0)' "$lock" >/dev/null || return 1
 work=$(mktemp -d) || return 1
 trap 'rm -rf -- "$work"' EXIT
-[[ ! -L "$prefix" && ! -L "$prefix/bin" ]] || return 1
+[[ ! -L "$prefix/bin" ]] || return 1
 install -d "$prefix/bin" || return 1
 local install_download_deadline=$((SECONDS+300))
 jq -r '.tools | to_entries[] | [.key, .value.version, .value.url, .value.sha256, .value.archive, .value.member] | @tsv' "$lock" > "$work/tools.tsv" || return 1
@@ -162,17 +180,21 @@ done < "$work/tools.tsv"
 if [[ "$platform_tools" == 1 ]]; then
   source "$root/versions.env" || return $?
   download kind "$KIND_VERSION" "https://github.com/kubernetes-sigs/kind/releases/download/v${KIND_VERSION}/kind-linux-amd64" "$KIND_SHA256" "$work/kind" || return $?
-  install -m 0755 "$work/kind" "$prefix/bin/kind" || return $?
+  [[ ! -L "$prefix/bin/kind" ]] || return 1
+  install -T -m 0755 "$work/kind" "$prefix/bin/kind" || return $?
   download kubectl "$KUBERNETES_VERSION" "https://dl.k8s.io/release/v${KUBERNETES_VERSION}/bin/linux/amd64/kubectl" "$KUBECTL_SHA256" "$work/kubectl" || return $?
-  install -m 0755 "$work/kubectl" "$prefix/bin/kubectl" || return $?
+  [[ ! -L "$prefix/bin/kubectl" ]] || return 1
+  install -T -m 0755 "$work/kubectl" "$prefix/bin/kubectl" || return $?
   if [[ "$prefix" == /usr/local ]]; then
     plugin_dir=/usr/local/lib/docker/cli-plugins
   else
     plugin_dir="${DOCKER_CONFIG:-$HOME/.docker}/cli-plugins"
   fi
+  plugin_dir=$(checked_install_path "$plugin_dir") || return 2
   install -d "$plugin_dir" || return $?
   download buildx "$BUILDX_VERSION" "https://github.com/docker/buildx/releases/download/v${BUILDX_VERSION}/buildx-v${BUILDX_VERSION}.linux-amd64" "$BUILDX_SHA256" "$work/buildx" || return $?
-  install -m 0755 "$work/buildx" "$plugin_dir/docker-buildx" || return $?
+  [[ ! -L "$plugin_dir/docker-buildx" ]] || return 1
+  install -T -m 0755 "$work/buildx" "$plugin_dir/docker-buildx" || return $?
   printf 'Installed kind %s, kubectl %s and Buildx %s from versions.env.\n' "$KIND_VERSION" "$KUBERNETES_VERSION" "$BUILDX_VERSION"
 fi
 printf 'Tools ready. Ensure that %s/bin is on PATH.\n' "$prefix"
