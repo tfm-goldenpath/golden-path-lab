@@ -114,6 +114,27 @@ spec = importlib.util.spec_from_file_location('java_quality_runner', ROOT/'src/j
 Q = importlib.util.module_from_spec(spec);spec.loader.exec_module(Q)
 
 class Lifecycle(unittest.TestCase):
+    def test_quality_maven_resolution_preserves_primary_error_and_retires_log(self):
+        with tempfile.TemporaryDirectory() as d:
+            parent=Path(d); work=parent/'work'; work.mkdir()
+            opened=[]
+            def execute(work, out, *args, observation):
+                with (out/'unit-tests.log').open('w+b') as log:
+                    log.write(b'[ERROR] Could not transfer artifact org.junit.jupiter:junit-jupiter:jar:1 '
+                              b'from/to central (https://PRIVATE/): HTTP Status: 502\n')
+                    opened.append(os.dup(log.fileno()))
+                observation.update(logFd=opened[-1], category='unknown', allowProcessDiagnostic=True)
+                return 1,1,2,True,[('execution',ValueError('primary failure'))]
+            with patch.object(Q.J,'capacity'),patch.object(Q,'recheck'),patch.object(Q.J,'execute',side_effect=execute), \
+                    patch.object(Q.J,'collect'),self.assertRaises(Q.PhaseError) as caught:
+                Q.phase(work,parent/'compile',['mvn',*Q.J.MAVEN_ARGS,'test-compile'],{'config':CONFIG},parent)
+            self.assertEqual(str(caught.exception.primary),'primary failure')
+            note,=caught.exception.primary.__notes__
+            self.assertIn('"httpStatus": 502',note)
+            self.assertNotIn('PRIVATE',note)
+            with self.assertRaises(OSError):
+                os.fstat(opened[-1])
+
     def test_exit_collection_cleanup_errors_never_pass(self):
         with tempfile.TemporaryDirectory() as d:
             parent=Path(d);work=parent/'work';work.mkdir()

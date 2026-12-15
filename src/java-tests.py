@@ -22,6 +22,13 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 PIN = json.loads((ROOT/'java-toolchain.json').read_text())
+# Resolver 2.0.24 ApacheTransporter. Only retry individual transfers inside the
+# existing producer deadline. An excessive Retry-After stops that request.
+MAVEN_ARGS = ('-B', '-ntp', '--strict-checksums', '-Dmaven.repo.local=/work/repository',
+              '-Daether.transport.http.retryHandler.count=2', '-Daether.transport.http.retryHandler.interval=2000',
+              '-Daether.transport.http.retryHandler.intervalMax=10000',
+              '-Daether.transport.http.retryHandler.serviceUnavailable=429,502,503,504',
+              '-Daether.transport.http.connectTimeout=15000', '-Daether.transport.http.requestTimeout=60000')
 spec = importlib.util.spec_from_file_location('reports', ROOT/'java-test-reports.py')
 reports = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reports)
@@ -520,7 +527,7 @@ def run(service, output, *, actions_annotation=False):
             (work/'.started').touch()
             started = (work/'.started').stat().st_mtime_ns
             status, _, _, retired, execution_errors = execute(work, output,
-                ['mvn', '-B', '-ntp', '--strict-checksums', '-Dmaven.repo.local=/work/repository', 'verify'],
+                ['mvn', *MAVEN_ARGS, 'verify'],
                 observation=observed)
             errors.extend(execution_errors)
         except BaseException as error:

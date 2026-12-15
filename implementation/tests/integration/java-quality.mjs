@@ -48,6 +48,9 @@ for(const [name,expected] of [['pass','PASS'],['threshold','FAIL'],['assertion',
   function inspect(dir) {for(const entry of fs.readdirSync(dir,{withFileTypes:true})) {const p=path.join(dir,entry.name);if(entry.isDirectory()) inspect(p);else if(fs.readFileSync(p).includes('HARMLESS_EXTERNAL_JAVA_QUALITY_SENTINEL')) throw new Error('External sentinel was retained');}}
   inspect(output);
  }
+ // A Maven acquisition error must never satisfy a negative quality fixture.
+ const acquisition=result.diagnostics.find(message=>message.startsWith('Maven resolution '));
+ if(acquisition) throw new Error(name+': '+acquisition);
  if(result.status!==expected||run.status!=={PASS:0,FAIL:1,ERROR:2}[expected]) throw new Error(name+': '+JSON.stringify(result));
  if(name==='unexercised'&&!fs.readFileSync(path.join(output,'report/java-quality-files/report/jacoco.xml'),'utf8').includes('trial/Never')) throw new Error('Unexercised class omitted');
  console.log(JSON.stringify(record));

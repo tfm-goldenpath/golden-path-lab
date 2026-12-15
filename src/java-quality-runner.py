@@ -74,8 +74,10 @@ def phase(work, out, argv, request, tool_dir):
     write(out/'command.json', {'argv':argv,'limits':request['config']['limits']})
     write(out/'java-test-work.json', {'path':str(work),'device':work.stat().st_dev,'inode':work.stat().st_ino})
     identity=work.lstat()
+    observed = {}
     status, start, end, retired, errors = J.execute(work,out,argv,request['config']['limits'],
-                                                  ((tool_dir,'/quality-tools'),), '/work')
+                                                  ((tool_dir,'/quality-tools'),), '/work',
+                                                  observation=observed if argv[0] == 'mvn' else None)
     collected = False
     if retired:
         try: write(out/'exit.json', {'exitCode':status,'startedNs':start,'finishedNs':end})
@@ -85,6 +87,22 @@ def phase(work, out, argv, request, tool_dir):
             if not stat.S_ISDIR(now.st_mode) or (now.st_dev,now.st_ino)!=(identity.st_dev,identity.st_ino): raise ValueError('Work identity changed before collection')
             J.collect(work,out,quality_limit=request['config']['limits']['maxOutputBytes']); collected=True
         except BaseException as e: errors.append(('collection',e))
+    if 'logFd' in observed:
+        # A diagnostic may supplement a failed phase only after safe collection.
+        # Never change the primary failure or classify quality from log text.
+        try:
+            if (retired and collected and errors and observed.get('allowProcessDiagnostic')
+                    and observed.get('category') == 'unknown'):
+                report = J.reports.process_diagnostic([], start, J.checked_log(out, observed))
+                if report['category'] == 'dependency-resolution':
+                    fields = J.reports.project_resolution(report['diagnostic'])
+                    if fields:
+                        errors[0][1].add_note('Maven resolution ' + json.dumps(fields))
+        except Exception:
+            errors[0][1].add_note('Maven resolution diagnostic unavailable')
+        finally:
+            try: os.close(observed['logFd'])
+            except OSError as error: errors.append(('cleanup', error))
     if errors:
         diagnostics=[{'stage':s,'type':type(e).__name__,'message':str(e)} for s,e in errors]
         try: write(out/'errors.json', diagnostics)
@@ -128,7 +146,7 @@ def run(request):
               'effectiveSha256':digest(effective),'implementationSha256':digest((ROOT/'java-quality-contract.py').read_bytes()),
               'agent':PIN['artifacts']['jacocoagent.jar'],'runId':request['runId']})
         (work/'service/pom.xml').write_bytes(effective)
-        mvn=['mvn','-f','/work/service/pom.xml','-B','-ntp','--strict-checksums','-Dmaven.repo.local=/work/repository']
+        mvn=['mvn','-f','/work/service/pom.xml',*J.MAVEN_ARGS]
         phase(work,out/'compile',mvn+['test-compile'],request,tool_dir)
         before=inventory(out/'compile')
         if any(n.startswith('service/target/surefire-reports/') or n=='service/target/jacoco.exec' for n in before):

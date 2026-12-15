@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 ENGINE = HERE.parents[2]
 ORIGIN = 'https://github.com/tfm-goldenpath/golden-path-lab'
 contract = runpy.run_path(str(HERE / 'experimental-envelope-observations.py'))
+project_resolution = runpy.run_path(str(ENGINE / 'src/java-test-reports.py'))['project_resolution']
 Observations = contract['Observations']
 PROFILES = ('fixed', 'node', 'java', 'pair', 'f13', 'retirement', 'kyverno')
 
@@ -181,7 +182,7 @@ def java_test_observation(line):
     if not prefix or len(line) > 2048:
         return None
     try:
-        data = json.loads(line[prefix.end():])
+        data = json.loads(line[prefix.end():], object_pairs_hook=contract['unique_fields'])
     except (ValueError, RecursionError):
         return None
     if not isinstance(data, dict) or data.get('phase') not in (
@@ -215,6 +216,8 @@ def java_test_observation(line):
                 signals[key] = detail[key]
         if type(detail.get('truncated')) is bool:
             signals['truncated'] = detail['truncated']
+        if item['phase'] == 'download' and item['category'] == 'dependency-resolution':
+            signals.update(project_resolution(detail))
         if signals:
             item['diagnostic'] = signals
     return prefix[1], item

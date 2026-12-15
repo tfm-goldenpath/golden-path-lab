@@ -448,6 +448,22 @@ class NoticeTests(unittest.TestCase):
                      'Java test diagnostic '+json.dumps({**data, 'padding':'x'*2048})):
             self.assertIsNone(module.java_test_observation(line))
 
+    def test_resolution_projection_rejects_untrusted_aliases_and_contradictions(self):
+        project = m.module('java_projection', m.HERE / 'experimental-envelope-profile.py').java_test_observation
+        prefix = 'Java test diagnostic '
+        detail = dict(resolutionScope='plugin', component='maven-clean-plugin', failureKind='http-server-error',
+                      httpStatus=503)
+        value = dict(phase='download', category='dependency-resolution', diagnostic=detail)
+        self.assertEqual(project(prefix+json.dumps(value))[1], value)
+        for bad in (dict(component='::error::PRIVATE'), dict(component=['maven-clean-plugin']),
+                    dict(resolutionScope='PRIVATE'), dict(failureKind='PRIVATE'), dict(httpStatus=404),
+                    dict(httpStatus=True), dict(httpStatus=503.0), dict(failureKind='read-timeout')):
+            with self.subTest(bad=bad):
+                projected = project(prefix+json.dumps(dict(value, diagnostic={**detail,**bad})))[1]
+                self.assertNotIn('diagnostic', projected)
+        duplicate = json.dumps(value).replace('"httpStatus":', '"httpStatus": 502, "httpStatus":')
+        self.assertIsNone(project(prefix+duplicate))
+
     def test_f13_diagnostics_do_not_infer_completion_or_mix_candidates(self):
         import tempfile
         module = m.module('profile_f13_ci', m.HERE / 'experimental-envelope-profile.py')
@@ -475,8 +491,10 @@ class NoticeTests(unittest.TestCase):
         # Execute the workflow's actual capture filter, including its limit for incidental messages.
         workflow = (m.ROOT / '.github/workflows/experimental-envelope.yml').read_text()
         capture = workflow.split("""awk -v note="$note" -v profile="$profile" '""", 1)[1].split("' || result=$?", 1)[0]
+        fields = dict(surefire='missing', log='examined', resolutionScope='plugin', component='maven-surefire-plugin',
+                      failureKind='http-rate-limit', httpStatus=429)
         diagnostic = {'phase':'download','category':'dependency-resolution', 'reason':'::error::PRIVATE',
-                      'diagnostic':{'surefire':'missing', 'log':'examined','coordinate':'org.example:PRIVATE:1'}}
+                      'diagnostic':{**fields, 'coordinate':'org.example:PRIVATE:1'}}
         summary = {**diagnostic, 'processExitCode':1, 'commandExitCode':1, 'cleanup':'complete',
                    'temporaries':'retired', 'collection':'complete'}
         lifecycle = {'schema':'evidence-lifecycle-summary/v1', 'functionalExitStatus':1, 'cleanupStatus':0, 'retained':False}
@@ -499,7 +517,7 @@ class NoticeTests(unittest.TestCase):
         published = [json.loads(line.split('java::')[1]) for line in notices]
         tests = next(r['observations'] for r in published if r['section'] == 'javaTests')
         self.assertEqual(tests['diagnostic'], {'phase':'download','category':'dependency-resolution',
-                                               'diagnostic':{'surefire':'missing','log':'examined'}})
+                                               'diagnostic':fields})
         self.assertEqual(tests['summary'], {**tests['diagnostic'], 'processExitCode':1, 'commandExitCode':1,
                                             'cleanup':'complete', 'temporaries':'retired','collection':'complete'})
         self.assertEqual(next(r for r in published if r['section']=='outcome')['evidence-lifecycle-summary'], lifecycle)

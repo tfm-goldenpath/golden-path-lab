@@ -140,6 +140,91 @@ class Reports(unittest.TestCase):
                 for marker in ('SECRET', 'PRIVATE', '::error::', 'https://', 'Authorization'):
                     self.assertNotIn(marker, serialized)
 
+    def test_reviewed_maven_aliases_and_acquisition_limits(self):
+        project = R.ET.parse(ROOT/'templates/java-http/service/pom.xml')
+        self.assertEqual(set(R.COMPONENTS), {
+            entry.findtext('{*}groupId')+':'+entry.findtext('{*}artifactId')
+            for kind in ('dependency','plugin') for entry in project.findall('.//{*}'+kind)})
+        self.assertEqual(J.MAVEN_ARGS, ('-B', '-ntp', '--strict-checksums', '-Dmaven.repo.local=/work/repository',
+            '-Daether.transport.http.retryHandler.count=2', '-Daether.transport.http.retryHandler.interval=2000',
+            '-Daether.transport.http.retryHandler.intervalMax=10000',
+            '-Daether.transport.http.retryHandler.serviceUnavailable=429,502,503,504',
+            '-Daether.transport.http.connectTimeout=15000', '-Daether.transport.http.requestTimeout=60000'))
+
+    def test_resolver_transport_symptoms_and_allowlisted_plugin(self):
+        plugin = 'org.apache.maven.plugins:maven-surefire-plugin'
+        log = (f'[ERROR] Plugin {plugin}:PRIVATE or one of its dependencies could not be resolved:\n'
+               f'[ERROR] \tThe following artifacts could not be resolved: {plugin}:pom:PRIVATE (absent): '
+               f'Could not transfer artifact {plugin}:pom:PRIVATE from/to central (https://user:SECRET@host/): ')
+        for status, kind in [(429,'http-rate-limit'), (502,'http-server-error'), (503,'http-server-error'),
+                             (504,'http-server-error'), (401,'http-access-denied'), (403,'http-access-denied'),
+                             (404,'http-not-found')]:
+            with self.subTest(status=status):
+                result = self.diagnose((log+f'HTTP Status: {status}\nRetry-After: 2\n').encode())
+                self.assertEqual(result['category'], 'dependency-resolution')
+                self.assertEqual(result['diagnostic'], dict(surefire='missing', log='examined', truncated=False,
+                    resolutionScope='plugin', component='maven-surefire-plugin', failureKind=kind, httpStatus=status))
+                self.assertNotRegex(json.dumps(result), 'PRIVATE|SECRET|https:|org.apache|Retry-After')
+
+    def test_dependency_symptoms_are_never_raw_diagnostics(self):
+        line = ('[ERROR] Could not transfer artifact org.junit.jupiter:junit-jupiter:jar:SECRET '
+                'from/to central (https://PRIVATE/): ')
+        for reason, kind in [
+                ('java.net.UnknownHostException: PRIVATE', 'dns-resolution'),
+                ('PRIVATE: Temporary failure in name resolution', 'dns-resolution'),
+                ('Connect to PRIVATE failed: Connect timed out', 'connection-timeout'),
+                ('Read timed out', 'read-timeout'), ('Connection reset', 'connection-reset'),
+                ('Connection refused', 'connection-refused'),
+                ('PKIX path building failed: PRIVATE', 'tls-validation'),
+                ('Checksum validation failed, expected SECRET but got PRIVATE', 'checksum-mismatch'),
+                ('Checksum validation failed, no checksums available', 'missing-checksum'),
+                ('unexpected response ::error::PRIVATE 503', 'unknown')]:
+            with self.subTest(kind=kind):
+                result = self.diagnose((line+reason+'\n').encode())
+                fields = result['diagnostic']
+                self.assertEqual((fields['resolutionScope'],fields['component'],fields['failureKind']),
+                                 ('dependency','junit-jupiter',kind))
+                self.assertNotIn('httpStatus',fields)
+                self.assertNotRegex(json.dumps(result), 'SECRET|PRIVATE|::error|https:|org.junit')
+
+    def test_resolution_context_and_untrusted_coordinates(self):
+        transfer = 'Could not transfer artifact unreviewed:PRIVATE:pom:1 from/to r (https://SECRET/): HTTP Status: 503'
+        for text, scope in [
+                ('[FATAL] Non-resolvable parent POM for PRIVATE: '+transfer, 'parent-pom'),
+                ('[ERROR] Non-resolvable import POM: '+transfer, 'imported-pom'),
+                ('[ERROR] Could not transfer metadata PRIVATE from/to x (https://SECRET/): HTTP Status: 503', 'metadata'),
+                ('[ERROR] Plugin org.apache.maven.plugins:maven-clean-plugin:1 or one of its dependencies '
+                 'could not be resolved:\n[ERROR] \t'+transfer, 'transitive-dependency'),
+                ('[ERROR] '+transfer.replace('unreviewed:PRIVATE','other:maven-clean-plugin'), 'unknown')]:
+            with self.subTest(scope=scope):
+                fields = self.diagnose((text+'\n').encode())['diagnostic']
+                self.assertEqual((fields['resolutionScope'],fields['component'],fields['httpStatus']),
+                                 (scope,'unknown',503))
+        for text,kind in [('[ERROR] Could not find artifact SECRET in central', 'unresolved-artifact'),
+                          ('[ERROR] Could not parse metadata SECRET', 'invalid-metadata')]:
+            fields = self.diagnose((text+'\n').encode())['diagnostic']
+            self.assertEqual(fields['failureKind'],kind)
+            self.assertNotIn('httpStatus',fields)
+
+    def test_uncertain_transfers_do_not_establish_an_http_status(self):
+        transfer = b'[ERROR] Could not transfer artifact org.junit.jupiter:junit-jupiter:jar:1 from/to r (https://x/): '
+        status = transfer+b'HTTP Status: 503'
+        for raw in (status, status+b'0\n', status+b' and HTTP Status: 502\n', status+b'\xff\n',
+                    status+b' -> '+transfer+b'Read timed out\n',
+                    status+b'\n[ERROR] Could not transfer artifact incomplete\n',
+                    status.replace(b'org.junit.jupiter:junit-jupiter:jar:1', b'incomplete')+b'\n',
+                    status+b', reason phrase: PKIX path building failed\n',
+                    b'[ERROR] Plugin org.apache.maven.plugins:maven-clean-plugin:1 or one of its dependencies '
+                    b'could not be resolved:\n'+status+b'\n',
+                    status+b'\n'+transfer+b'Read timed out\n', status+b'\n'+transfer+b'HTTP Status: 404\n',
+                    transfer+b'Cookie: PRIVATE HTTP Status: 429\n', transfer+b'HTTP Status: 999\n',
+                    transfer+b'::error::status code: 503\n', status+b'\x1b]8;secret\n',
+                    status+b'\n[ERROR] COMPILATION ERROR :\n'):
+            with self.subTest(raw=raw):
+                fields = self.diagnose(raw)['diagnostic']
+                self.assertNotIn('httpStatus',fields)
+                self.assertEqual(fields.get('failureKind','unknown'),'unknown')
+
     def test_log_window_excludes_older_signals_and_special_files(self):
         signal = b'[ERROR] COMPILATION ERROR :\n'
         for padding in [b'x' * 8192, b'x\n' * 41]:
@@ -262,6 +347,8 @@ class Execution(unittest.TestCase):
                     self.assertEqual(create[create.index('--workdir')+1], '/work/service')
                     self.assertEqual(create[create.index('--memory')+1], '1g')
                     self.assertEqual(create[create.index('--cpus')+1], '2')
+                    self.assertEqual(create[create.index('--entrypoint')+1:],
+                                     ('mvn', J.PIN['builderImage'], *J.MAVEN_ARGS, 'verify'))
                     self.assertNotIn('docker.sock', str(create))
                     mount=create[create.index('--mount')+1]
                     work=Path(mount.split('src=')[1].split(',dst=')[0])
@@ -751,6 +838,21 @@ class RunnerDiagnostics(unittest.TestCase):
         self.assertNotIn('revision', summary)
         self.assertNotIn('ciRunId', summary)
         self.assertNotIn('ciRunAttempt', summary)
+
+    def test_resolution_summary_and_annotation_agree_after_retirement(self):
+        self.failing_process()
+        def produce():
+            with (self.out/'unit-tests.log').open('ab') as log:
+                log.write(b'[ERROR] Could not transfer artifact org.junit.jupiter:junit-jupiter:pom:SECRET '
+                          b'from/to central (https://PRIVATE/): status code: 503, reason phrase: unavailable\n')
+        self.produce = produce
+        with patch.dict(os.environ, {'GITHUB_ACTIONS':'true'}):
+            code, summary, stdout, stderr = self.invoke()
+        self.assertEqual((code, summary['cleanup'], summary['temporaries']), (1,'complete','retired'))
+        self.assertEqual(summary['diagnostic']['httpStatus'],503)
+        notice = json.loads(stdout.split('::error title=Java test summary::')[1])
+        self.assertEqual(notice['diagnostic'], summary['diagnostic'])
+        self.assertNotRegex(stdout+stderr, 'SECRET|PRIVATE|https:|org.junit')
 
     def test_api_negative_is_not_an_actions_error_annotation(self):
         self.failing_process()
