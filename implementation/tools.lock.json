@@ -33,33 +33,37 @@
       }
     },
     "cosign": {
-      "version": "3.1.4",
-      "url": "https://github.com/sigstore/cosign/releases/download/v3.1.4/cosign-linux-amd64",
-      "sha256": "424e2c97d0b45fd7a6b608a87f090f35633f4c23ece5f092d48bba11aaf4bbfa",
+      "version": "3.1.6",
+      "verifiedAt": "2026-12-15",
+      "url": "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64",
+      "sha256": "318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6",
       "archive": "binary",
       "member": "cosign",
-      "release": "https://github.com/sigstore/cosign/releases/tag/v3.1.4",
-      "checksumSource": "https://github.com/sigstore/cosign/releases/download/v3.1.4/cosign_checksums.txt",
+      "release": "https://github.com/sigstore/cosign/releases/tag/v3.1.6",
+      "checksumSource": "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign_checksums.txt",
       "verification": {
         "method": "cosign verify-blob",
-        "bundle": "https://github.com/sigstore/cosign/releases/download/v3.1.4/cosign-linux-amd64.sigstore.json",
+        "bundle": "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64.sigstore.json",
         "issuer": "https://accounts.google.com",
         "identity": "keyless@projectsigstore.iam.gserviceaccount.com"
       }
     },
     "helm": {
-      "version": "4.3.1",
-      "url": "https://get.helm.sh/helm-v4.3.1-linux-amd64.tar.gz",
-      "sha256": "0403a88ae20913d11b10a2467b50087721fea7581736da6b9d3992f5357fe54b",
+      "version": "4.3.3",
+      "verifiedAt": "2026-12-15",
+      "url": "https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz",
+      "sha256": "6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656",
       "archive": "tar.gz",
       "member": "linux-amd64/helm",
-      "release": "https://github.com/helm/helm/releases/tag/v4.3.1",
-      "checksumSource": "https://get.helm.sh/helm-v4.3.1-linux-amd64.tar.gz.sha256sum",
+      "release": "https://github.com/helm/helm/releases/tag/v4.3.3",
+      "checksumSource": "https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz.sha256sum",
       "verification": {
         "method": "gpg --verify",
-        "signature": "https://github.com/helm/helm/releases/download/v4.3.1/helm-v4.3.1-linux-amd64.tar.gz.asc",
-        "keySource": "https://keybase.io/r6by/pgp_keys.asc",
-        "fingerprint": "208DD36ED5BB3745A16743A4C7C6FBB5B91C1155"
+        "signature": "https://github.com/helm/helm/releases/download/v4.3.3/helm-v4.3.3-linux-amd64.tar.gz.asc",
+        "signatureSha256": "b02c86ecc30315594c8a18e6fdf535952f929818a4512b36b8fd3ef3106a2c1a",
+        "keySource": "https://raw.githubusercontent.com/helm/helm/v4.3.3/KEYS",
+        "keySha256": "5de12e8dca75f8a72d1ad4e9a05a6f9de0356ee520bf0bd703bd2d37a536e85b",
+        "fingerprint": "BF888333D96A1C18E2682AAED79D67C9EC016739"
       }
     },
     "act": {
@@ -159,9 +163,9 @@
       "imageSignaturePredicate": "https://sigstore.dev/cosign/sign/v1",
       "localSigningServices": "none; explicit development key and empty signing/trusted-root configuration",
       "hostedTrust": "Exact GitHub workflow identity, issuer and transparency verified with authenticated Sigstore trust material.",
-      "admission": "Kyverno 1.19.2 ClusterPolicy SigstoreBundle remains active. CEL capability reassessment permits official admission representations subject to demonstrated authentication and authorization; bundles remain canonical for generation, CI and custody. Classic retrieval alone is no longer a blocker. Official 1.19.2 CEL is blocked by order-dependent authenticated-payload selection, reproduced in CLI and admission; active policies remain unchanged. Embedded Cosign is 3.1.2; CLI is 3.1.4. See docs/EN/maintainers/kyverno-cel-migration.md.",
+      "admission": "Kyverno 1.19.2 ClusterPolicy SigstoreBundle remains active. CEL capability reassessment permits official admission representations subject to demonstrated authentication and authorization; bundles remain canonical for generation, CI and custody. Classic retrieval alone is no longer a blocker. Official 1.19.2 CEL is blocked by order-dependent authenticated-payload selection, reproduced in CLI and admission; active policies remain unchanged. Embedded Cosign is 3.1.2; CLI is 3.1.6. See docs/EN/maintainers/kyverno-cel-migration.md.",
       "validation": "Migration candidate: record local and hosted acceptance separately before campaign freeze.",
-      "source": "https://github.com/sigstore/cosign/blob/v3.1.4/cmd/cosign/cli/options/sign.go"
+      "source": "https://github.com/sigstore/cosign/blob/v3.1.6/cmd/cosign/cli/options/sign.go"
     }
   }
 }

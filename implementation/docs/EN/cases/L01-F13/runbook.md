@@ -172,7 +172,7 @@ The temporary cluster authorizes the exact workflow identity for the selected br
 
 ### Bundle compatibility and acceptance
 
-This branch uses the candidate bundle profile described in the [migration guide](../../cosign-bundle-migration.md), with Cosign 3.1.4 and Kyverno 1.19.2. See the [maintenance validation and pending hosted check](../../../../../docs/EN/maintainers/security-toolchain-refresh-validation.md). All image evidence rules use `SigstoreBundle`; `tfm-signature` independently requires `https://sigstore.dev/cosign/sign/v1`. The active path does not complete classic certificate-chain annotations or silently retry classic verification.
+This branch uses the candidate bundle profile described in the [migration guide](../../cosign-bundle-migration.md), with Cosign 3.1.6 and Kyverno 1.19.2. See the [maintenance validation and pending hosted check](../../../../../docs/EN/maintainers/security-toolchain-refresh-validation.md). All image evidence rules use `SigstoreBundle`; `tfm-signature` independently requires `https://sigstore.dev/cosign/sign/v1`. The active path does not complete classic certificate-chain annotations or silently retry classic verification.
 
 Lane A uses `local-signing-config.json` without public signing/log services and `local-trusted-root.json` without hosted CA/log material; the development public key supplies trust. Only A permits no-log/no-SCT verification and isolated HTTP registry access. Lane B retains authenticated `sigstore-trusted-root.json`, exact GitHub identity and issuer, certificate trust and required transparency/timestamp checks. Do not copy A's exceptions into B to obtain a successful run.
 

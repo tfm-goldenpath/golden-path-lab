@@ -1,10 +1,12 @@
 """Admission diagnostic and receipt oracles, independent of a container runtime."""
+import copy
 import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from contextlib import redirect_stdout
 import io
 
@@ -16,6 +18,156 @@ spec.loader.exec_module(m)
 
 def result(text, status=1):
     return subprocess.CompletedProcess(['kubectl'],status,'',text)
+
+
+class WorkloadIdentityTests(unittest.TestCase):
+    def setUp(self):
+        work = tempfile.TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        self.matrix = object.__new__(m.Matrix)
+        self.matrix.state = Path(work.name)
+        self.matrix.image = 'fixture@sha256:' + '1'*64
+        self.matrix.rows, self.matrix.identity = {}, {}
+        self.replacement = 'fixture@sha256:' + '2'*64
+        self.valid = dict(serviceAccountName='default', automountServiceAccountToken=False)
+        self.invalid = [dict(self.valid, serviceAccountName='deployer'), dict(automountServiceAccountToken=False),
+                        dict(serviceAccountName='default')]
+        self.invalid.extend(dict(self.valid, automountServiceAccountToken=v) for v in (True, None, 0, 'false'))
+
+    def revision(self, image):
+        def owner(kind, name):
+            return dict(apiVersion='apps/v1', controller=True, kind=kind, name=name, uid=name)
+        spec = dict(replicas=3, template=dict(spec=dict(containers=[dict(name='quotes-node', image=image)])))
+        deployment = dict(metadata=dict(uid='quotes-node', generation=2), spec=spec)
+        rs = dict(metadata=dict(uid='rs', ownerReferences=[owner('Deployment', 'quotes-node')]), spec=spec)
+        pods = [dict(metadata=dict(name=name, uid=name, ownerReferences=[owner('ReplicaSet', 'rs')]),
+                     spec=self.valid.copy()) for name in ('p1','p2','p3')]
+        return deployment, rs, pods
+
+    def test_baseline_requires_default_account_and_explicit_boolean_false(self):
+        deployment, rs, pods = self.revision(self.matrix.image)
+        receipt = dict(toImage=self.matrix.image, status='PASS', pods=[p['metadata'] for p in pods])
+        steps = {step:dict(image=self.matrix.image, status='PASS') for step in ('deploy','rollout','deployedDigest','http')}
+        for invalid in self.invalid:
+            with self.subTest(invalid=invalid), redirect_stdout(io.StringIO()):
+                self.matrix.rows = {}
+                pods[1]['spec'] = invalid
+                self.matrix.file = Mock(side_effect=[steps, receipt])
+                self.matrix.get = Mock(side_effect=[deployment, pods[0], rs, pods[1], rs, pods[2], rs])
+                with self.assertRaisesRegex(ValueError, 'service account'):
+                    self.matrix.baseline()
+                self.assertFalse(self.matrix.rows['generated-pods']['matched'])
+
+    def test_l01_checks_every_active_pod_in_both_revisions(self):
+        for image in (self.matrix.image, self.replacement):
+            deployment, rs, pods = self.revision(image)
+            verified = dict(pods=[p['metadata'] for p in pods])
+            pods.append(dict(metadata=dict(deletionTimestamp='2026-01-01T00:00:00Z'), spec={}))
+            rollout = subprocess.CompletedProcess([], 0, json.dumps(verified), '')
+            with self.subTest(image=image), patch.object(m.subprocess, 'run', return_value=rollout):
+                self.matrix.get = Mock(side_effect=[deployment, dict(items=pods), rs, rs, rs])
+                self.assertEqual(set(m.live_revision(self.matrix, image)['pods']), {'p1','p2','p3'})
+                for bad in self.invalid:
+                    pods[1]['spec'] = bad
+                    self.matrix.get = Mock(side_effect=[deployment, dict(items=pods), rs, rs, rs])
+                    with self.subTest(invalid=bad), self.assertRaisesRegex(ValueError, 'service account'):
+                        m.live_revision(self.matrix, image)
+
+    def observe(self, stage, changed_after=None, mutate=None):
+        # Synthetic API snapshots, real rollout validator. A mutation after
+        # UPDATE disappears as soon as the second request is sent.
+        image = self.matrix.image if stage == 'initial' else self.replacement
+        deployment, rs, pods = self.revision(image)
+        generation = 1 if stage == 'initial' else 2
+        deployment['metadata'].update(name='quotes-node', namespace=m.NAMESPACE, generation=generation)
+        deployment['status'] = dict(observedGeneration=generation, replicas=3, updatedReplicas=3,
+                                    readyReplicas=3, availableReplicas=3)
+        for pod in pods:
+            pod['metadata'].update(namespace=m.NAMESPACE, labels=dict(app='quotes-node'))
+            pod['spec']['containers'] = [dict(name='quotes-node', image=image)]
+            pod['status'] = dict(phase='Running', conditions=[dict(type='Ready', status='True')],
+                                 containerStatuses=[dict(name='quotes-node', ready=True, imageID=image,
+                                                         state=dict(running={}))])
+        live = dict(deployment=deployment, replicaset=rs, pods=dict(items=pods))
+        damaged = copy.deepcopy(live)
+        if mutate:
+            mutate(damaged)
+        self.samples = []
+
+        def read(resource, *args):
+            step = self.matrix.k.call_count
+            if resource == 'deployment':
+                self.samples.append(step)
+            return (damaged if step == changed_after else live)[resource]
+
+        def denial(name):
+            return result(f"ValidatingAdmissionPolicy '{name}' with binding '{name}' denied request: IMAGE_REPOSITORY: unprepared")
+
+        self.matrix.rows = {}
+        self.matrix.k = Mock(side_effect=[denial('gp-envelope-deployments'), denial('gp-envelope-pods')])
+        self.matrix.get = read
+        self.matrix.verify_policy = Mock()
+        self.matrix.template = deployment
+        files = {'envelope-publication.json':dict(replacement=dict(image=self.replacement)),
+                 'deployed-image.json':dict(toImage=image, status='PASS', pods=[p['metadata'] for p in pods]),
+                 'deployment.json':deployment,
+                 'pair-initial.json':dict(deployment='quotes-node', generation=1, replicasets=['old'], pods=['old-pod'],
+                                          spec=self.revision(self.matrix.image)[0]['spec'])}
+        self.matrix.file = files.__getitem__
+        with tempfile.TemporaryDirectory(dir=self.matrix.state) as state, patch.object(self.matrix, 'state', Path(state)), \
+                patch.object(m, 'Matrix', return_value=self.matrix), patch.object(m, 'pair_receipt', return_value={}), \
+                redirect_stdout(io.StringIO()):
+            (Path(state)/'admission.log').write_text('deployment.apps/quotes-node created\n')
+            m.observe_pair(stage)
+
+    def test_l01_samples_the_same_revision_after_each_rejection(self):
+        for stage in ('initial', 'replacement'):
+            with self.subTest(stage=stage):
+                self.observe(stage)
+                self.assertEqual(self.samples, [0, 1, 2])
+                update, pod = self.matrix.k.call_args_list
+                third = 'fixture@sha256:' + '3'*64
+                self.assertEqual(json.loads(update.args[-1])[-1]['value'], third)
+                self.assertEqual(pod.args[:2], ('create', '--dry-run=server'))
+                self.assertEqual(pod.kwargs['obj']['spec']['containers'][0]['image'], third)
+                self.assertTrue(update.kwargs['actor'] and pod.kwargs['actor'])
+                row = self.matrix.rows['l01-' + stage + '-intact']
+                self.assertEqual(row['control'], 'live-revision-after-update-and-pod')
+                self.assertEqual(row['detail'], 'checkpoints=update,pod-dry-run')
+
+    def test_l01_never_hides_a_transient_change_or_continues_after_failure(self):
+        for stage in ('initial', 'replacement'):
+            for step in (1, 2):
+                with self.subTest(stage=stage, step=step):
+                    with self.assertRaisesRegex(ValueError, 'changed'):
+                        self.observe(stage, step, lambda live: live['deployment']['spec'].update(minReadySeconds=1))
+                    self.assertEqual(self.matrix.k.call_count, step)
+                    self.assertNotIn('l01-' + stage + '-intact', self.matrix.rows)
+
+    def test_l01_resamples_identity_after_rejecting_i3(self):
+        def pod(live):
+            return live['pods']['items'][1]
+
+        def advance(live):
+            live['deployment']['metadata']['generation'] += 1
+            live['deployment']['status']['observedGeneration'] += 1
+
+        for fault, mutate, reason in (
+                ('generation', advance, 'changed'),
+                ('replicaset', lambda d: d['replicaset']['metadata'].update(uid='other'), 'does not belong'),
+                ('pod', lambda d: pod(d)['metadata'].update(uid='other'), 'changed'),
+                ('account', lambda d: pod(d)['spec'].update(serviceAccountName='deployer'), 'service account'),
+                ('mount', lambda d: pod(d)['spec'].update(automountServiceAccountToken=True), 'token mount'),
+                ('numeric', lambda d: pod(d)['spec'].update(automountServiceAccountToken=0), 'token mount'),
+                ('missing', lambda d: d['pods']['items'].pop(), 'verify running image'),
+                ('unready', lambda d: pod(d)['status']['conditions'][0].update(status='False'), 'verify running image'),
+                ('digest', lambda d: pod(d)['status']['containerStatuses'][0].update(imageID='sha256:'+'3'*64),
+                 'verify running image')):
+            with self.subTest(fault=fault):
+                with self.assertRaisesRegex((ValueError, RuntimeError), reason):
+                    self.observe('replacement', 2, mutate)
+                self.assertIn('l01-replacement-i3-pod-dry-run', self.matrix.rows)
+                self.assertNotIn('l01-replacement-intact', self.matrix.rows)
 
 
 class MatrixTests(unittest.TestCase):
@@ -77,6 +229,7 @@ delivery_source_recheck() { exit 27; }
         denial = f"ValidatingAdmissionPolicy '{control}' with binding '{control}' denied request: IMAGE_REPOSITORY: unprepared"
         m.require_image_denial(result(denial), control)
         for response in (result(denial, 0), result(denial, 124), result('failed to fetch layer'),
+                         result(denial + '\nfailed calling webhook'),
                          result(denial + '\n' + denial), result(denial.replace(control, 'other')),
                          result(denial.replace('IMAGE_REPOSITORY:', 'RUNTIME:'))):
             with self.assertRaises(RuntimeError):
@@ -295,6 +448,22 @@ class NoticeTests(unittest.TestCase):
                      'Java test diagnostic '+json.dumps({**data, 'padding':'x'*2048})):
             self.assertIsNone(module.java_test_observation(line))
 
+    def test_resolution_projection_rejects_untrusted_aliases_and_contradictions(self):
+        project = m.module('java_projection', m.HERE / 'experimental-envelope-profile.py').java_test_observation
+        prefix = 'Java test diagnostic '
+        detail = dict(resolutionScope='plugin', component='maven-clean-plugin', failureKind='http-server-error',
+                      httpStatus=503)
+        value = dict(phase='download', category='dependency-resolution', diagnostic=detail)
+        self.assertEqual(project(prefix+json.dumps(value))[1], value)
+        for bad in (dict(component='::error::PRIVATE'), dict(component=['maven-clean-plugin']),
+                    dict(resolutionScope='PRIVATE'), dict(failureKind='PRIVATE'), dict(httpStatus=404),
+                    dict(httpStatus=True), dict(httpStatus=503.0), dict(failureKind='read-timeout')):
+            with self.subTest(bad=bad):
+                projected = project(prefix+json.dumps(dict(value, diagnostic={**detail,**bad})))[1]
+                self.assertNotIn('diagnostic', projected)
+        duplicate = json.dumps(value).replace('"httpStatus":', '"httpStatus": 502, "httpStatus":')
+        self.assertIsNone(project(prefix+duplicate))
+
     def test_f13_diagnostics_do_not_infer_completion_or_mix_candidates(self):
         import tempfile
         module = m.module('profile_f13_ci', m.HERE / 'experimental-envelope-profile.py')
@@ -322,8 +491,10 @@ class NoticeTests(unittest.TestCase):
         # Execute the workflow's actual capture filter, including its limit for incidental messages.
         workflow = (m.ROOT / '.github/workflows/experimental-envelope.yml').read_text()
         capture = workflow.split("""awk -v note="$note" -v profile="$profile" '""", 1)[1].split("' || result=$?", 1)[0]
+        fields = dict(surefire='missing', log='examined', resolutionScope='plugin', component='maven-surefire-plugin',
+                      failureKind='http-rate-limit', httpStatus=429)
         diagnostic = {'phase':'download','category':'dependency-resolution', 'reason':'::error::PRIVATE',
-                      'diagnostic':{'surefire':'missing', 'log':'examined','coordinate':'org.example:PRIVATE:1'}}
+                      'diagnostic':{**fields, 'coordinate':'org.example:PRIVATE:1'}}
         summary = {**diagnostic, 'processExitCode':1, 'commandExitCode':1, 'cleanup':'complete',
                    'temporaries':'retired', 'collection':'complete'}
         lifecycle = {'schema':'evidence-lifecycle-summary/v1', 'functionalExitStatus':1, 'cleanupStatus':0, 'retained':False}
@@ -346,7 +517,7 @@ class NoticeTests(unittest.TestCase):
         published = [json.loads(line.split('java::')[1]) for line in notices]
         tests = next(r['observations'] for r in published if r['section'] == 'javaTests')
         self.assertEqual(tests['diagnostic'], {'phase':'download','category':'dependency-resolution',
-                                               'diagnostic':{'surefire':'missing','log':'examined'}})
+                                               'diagnostic':fields})
         self.assertEqual(tests['summary'], {**tests['diagnostic'], 'processExitCode':1, 'commandExitCode':1,
                                             'cleanup':'complete', 'temporaries':'retired','collection':'complete'})
         self.assertEqual(next(r for r in published if r['section']=='outcome')['evidence-lifecycle-summary'], lifecycle)

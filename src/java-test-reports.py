@@ -60,14 +60,116 @@ LOG_SIGNALS = (
     (re.compile(r'^\[ERROR\] (?:COMPILATION ERROR\s*:|Failed to execute goal '
                 r'org\.apache\.maven\.plugins:maven-compiler-plugin:[^ ]+ .*?: Compilation failure)'),
      'execution', 'compilation-failure', 'Maven reported a compilation failure.'),
-    (re.compile(r'^\[ERROR\] (?:Failed to execute goal [^\r\n]+?: Could not resolve dependencies for project |'
+    (re.compile(r'^\[(?:ERROR|FATAL)\]\s+(?:Failed to execute goal [^\r\n]+?: Could not resolve dependencies for project |'
                 r'Plugin \S+ or one of its dependencies could not be resolved|'
-                r'Non-resolvable (?:parent POM|import POM)|Could not (?:resolve|transfer|find) artifact )'),
+                r'Non-resolvable (?:parent POM|import POM)|The following artifacts could not be resolved:|'
+                r'Could not (?:resolve|transfer|find) (?:artifact|metadata) |Could not parse metadata )'),
      'download', 'dependency-resolution', 'Maven reported a dependency or plugin resolution failure.'),
     (re.compile(r'^(?:# A fatal error has been detected by the Java Runtime Environment:|'
                 r'\[ERROR\] The forked VM terminated without properly saying goodbye\.)'),
      'execution', 'jvm-termination', 'The JVM or Surefire reported abnormal VM termination.'),
 )
+
+
+# Reviewed group and artifact pairs from the fixed starter POM. Never reflect
+# coordinates, classifier, repository, version, or a Maven reason phrase.
+COMPONENTS = {'org.junit.jupiter:junit-jupiter': 'junit-jupiter'}
+for plugin in ('clean', 'resources', 'compiler', 'surefire', 'jar'):
+    COMPONENTS[f'org.apache.maven.plugins:maven-{plugin}-plugin'] = f'maven-{plugin}-plugin'
+HTTP_FAILURES = {401: 'http-access-denied', 403: 'http-access-denied', 404: 'http-not-found',
+                 429: 'http-rate-limit', **dict.fromkeys(range(500, 600), 'http-server-error')}
+TRANSFER_SYMPTOMS = {
+    'dns-resolution': r'UnknownHostException|Temporary failure in name resolution|Name or service not known',
+    'connection-timeout': r'Connect(?:ion)? (?:timed out|timeout)|ConnectTimeoutException',
+    'read-timeout': r'Read timed out',
+    'connection-refused': r'Connection refused',
+    'connection-reset': r'Connection reset',
+    'tls-validation': r'PKIX path building failed|unable to find valid certification path|CertificateExpiredException',
+    'checksum-mismatch': r'Checksum validation failed, expected |Checksum mismatch',
+    'missing-checksum': r'no checksums available|missing checksum',
+}
+FAILURE_KINDS = tuple(TRANSFER_SYMPTOMS) + tuple(sorted(set(HTTP_FAILURES.values()))) + (
+    'invalid-metadata', 'unresolved-artifact', 'unknown')
+HTTP_STATUS = re.compile(
+    r'(?:HTTP Status|status code): ([0-9]{3})'
+    r'(?:, reason phrase: [A-Za-z0-9 .()-]{1,80})?'
+    r"(?: and 'parent\.relativePath' points at (?:no|wrong) local POM @ line [0-9]+, column [0-9]+)?"
+    r'(?: -> \[Help [0-9]+\])?', re.I)
+
+
+def project_resolution(detail):
+    """Revalidate the public fields when projecting an untrusted summary."""
+    scope, component, kind = (detail.get(k) for k in ('resolutionScope', 'component', 'failureKind'))
+    if (scope not in ('plugin', 'dependency', 'transitive-dependency', 'parent-pom', 'imported-pom', 'metadata', 'unknown')
+            or component not in (*COMPONENTS.values(), 'unknown')
+            or kind not in FAILURE_KINDS):
+        return {}
+    if component != 'unknown' and scope != ('plugin' if component.endswith('-plugin') else 'dependency'):
+        return {}
+    fields = dict(resolutionScope=scope, component=component, failureKind=kind)
+    if 'httpStatus' in detail or kind.startswith('http-'):
+        status = detail.get('httpStatus')
+        if type(status) is not int or HTTP_FAILURES.get(status) != kind:
+            return {}
+        fields['httpStatus'] = status
+    return fields
+
+
+def resolution_detail(lines):
+    """Report one coherent symptom, never infer an HTTP code from an absent artifact."""
+    unknown = dict(resolutionScope='unknown', component='unknown', failureKind='unknown')
+    scopes, targets, symptoms = set(), set(), set()
+    for line in lines:
+        if (any(ord(c) < 32 and c != '\t' for c in line) or '\ufffd' in line
+                or line.count('Could not transfer ') > 1):
+            return unknown
+        if 'Non-resolvable parent POM' in line:
+            scopes.add('parent-pom')
+        elif 'Non-resolvable import POM' in line:
+            scopes.add('imported-pom')
+        elif re.search(r'Could not (?:parse|transfer|resolve|find) metadata ', line):
+            scopes.add('metadata')
+        elif re.search(r'Plugin \S+ or one of its dependencies', line):
+            scopes.add('plugin')
+        elif 'Could not resolve dependencies for project ' in line:
+            scopes.add('dependency')
+        if 'Could not parse metadata ' in line:
+            symptoms.add(('invalid-metadata', None))
+        if 'Could not find artifact ' in line:
+            symptoms.add(('unresolved-artifact', None))
+        target = re.search(r'Could not (?:find|transfer|resolve) artifact ([\w.-]+:[\w.-]+):\S+', line)
+        if target:
+            targets.add(target[1])
+        # Ignore numbers, status-like text in URLs, headers, and unrelated log
+        # lines. Resolver emits the transfer failure after the repository URL.
+        transfer = re.search(r'Could not transfer (?:artifact|metadata) \S+ from/to \S+ \([^()\s]+\): (.+)$', line)
+        if 'Could not transfer ' in line and (not transfer or ('Could not transfer artifact ' in line and not target)):
+            return unknown
+        if not transfer:
+            continue
+        reason = transfer[1]
+        http = HTTP_STATUS.fullmatch(reason)
+        kinds = [k for k, pattern in TRANSFER_SYMPTOMS.items() if re.search(pattern, reason, re.I)]
+        if re.search(r'(?:HTTP Status|status code):', reason, re.I):
+            if not http or int(http[1]) not in HTTP_FAILURES or kinds:
+                return unknown
+            status = int(http[1])
+            symptoms.add((HTTP_FAILURES[status], status))
+        else:
+            symptoms.add((kinds[0] if len(kinds) == 1 else 'unknown', None))
+    if len(scopes) > 1 or len(targets) > 1 or len(symptoms) > 1:
+        return unknown
+    scope = next(iter(scopes), 'unknown')
+    component = COMPONENTS.get(next(iter(targets), ''), 'unknown')
+    if scope == 'unknown' and component != 'unknown':
+        scope = 'plugin' if component.endswith('-plugin') else 'dependency'
+    if scope in ('plugin', 'dependency') and targets and component == 'unknown':
+        scope = 'transitive-dependency'
+    kind, status = next(iter(symptoms), ('unknown', None))
+    fields = dict(resolutionScope=scope, component=component, failureKind=kind)
+    if status is not None:
+        fields['httpStatus'] = status
+    return project_resolution(fields) or unknown
 
 
 def process_diagnostic(reports, started_ns, log_fd):
@@ -110,16 +212,21 @@ def process_diagnostic(reports, started_ns, log_fd):
         return result
     if offset:  # The first partial line cannot establish a structured Maven message.
         sample = sample.partition(b'\n')[2]
-    lines = sample.splitlines()
+    lines = sample.split(b'\n')[:-1]  # Never classify a partial final line.
     result['diagnostic'].update(log='examined', truncated=bool(offset or len(lines) > LOG_TAIL_LINES))
     signals = set()
+    resolution = []
     for raw in lines[-LOG_TAIL_LINES:]:
-        line = re.sub(rb'\x1b\[[0-9;]*m', b'', raw).decode('utf-8', 'replace')
+        line = re.sub(rb'\x1b\[[0-9;]*m', b'', raw.removesuffix(b'\r')).decode('utf-8', 'replace')
         for pattern, phase, category, reason in LOG_SIGNALS:
             if pattern.match(line):
                 signals.add((phase, category, reason))
+                if category == 'dependency-resolution':
+                    resolution.append(line)
     if len(signals) == 1:
         result['phase'], result['category'], result['reason'] = signals.pop()
+        if resolution:
+            result['diagnostic'].update(resolution_detail(resolution))
     return result
 
 

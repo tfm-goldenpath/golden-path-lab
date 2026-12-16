@@ -84,7 +84,7 @@ a label alone cannot authorize deletion. Repeated cleanup confirms absence.
 
 A failed standalone run prints one `Java test summary` JSON record. Read `phase`, `category` and `reason` first. `processExitCode` is the observed container process status and may be null. `commandExitCode` is the Python command status. Make can report 2 when the command exits 1. `cleanup` and `temporaries` describe the owned producer and private work directory. A fresh report destination you supplied remains yours to retire.
 
-Surefire assertion counts come from fresh, consistently collected XML. For compilation, dependency resolution and abnormal JVM termination, the runner looks for recognized messages in at most the last 4 KiB and 40 lines of its own log. The public diagnostic contains fixed descriptions and counts. If the available data cannot identify a cause, the category stays `unknown`. Actions keeps the console summary and a native failure annotation after retiring the temporary reports.
+The runner counts assertions from fresh Surefire XML after producer retirement. For compilation, resolution and JVM failures it checks at most the last 4 KiB and 40 lines of its own log. If Actions reports `dependency-resolution`, check `failureKind`, the reviewed component alias and any explicit HTTP status. Conflicting or incomplete signals can yield `unknown`. Keep strict checksums enabled. The summary and failure annotation survive report cleanup. See [Maven diagnostics and limits](maintainers/java-consumer-validation.md#maven-resolution).
 
 ```bash
 TEST_OUTPUT=/absolute/fresh-java-test-evidence
@@ -219,7 +219,8 @@ or resolves external entities. Final collection is strict and follows no links.
 
 A compilation or dependency download failure is ERROR even without Surefire XML.
 Check each phase's `unit-tests.log` and `errors.json`; missing/unsafe data and
-instrumentation failures remain errors. If retirement or collection fails,
+instrumentation failures remain errors. A completed scan may reject an unsafe entry
+and still finish cleanup. If retirement or collection is incomplete,
 `result.json` identifies recovery directories outside uploadable evidence. Retire
 only a phase's verified container with `python3 "$ENGINE/src/java-tests.py" cleanup
 "$QUALITY_OUTPUT/tests"` (substitute the recorded phase). Never delete live recovery
@@ -229,7 +230,7 @@ The starter workflow uses Ubuntu with Node/Docker and the exact engine checkout.
 Opted-in consumers invoke this public command; otherwise the bounded ordinary
 Java tests run once. Rejections appear in the job summary. The hosted runner retires its reports. No privileged
 Docker-in-Docker, publication secrets or admission changes are introduced.
-See the [single quality validation record](maintainers/consumer-quality-validation.md)
+See the [Java fixture checks](maintainers/consumer-quality-validation.md#java-fixture-verification)
 for actual local/engine-CI observations, distinct from hosted consumer execution.
 
 For the observed universal-image/NVM mismatch, inspect `type -a node npm npx`,

@@ -74,7 +74,7 @@ una etiqueta sola no autoriza borrar. La repetición confirma ausencia.
 
 Cuando falla la prueba independiente, el runner imprime un registro JSON `Java test summary`. Consulta primero `phase`, `category` y `reason`. `processExitCode` es el código observado del proceso del contenedor y puede ser nulo. `commandExitCode` es el del comando Python. Make puede devolver 2 cuando Python devuelve 1. `cleanup` y `temporaries` describen el productor propio y su directorio privado de trabajo. Si indicaste un destino nuevo para los informes, te corresponde retirarlo.
 
-Los recuentos de aserciones proceden de informes Surefire recientes y coherentes recogidos tras retirar el productor. Para identificar compilación, resolución de dependencias o terminación anormal de la JVM, el runner busca mensajes reconocidos en los últimos 4 KiB y 40 líneas como máximo de su propio log. El diagnóstico público contiene descripciones fijas y recuentos. Si los datos disponibles no permiten identificar la causa, la categoría sigue siendo `unknown`. Actions conserva el resumen en la consola y una anotación nativa del fallo tras retirar los informes temporales.
+El ejecutor cuenta aserciones en XML recientes de Surefire tras retirar el productor. Para fallos de compilación, resolución y JVM examina como máximo los últimos 4 KiB y 40 líneas de su propio log. Si Actions indica `dependency-resolution`, consulta `failureKind`, el alias revisado y el estado HTTP si consta. Las señales incompletas o contradictorias pueden dar `unknown`. Mantén la comprobación estricta de sumas. El resumen y la anotación del fallo sobreviven a la retirada de informes. Consulta [diagnóstico y límites de Maven](maintainers/java-consumer-validation.md#resolución-de-maven).
 
 ```bash
 TEST_OUTPUT=/absolute/fresh-java-test-evidence
@@ -197,15 +197,16 @@ La colección final es estricta y no sigue enlaces. `checksums.json` verifica
 bytes locales, no firmas ni autorización de despliegue.
 
 Revise `unit-tests.log` y `errors.json` de cada fase ante errores. Descarga fallida
-no significa pruebas ejecutadas. `result.json` identifica recuperación externa a
-los artefactos cuando retirada/colección falla. Use `python3
+no significa pruebas ejecutadas. Un recorrido completo puede rechazar una entrada
+y terminar la limpieza. Si la retirada o la recogida quedan incompletas,
+`result.json` identifica el trabajo de recuperación externo. Use `python3
 "$ENGINE/src/java-tests.py" cleanup "$QUALITY_OUTPUT/tests"` sustituyendo la fase
 registrada; exige ID, propietario e imagen exactos. No elimine trabajo vivo.
 
 CI usa Ubuntu con Node/Docker y motor por SHA; calidad activa o pruebas ordinarias
 una vez, con resumen y verificación incluso al rechazar. El runner alojado retira sus informes. Sin Docker-in-Docker
 privilegiado, secretos de publicación ni cambios de admisión. El
-[registro único](../EN/maintainers/consumer-quality-validation.md) distingue fixtures
+[contrato de pruebas](maintainers/java-consumer-validation.md#verificación-de-los-casos-de-calidad-java) distingue fixtures
 locales/CI del motor de ejecución alojada en un repositorio consumidor real.
 
 Para el desajuste observado universal/NVM: examine `type -a node npm npx`,

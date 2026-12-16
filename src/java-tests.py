@@ -22,6 +22,13 @@ import time
 
 ROOT = Path(__file__).resolve().parent
 PIN = json.loads((ROOT/'java-toolchain.json').read_text())
+# Resolver 2.0.24 ApacheTransporter. Only retry individual transfers inside the
+# existing producer deadline. An excessive Retry-After stops that request.
+MAVEN_ARGS = ('-B', '-ntp', '--strict-checksums', '-Dmaven.repo.local=/work/repository',
+              '-Daether.transport.http.retryHandler.count=2', '-Daether.transport.http.retryHandler.interval=2000',
+              '-Daether.transport.http.retryHandler.intervalMax=10000',
+              '-Daether.transport.http.retryHandler.serviceUnavailable=429,502,503,504',
+              '-Daether.transport.http.connectTimeout=15000', '-Daether.transport.http.requestTimeout=60000')
 spec = importlib.util.spec_from_file_location('reports', ROOT/'java-test-reports.py')
 reports = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reports)
@@ -148,6 +155,17 @@ MAX_REPORT_FILE_BYTES = 4 * 1024**2
 MAX_REPORT_BYTES = 16 * 1024**2
 
 
+class UnsafeJavaOutput(ValueError):
+    """The owned output identity or type is unsuitable for reading/writing."""
+
+
+class RejectedQualityEntry(UnsafeJavaOutput):
+    """One rejected entry in an otherwise complete, retired quality scan."""
+    def __init__(self, kind, path):
+        super().__init__('Rejected Java quality output: ' + kind)
+        self.observation = {'kind': kind, 'pathSha256': hashlib.sha256(os.fsencode(path)).hexdigest()}
+
+
 def collect(work, output, quality_limit=None, diagnostic_reports=None):
     """Read only retired producer output, using descriptor-relative no-follow IO.
 
@@ -158,6 +176,7 @@ def collect(work, output, quality_limit=None, diagnostic_reports=None):
     artifacts = []
     totals = {'entries': 0, 'artifacts': 0, 'reports': 0, 'quality': 0, 'work': 0}
     quality_files = []
+    rejected = []
     destination = output/'java-test-reports'
     directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 
@@ -183,6 +202,8 @@ def collect(work, output, quality_limit=None, diagnostic_reports=None):
                 if stat.S_ISDIR(info.st_mode):
                     child = checked_open(fd, name, info, directory_flags)
                     try:
+                        if quality_limit is not None and str(path) == 'service/target/jacoco.exec':
+                            rejected.append(RejectedQualityEntry('execution-data-directory', path))
                         walk(child, path, depth+1)
                     finally:
                         os.close(child)
@@ -257,8 +278,15 @@ def collect(work, output, quality_limit=None, diagnostic_reports=None):
                         quality_files.append({'path':str(path), 'sha256':hasher.hexdigest(),
                                               'bytes':size, 'mode':oct(info.st_mode & 0o777)[2:],
                                               'mtimeNs':info.st_mtime_ns})
+                elif (quality_limit is not None and stat.S_ISLNK(info.st_mode)
+                      and path.parent == Path('service/target/surefire-reports')):
+                    # Never open a link. Finish checking the other entries so the
+                    # original Surefire reports are available in any walk order.
+                    rejected.append(RejectedQualityEntry('report-symlink', path))
                 else:
                     raise UnsafeJavaOutput('Unsafe Java generated entry (link or nonregular): '+str(path))
+                if len(rejected) > 1:
+                    raise UnsafeJavaOutput('Multiple rejected Java quality entries')
 
     root = os.open(work, directory_flags)
     try:
@@ -284,6 +312,8 @@ def collect(work, output, quality_limit=None, diagnostic_reports=None):
     (output/'java-build-artifacts.json').write_text(json.dumps(sorted(artifacts, key=lambda x: x['path']), indent=2)+'\n')
     if quality_limit is not None:
         (output/'java-quality-files.json').write_text(json.dumps(sorted(quality_files, key=lambda x: x['path']), indent=2)+'\n')
+    if rejected:
+        raise rejected[0]
     return quality_files
 
 
@@ -327,10 +357,6 @@ def bounded_client(cid, log, work, output, limits):
             except BaseException as error:
                 if primary is None: raise
                 primary.add_note('Docker client pipe cleanup: '+str(error))
-
-
-class UnsafeJavaOutput(ValueError):
-    """The owned output identity or type is unsuitable for reading/writing."""
 
 
 def checked_log(output, observation):
@@ -520,7 +546,7 @@ def run(service, output, *, actions_annotation=False):
             (work/'.started').touch()
             started = (work/'.started').stat().st_mtime_ns
             status, _, _, retired, execution_errors = execute(work, output,
-                ['mvn', '-B', '-ntp', '--strict-checksums', '-Dmaven.repo.local=/work/repository', 'verify'],
+                ['mvn', *MAVEN_ARGS, 'verify'],
                 observation=observed)
             errors.extend(execution_errors)
         except BaseException as error:

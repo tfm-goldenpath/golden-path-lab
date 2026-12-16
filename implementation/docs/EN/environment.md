@@ -29,8 +29,10 @@ The installer checks kind, kubectl and Buildx downloads against `versions.env`; 
 
 Debian build packages come from the signed Debian and Debian-security snapshots dated `20261025T000000Z` in `.devcontainer/debian.sources`. `Check-Valid-Until: no` allows a dated archive; signature verification remains enabled through the Debian archive keyring. The Docker feature uses Docker’s signed Debian repository, with an explicit Engine/CLI version; its transitive packages are not all frozen. Record `dpkg-query -W` after building; this is not a bit-for-bit reproducibility claim.
 
-Security toolchain maintenance selects Trivy 0.76.1, Conftest 0.71.1, Cosign 3.1.4,
-Kyverno 1.19.2/chart 3.9.2 and Helm 4.3.1. See the single [maintenance record](../../../docs/EN/maintainers/security-toolchain-refresh-validation.md)
+For manual installation use absolute paths you control for `PREFIX` and the Buildx plugin directory. The installer rejects root, parent references and symbolic links. Keep other writers out during installation.
+
+Security toolchain maintenance selects Trivy 0.76.1, Conftest 0.71.1, Cosign 3.1.6,
+Kyverno 1.19.2/chart 3.9.2 and Helm 4.3.3. See the single [maintenance record](../../../docs/EN/maintainers/security-toolchain-refresh-validation.md#m25)
 for publisher verification, actual local/hosted checks and their exact limits. The
 checker prints the executable selected by PATH; an older `.tools/bin` copy must
 not shadow the installed version. Reinstall from the lock or rebuild the image,

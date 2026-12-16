@@ -17,6 +17,8 @@ SHA = 'a' * 40
 RUN = 'delivery-' + 'b' * 32
 DIGEST = 'sha256:' + 'c' * 64
 OTHER = 'delivery-' + 'd' * 32
+INTERRUPTION = ('clientExit=124 calls=1 clientElapsedMs=4010 webhookMs=3960 observationElapsedMs=4170 '
+                'deadlineSeconds=25 accepted=0 rejectionSeries=3 changed=none')
 
 
 def receipt(**updates):
@@ -35,7 +37,11 @@ def sample(profile):
     def simulate():
         for name, (expected, control) in contract.expectations(profile).items():
             observed = 'ACCEPT' if expected == 'OBSERVATION_ONLY' else expected
-            probe.record(name, expected, observed, control)
+            details = {'admission-client-interrupted': INTERRUPTION,
+                       'deadline-expired': ('phase=registry-paused operation=Pod-CREATE-dry-run exit=1 '
+                                            'elapsedMs=25100 deadlineSeconds=25 webhookMs=25002 '
+                                            'countedCallError=True cause=context deadline exceeded')}
+            probe.record(name, expected, observed, control, details.get(name,''))
 
     probe.baseline = simulate
     probe.runtime_negative = probe.defensive = probe.evidence = lambda *args: None
@@ -102,6 +108,35 @@ class ObservationTests(unittest.TestCase):
                 observed = {row['case']:row['observed'] for row in changed}
                 with self.assertRaises(ValueError):
                     self.validate('fixed', changed, dict(summary, observed=observed))
+
+    def test_interruption_requires_coherent_rejection_details(self):
+        rows, summary = sample('fixed')
+        row = next(r for r in rows if r['case'] == 'admission-client-interrupted')
+        # A late cancellation can outlast the client, up through the first changed scrape.
+        row['detail'] = INTERRUPTION.replace('3960', '4170')
+        self.validate('fixed', rows, summary)
+        for stale in ('', 1, INTERRUPTION.split(' accepted=')[0], INTERRUPTION.replace('Series=3', 'Series=1'),
+                      INTERRUPTION.replace('3960', '25000'), INTERRUPTION.replace('none', 'no_error'),
+                      INTERRUPTION.replace('clientElapsedMs=4010 ', '').replace('observationElapsedMs', 'elapsedMs'),
+                      INTERRUPTION.replace('4010', '3999'), INTERRUPTION.replace('4010', '4171'),
+                      INTERRUPTION.replace('3960', '4171'), INTERRUPTION.replace('4170', '25000'),
+                      INTERRUPTION.replace('4010', '-1'), INTERRUPTION.replace('3960', 'nan'),
+                      INTERRUPTION.replace('4170', 'inf'), INTERRUPTION.replace('4170', '4170.5'),
+                      INTERRUPTION.replace('3960', '2100').replace('4170', '2500'),
+                      INTERRUPTION.replace('accepted=0', 'accepted=1'), INTERRUPTION.replace('Seconds=25', 'Seconds=21')):
+            row['detail'] = stale
+            with self.subTest(detail=stale), self.assertRaisesRegex(ValueError, 'interruption counter'):
+                self.validate('fixed', rows, summary)
+        row['detail'] = INTERRUPTION
+        deadline = next(r for r in rows if r['case'] == 'deadline-expired')
+        original = deadline['detail']
+        for stale in (None, original.replace('True', 'False'), original.replace('25100', '3000'),
+                      original.replace('25002', '1'), original.replace('25002', '100000'),
+                      original.replace('context deadline exceeded', 'accepted'),
+                      original.replace('exit=1 ', 'exit=124 '), original.replace('25 webhook', '10 webhook')):
+            deadline['detail'] = stale
+            with self.subTest(detail=stale), self.assertRaisesRegex(ValueError, 'positive control'):
+                self.validate('fixed', rows, summary)
 
     def test_draining_is_informational_and_distinct_from_stopped(self):
         rows, summary = sample('fixed')
@@ -185,6 +220,8 @@ def success(profile):
             rows.append(dict(schema=contract.CASE, case=name, profile=profile, runId=RUN, revision=SHA,
                              digest=DIGEST if name.startswith('l01-initial-') else second,
                              observed=expected, expected=expected, control=control, matched=True))
+            if name.endswith('-intact'):
+                rows[-1]['detail'] = 'checkpoints=update,pod-dry-run'
     else:
         cases, summary = sample(profile)
         rows = cases + [summary]
@@ -219,6 +256,18 @@ class ProfileIntegrityTests(unittest.TestCase):
         self.assertTrue(all(len(line.encode()) < 4096 for line in output.getvalue().splitlines()))
         return code, output.getvalue(), errors.getvalue()
 
+    def test_pair_requires_both_rejection_checks_for_each_authorized_digest(self):
+        for stage in ('initial', 'replacement'):
+            for value in (None, 'checkpoints=update', 'checkpoints=pod-dry-run', 'checkpoints=pod-dry-run,update'):
+                rows = success('pair')
+                row = next(r for r in rows if r.get('case') == f'l01-{stage}-intact')
+                if value is None:
+                    del row['detail']
+                else:
+                    row['detail'] = value
+                with self.subTest(stage=stage, value=value):
+                    self.assertNotEqual(self.report('pair', rows)[0], 0)
+
     def test_complete_profiles_and_empty_reports(self):
         for profile in self.module.PROFILES:
             with self.subTest(profile=profile):
@@ -227,6 +276,7 @@ class ProfileIntegrityTests(unittest.TestCase):
                 self.assertIn('"integrity":"PASS"', output)
                 if profile == 'fixed':
                     self.assertIn('"matrixStatus":"PARTIAL"', output)
+                    self.assertIn('"admission-client-interrupted":"' + INTERRUPTION + '"', output)
                 if profile == 'f13':
                     self.assertIn('"observed":"NOT_EXECUTED"', output)
                 self.assertNotEqual(self.report(profile, [], status=None)[0], 0)

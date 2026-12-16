@@ -41,7 +41,7 @@ function fixture(t) {
   fs.writeFileSync(cosign,`#!${process.execPath}
 import fs from 'node:fs';
 const a=process.argv.slice(2);
-if(a[0]==='version'){console.log(JSON.stringify({gitVersion:'v3.1.4'}));process.exit(0)}
+if(a[0]==='version'){console.log(JSON.stringify({gitVersion:'v3.1.6'}));process.exit(0)}
 fs.appendFileSync(${JSON.stringify(path.join(dir,'calls'))},JSON.stringify(a)+'\\n');
 process.exit(fs.existsSync(${JSON.stringify(path.join(dir,'verifier-fails'))})?19:0);
 `);
@@ -180,7 +180,7 @@ test('Node and Java consumer binding is checked inside the selected provenance a
 });
 
 test('a different pinned-tool version is an integration error before authentication',t=>{
-  const f=fixture(t);fs.writeFileSync(f.options.cosign,fs.readFileSync(f.options.cosign,'utf8').replace('v3.1.4','v9.0.0'));
+  const f=fixture(t);fs.writeFileSync(f.options.cosign,fs.readFileSync(f.options.cosign,'utf8').replace('v3.1.6','v9.0.0'));
   assert.throws(f.prepare,failure('INTEGRATION_ERROR','PINNED_COSIGN_UNAVAILABLE'));
   assert.ok(!fs.existsSync(path.join(f.dir,'calls')));
 });

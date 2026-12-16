@@ -114,6 +114,13 @@ def protected_spec(obj):
     return [obj['metadata']['uid'], obj['metadata']['generation'], obj['spec']]
 
 
+def workload_identity_matches(pod):
+    # Check the effective Pod, including after I3. Equality alone accepts 0 as False.
+    spec = pod.get('spec')
+    return (isinstance(spec, dict) and spec.get('serviceAccountName') == 'default'
+            and spec.get('automountServiceAccountToken') is False)
+
+
 class Matrix:
     namespace = NAMESPACE
     diagnostic = staticmethod(short_diagnostic)
@@ -290,9 +297,7 @@ class Matrix:
         owned = bool(pods) and observed['status'] == 'PASS' and observed['toImage'] == self.image
         for index, item in enumerate(pods):
             pod = self.get('pod',item['name'],'-n',NAMESPACE)
-            # Bind the actual Pods to the identity reviewed before activation.
-            owned = (owned and pod['spec']['serviceAccountName'] == 'default'
-                     and pod['spec'].get('automountServiceAccountToken') is False)
+            owned = workload_identity_matches(pod) and owned
             replica = controller_reference(pod,'ReplicaSet')
             rs = self.get('replicaset',replica['name'],'-n',NAMESPACE)
             owned = owned and pod['metadata']['uid'] == item['uid'] and replica['uid'] == rs['metadata']['uid'] and controller_reference(rs,'Deployment')['uid'] == deployment['metadata']['uid']
@@ -448,6 +453,8 @@ def live_revision(matrix, image):
     for pod in pods['items']:
         if pod['metadata'].get('deletionTimestamp'):
             continue
+        if not workload_identity_matches(pod):
+            raise ValueError('Unexpected workload service account or token mount')
         replica = controller_reference(pod, 'ReplicaSet')
         rs = matrix.get('replicaset', replica['name'], '-n', NAMESPACE)
         owner = controller_reference(rs, 'Deployment')
@@ -511,6 +518,17 @@ def observe_pair(stage):
     third = matrix.image.split('@')[0] + '@sha256:' + '3'*64
     if third in (matrix.image, replacement):
         raise ValueError('Third image is already authorized')
+    checkpoints = []
+
+    def check_rejection(result, operation, control):
+        require_image_denial(result, control)
+        matrix.record('l01-' + stage + '-i3-' + operation, REJECT, REJECT, control)
+        # Compare both reads with the authorized baseline. Stop before the
+        # next request can conceal a transient change after the first denial.
+        if initial != live_revision(matrix, image):
+            raise ValueError('Rejected I3 ' + operation + ' changed the workload or active Pods')
+        checkpoints.append(operation)
+
     field = '/spec/template/spec/containers/0/image'
     patch = [{'op':'test','path':'/metadata/uid','value':initial['deployment']},
              {'op':'test','path':'/metadata/generation','value':initial['generation']},
@@ -518,15 +536,12 @@ def observe_pair(stage):
              {'op':'replace','path':field,'value':third}]
     result = matrix.k('patch', 'deployment', 'quotes-node', '-n', NAMESPACE, '--type=json',
                       '-p', json.dumps(patch), actor=True)
-    require_image_denial(result, 'gp-envelope-deployments')
-    matrix.record('l01-' + stage + '-i3-update', REJECT, REJECT, 'gp-envelope-deployments')
+    check_rejection(result, 'update', 'gp-envelope-deployments')
     pod = matrix.pod('l01-unprepared')
     pod['spec']['containers'][0]['image'] = third
-    require_image_denial(matrix.create(pod), 'gp-envelope-pods')
-    matrix.record('l01-' + stage + '-i3-pod-dry-run', REJECT, REJECT, 'gp-envelope-pods')
-    if initial != live_revision(matrix, image):
-        raise ValueError('Rejected update changed the workload or active Pods')
-    matrix.record('l01-' + stage + '-intact', ACCEPT, ACCEPT, 'live-generation-template-owners-digest')
+    check_rejection(matrix.create(pod), 'pod-dry-run', 'gp-envelope-pods')
+    matrix.record('l01-' + stage + '-intact', ACCEPT, ACCEPT, 'live-revision-after-update-and-pod',
+                  'checkpoints=' + ','.join(checkpoints))
 
 
 def main():

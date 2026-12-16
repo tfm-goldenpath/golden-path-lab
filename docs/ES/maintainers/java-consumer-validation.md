@@ -1,5 +1,21 @@
 # Validación del consumidor Java — seguimiento de PR #78
 
+## Verificación de los casos de calidad Java
+
+Desde la raíz del motor ejecute `node implementation/tests/integration/java-quality.mjs "$NEW_DIRECTORY"` con un destino nuevo bajo un directorio temporal propio. Cada aviso de Actions separa el resultado del producto, la integridad de los archivos y la causa observada. Un `ERROR/2` con hashes válidos puede ocurrir antes de compilar. Exija `fixtureAccepted=true` y la causa correspondiente. Los recibos históricos conservan su interpretación original.
+
+Tras comprobar identidad, retirada y Surefire, el caso positivo exige cobertura válida. El de umbral exige un déficit calculado con recuentos exactos y pruebas correctas. El de aserción identifica la única prueba JUnit que debe fallar. La clase sin ejecutar debe aparecer sin cobertura y explicar el incumplimiento al repetir el cálculo sin ella. Los dos errores requieren que se ejecute la prueba controlada y que el recolector detecte el directorio en lugar de los datos JaCoCo o el enlace exacto de informes sin seguirlo ni recoger el centinela.
+
+Los fallos de descarga, ejecución, evidencias o limpieza invalidan la integración. Consulte `rejectedAt` y el posible síntoma de Maven. Un recorrido completo permite retirar el trabajo tras rechazar la entrada. Si la retirada o la recogida quedan incompletas, compruebe la recuperación. CI retira el directorio temporal. En local corresponde a quien lo creó, sin archivar evidencias de desarrollo.
+
+## Resolución de Maven
+
+Las pruebas y la puerta de calidad comparten `MAVEN_ARGS` de `src/java-tests.py`. Cada ejecución parte de un repositorio privado vacío. Las fases de calidad lo comparten dentro de esa ejecución, incluidos los fallos de resolución en caché. La construcción de imagen conserva el Dockerfile fijo del consumidor y sus valores de transporte predeterminados. JaCoCo usa herramientas fijadas por separado.
+
+[Maven 3.10.0](https://github.com/apache/maven/blob/maven-3.10.0/pom.xml) incorpora Resolver 2.0.24. El constructor fijado usa [ApacheTransporter](https://github.com/apache/maven-resolver/blob/maven-resolver-2.0.24/maven-resolver-transport-apache/src/main/java/org/eclipse/aether/transport/apache/ApacheTransporter.java). Su [configuración nativa](https://github.com/apache/maven-resolver/blob/maven-resolver-2.0.24/maven-resolver-api/src/main/java/org/eclipse/aether/ConfigurationProperties.java) permite dos reintentos por GET ante 429, 502, 503 o 504. Espera 2 s y 4 s salvo que Retry-After indique otro plazo. Si supera 10 s, abandona la petición. Los límites de conexión e inactividad de lectura son 15 s y 60 s. Los reintentos de E/S aplicables son independientes. El motor nunca relanza Maven. Conservar los 900 s de pruebas, 1–300 s por fase de calidad y la concurrencia predeterminada de descargas.
+
+Interpretar `resolutionScope`, `component`, `failureKind` y el posible `httpStatus` como síntomas. Solo se admiten estados explícitos de transferencia. Ante 429, errores de pasarela o tiempos de espera agotados, comprobar la disponibilidad antes de considerar repetir un job. Investigar directamente los fallos de acceso, artefactos ausentes, TLS, metadatos y sumas. Mantener la verificación estricta para rechazar contenido sin suma o incoherente incluso tras la relectura interna del conector. No inferir una causa de `unknown` ni reintentar basándose solo en el log.
+
 ## Nuevas entregas y custodia persistente — 10 de noviembre de 2026
 
 Java `delivery-GKchqp9L` y Node `delivery-wZNLxGVu` **PASS** en el motor real

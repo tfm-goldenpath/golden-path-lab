@@ -1,4 +1,53 @@
-# Security toolchain refresh — 28 October 2026
+# Verification toolchain
+
+<a id="m25"></a>
+## Security review · Revisión de seguridad · 15 December 2026
+
+[Linux AMD64 pins and verification metadata](../../../implementation/tools.lock.json) · [Installation](../../../implementation/docs/EN/environment.md) · [Instalación](../../../implementation/docs/ES/environment.md)
+
+**Publisher verification.** The individual verification dates cover the two updated tools. [Cosign 3.1.6](https://github.com/sigstore/cosign/releases/tag/v3.1.6) matched the published checksum and GitHub asset digest. The previous binary matched its committed 3.1.4 hash and verified the new binary with `verify-blob`, the pinned [Sigstore root](../../../src/envelope-controller.py), Google issuer and exact service identity. Its v0.3 message signature includes a timestamp and transparency entry. This path uses neither an image predicate, on-disk OCI layout nor classic attestation. The four advisories below do not invalidate this bootstrap. The installed binary reports Linux AMD64, commit `252f10a`.
+
+**Verificación del proveedor.** Las fechas individuales cubren las dos herramientas actualizadas. Cosign 3.1.6 coincide con el checksum publicado y el digest de GitHub. Se verificó el hash fijado del binario 3.1.4 antes de usarlo con `verify-blob`, la raíz de Sigstore fijada, el emisor Google y la identidad exacta de servicio. La firma de mensaje v0.3 incluye sello de tiempo y entrada de transparencia. Los cuatro avisos no afectan a esta operación, que prescinde de predicados de imagen, layouts OCI en disco y atestaciones clásicas. El binario instalado identifica Linux AMD64 y el commit `252f10a`.
+
+[Helm 4.3.3](https://github.com/helm/helm/releases/tag/v4.3.3) publishes the archive hash and detached signatures. The signed checksum matches the release. George Jenkins' full fingerprint in the lock was checked against the earlier [4.3.1 keyring](https://github.com/helm/helm/blob/v4.3.1/KEYS) and [maintainer's published key](https://api.github.com/users/gjenkins8/gpg_keys). The controller job verifies the actual archive against that fingerprint before extraction. Ordinary installations require identical SHA-256 bytes and one regular `linux-amd64/helm` member. The publisher archive is served by get.helm.sh, so GitHub's asset digest covers the detached signature only.
+
+Helm 4.3.3 publica el hash y las firmas separadas. El checksum firmado coincide con la publicación. Se contrastó la huella completa de George Jenkins con las claves de 4.3.1 y la clave publicada por el mantenedor. El job del controlador comprueba la firma del archivo antes de extraerlo. La instalación ordinaria exige el mismo SHA-256 y un único miembro regular `linux-amd64/helm`. GitHub publica el digest de la firma separada. El archivo procede de get.helm.sh.
+
+### Exposure by execution path · Exposición por ruta
+
+All four Cosign advisories affect v3 through 3.1.5 and are fixed in 3.1.6. All seven Helm advisories affect 4.0.0–4.3.2 and are fixed in 4.3.3. A matching version alone cannot establish exploitation.
+
+Los cuatro avisos de Cosign afectan a v3 hasta 3.1.5 y se corrigen en 3.1.6. Los siete de Helm afectan a 4.0.0–4.3.2 y se corrigen en 4.3.3. La coincidencia de versión por sí sola no demuestra explotación.
+
+| Advisory / Aviso | Project path, mitigation and remaining risk / Ruta, mitigación y riesgo |
+| --- | --- |
+| Cosign ≤3.1.5 → 3.1.6 · [8984](https://github.com/sigstore/cosign/security/advisories/GHSA-8984-84r5-8mvx) | Image verification could accept other attestations. Require authenticated `sign/v1` per digest even after patching. / La verificación de imagen podía aceptar otras atestaciones. Exigir siempre `sign/v1` autenticado por digest. |
+| [2x42](https://github.com/sigstore/cosign/security/advisories/GHSA-2x42-5f92-cm4x) | Local OCI layout integrity. We use a registry API even on loopback. Keep disk layout verification out of scope. / Integridad del layout OCI en disco. Se usa la API del registro incluso en loopback. Mantener fuera el layout local. |
+| [vv3j](https://github.com/sigstore/cosign/security/advisories/GHSA-vv3j-mww7-7h5p) | Legacy multisignature timestamp association. Local E has one signature and no TSA. Keep hosted timestamp checks on modern bundles. / Asociación de sello con varias firmas clásicas. E local tiene una firma y carece de TSA. Mantener controles de tiempo alojados en bundles modernos. |
+| [m887](https://github.com/sigstore/cosign/security/advisories/GHSA-m887-h3mp-ww97) | Legacy parsing can separate verification from field evaluation. Restrict classic inputs to prepared bytes. Embedded parsers still need review. / El formato clásico puede separar verificación y evaluación. Restringir la entrada a bytes preparados y revisar los analizadores integrados. |
+| Helm 4.0.0–4.3.2 → 4.3.3 · [2hw7](https://github.com/helm/helm/security/advisories/GHSA-2hw7-vh8c-mm54), [7jrj](https://github.com/helm/helm/security/advisories/GHSA-7jrj-346p-74mh) | Unbounded repository responses and unverified cache keys. Both installers use hash-checked local charts, outside repository resolution. / Respuestas sin límite y claves de caché sin validar. Ambos instaladores usan charts locales verificados sin resolver repositorios. |
+| [93vf](https://github.com/helm/helm/security/advisories/GHSA-93vf-7wpc-3qjq), [57p9](https://github.com/helm/helm/security/advisories/GHSA-57p9-mwjh-ccg7), [h9jf](https://github.com/helm/helm/security/advisories/GHSA-h9jf-x595-f46h) | Rendering loads charts and schemas. Nested archives, entry counts and external references remain review items on each pin change. Preserve schema checks. / El renderizado carga charts y esquemas. Revisar anidación, número de entradas y referencias externas en cada cambio. Mantener la validación. |
+| [pc4m](https://github.com/helm/helm/security/advisories/GHSA-pc4m-vgvp-h97q), [qjw6](https://github.com/helm/helm/security/advisories/GHSA-qjw6-785x-f32h) | No dependency build or OCI credentials on the Helm command line. Retain vendored dependencies and private run directories. / No se reconstruyen dependencias ni se pasan credenciales OCI por CLI. Conservar dependencias incluidas y directorios privados. |
+
+### Controller libraries · Bibliotecas de los controladores
+
+| Published tag / Versión | Cosign · sigstore-go | Boundary and action / Límite y acción |
+| --- | --- | --- |
+| [Kyverno 1.19.2](https://github.com/kyverno/kyverno/blob/v1.19.2/go.mod) | 3.1.2 · 1.3.0 | Active bundle path. Keep independent predicate checks and isolate. / Ruta activa de bundles. Conservar controles independientes y aislar. |
+| [Kyverno 1.20.0](https://github.com/kyverno/kyverno/blob/v1.20.0/go.mod) | 3.1.3 · 1.3.0 | CEL selects newest. Reassess on a supported exact selector. / CEL elige la más reciente. Reevaluar con selección exacta soportada. |
+| [Policy Controller 0.15.1](https://github.com/sigstore/policy-controller/blob/v0.15.1/go.mod) | 3.0.5 · 1.1.4 | Classic E experiment only. Keep native hosted verification blocked. / Solo experimento E clásico. Mantener bloqueada la verificación nativa alojada. |
+
+No tag replaces these modules. Kyverno CLI build metadata confirms its 3.1.2 dependency. These are source pins for the controllers, without an independent binary inventory of every image. Assess 8984 and m887 at each actual verifier. Also examine [legacy public key trust](https://github.com/sigstore/cosign/security/advisories/GHSA-fx35-mq7g-6g98) through 3.1.2. Require patched upstream builds and targeted regressions before adoption. Updating the host CLI leaves all three embedded versions unchanged.
+
+Ningún tag sustituye estos módulos. Los metadatos de compilación de la CLI de Kyverno confirman 3.1.2. Los pins de los controladores proceden del código publicado. Falta un inventario binario independiente de cada imagen. Revisar 8984 y m887 en cada verificador y la confianza en claves de bundles antiguos hasta 3.1.2. Exigir binarios corregidos por el proveedor y regresiones específicas antes de adoptar. Actualizar la CLI conserva las tres versiones integradas.
+
+### Cluster patch gate · Condición para actualizar el clúster
+
+[Kind 0.33.0](https://github.com/kubernetes-sigs/kind/releases/tag/v0.33.0) publishes the pinned multi-architecture 1.35.8 node. [Kubernetes 1.35.12](https://github.com/kubernetes/kubernetes/releases/tag/v1.35.12) fixes [API server CVE-2026-124275](https://github.com/kubernetes/kubernetes/issues/144789) and [controller manager CVE-2026-126533](https://github.com/kubernetes/kubernetes/issues/144790). [CVE-2026-2270](https://github.com/kubernetes/kubernetes/issues/142097) was fixed in 1.35.9. [Windows kubelet exposure](https://github.com/kubernetes/kubernetes/issues/142098) falls outside Linux AMD64. Keep untrusted users and inputs out. Require an official compatible 1.35 node at least 1.35.12, then verify digest, architecture, server, kubelet, client, bootstrap RBAC and admission telemetry together. A client patch cannot repair the server.
+
+Kind 0.33.0 publica el nodo multiarquitectura 1.35.8 fijado. Kubernetes 1.35.12 corrige los avisos del API server y del controlador indicados arriba. 1.35.9 corrigió CVE-2026-2270. El aviso de Windows queda fuera de Linux AMD64. Excluir usuarios y entradas sin confianza. Exigir un nodo oficial compatible 1.35 desde 1.35.12 y comprobar conjuntamente digest, arquitectura, servidor, kubelet, cliente, RBAC inicial y métricas de admisión. Un parche del cliente deja expuesto el servidor.
+
+## Security toolchain refresh — 28 October 2026
 
 Base: `4e73bf2171f2f4dde35d7bb5b6edaba52537fa18`, fetched current main after
 PR #63. Branch: `chore/security-toolchain-refresh`. OpenAI Codex assisted

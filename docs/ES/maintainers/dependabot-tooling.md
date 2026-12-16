@@ -9,8 +9,8 @@ en paquetes. Se añade una única definición.
 
 ## Alcance y operación
 
-[dependabot.yml](../../../.github/dependabot.yml) conserva exactamente la propuesta:
-npm solo en `/implementation/tooling`, lunes a las 08:00 `Europe/Madrid`, semanal,
+[dependabot.yml](../../../.github/dependabot.yml) comprueba npm solo en
+[`/implementation/tooling`](../../../implementation/tooling/package.json) cada lunes a las 08:00 `Europe/Madrid`,
 límite de tres PR de versiones y estrategia `increase`. `schema-validation` agrupa
 solo actualizaciones minor/patch de versiones de `ajv`, `ajv-formats` y
 `ajv-formats-draft2019`. Majors y todas las actualizaciones de `@devcontainers/cli`
@@ -54,7 +54,7 @@ No forzar upgrades ni inferir ejecución del servicio a partir de pruebas locale
 
 Los [cambios de CLI](https://github.com/devcontainers/cli/blob/v0.92.0/CHANGELOG.md) abarcan referencias con tag y digest y enlaces en 0.90, argumentos Docker y diagnóstico OCI en 0.91, y dependencias y [Node ≥22.12.0](https://github.com/devcontainers/cli/blob/v0.92.0/package.json) en 0.92. Usar directamente 0.92.0. La expectativa independiente de 0.89.0 explica el [fallo de #97](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49235447771/job/151469097701). El timeout del registro en su base anterior no demostró una regresión de la CLI.
 
-Revisar la sustitución de #72 y #97 solo tras integrar y verificar en main el cambio conjunto. Dependabot ya sustituyó #82 por #97. Conservar AJV 8.20.0 y fast-uri 3.1.9 al retirar #23. Mantener #81 independiente.
+**15 de diciembre de 2026.** El stack #102 se integró en `4c19967`. Pasó la [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49484318014). Dependabot cerró #82 y #97. El propietario puede retirar #72 (CLI 0.90.0) y #23 tras confirmar que el lock vigente conserva CLI 0.92.0, AJV 8.20.0 y fast-uri 3.1.9. Mantener #81 independiente.
 
 ## Inspección histórica de #23 · noviembre de 2026
 

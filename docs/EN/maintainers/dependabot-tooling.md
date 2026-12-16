@@ -9,9 +9,9 @@ package configuration. This adds one updater definition, not another updater.
 
 ## Scope and operation
 
-[dependabot.yml](../../../.github/dependabot.yml) adopts the requested configuration
-without deviation: npm only at `/implementacion/tooling`, weekly Monday 08:00
-`Europe/Madrid`, three open version-update PRs, `versioning-strategy: increase`.
+[dependabot.yml](../../../.github/dependabot.yml) checks npm only in
+[`/implementation/tooling`](../../../implementation/tooling/package.json) every Monday at 08:00
+`Europe/Madrid`, with three open version-update PRs and `versioning-strategy: increase`.
 Only `ajv`, `ajv-formats` and `ajv-formats-draft2019` minor/patch **version updates**
 join `schema-validation`. Majors and all `@devcontainers/cli` updates remain
 individual PRs. No ignore rules, registry credentials, automerge or approval
@@ -60,7 +60,7 @@ parsing/CI or trigger upgrades merely to demonstrate activity.
 
 [CLI changes](https://github.com/devcontainers/cli/blob/v0.92.0/CHANGELOG.md) cover tag and digest references and symlinks in 0.90, Docker arguments and OCI diagnostics in 0.91, then dependencies and [Node ≥22.12.0](https://github.com/devcontainers/cli/blob/v0.92.0/package.json) in 0.92. Use 0.92.0 directly. The independent 0.89.0 assertion explains the [#97 test failure](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49235447771/job/151469097701). The separate registry timeout on its older base did not establish a CLI regression.
 
-Review #72 and #97 for supersession only after the combined change is merged and verified on main. Dependabot already replaced #82 with #97. Preserve AJV 8.20.0 and fast-uri 3.1.9 when retiring #23. Keep #81 independent.
+**15 December 2026.** Stack #102 merged at `4c19967`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49484318014) passed. Dependabot closed #82 and #97. The owner can retire #72 (CLI 0.90.0) and #23 after confirming the current lock still has CLI 0.92.0, AJV 8.20.0 and fast-uri 3.1.9. Keep #81 independent.
 
 ## Historical PR #23 inspection · November 2026
 

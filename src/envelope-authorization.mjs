@@ -169,7 +169,7 @@ function verifyVersion(cosign) {
   const run=spawnSync(cosign,['version','--json'],{encoding:'utf8',timeout:5000,maxBuffer:16384,stdio:['ignore','pipe','ignore']});
   let version;
   try {version=JSON.parse(run.stdout).gitVersion;} catch { /* Missing/untrusted output remains an integration error. */ }
-  if(run.error||run.status!==0||version!=='v3.1.4') fail('INTEGRATION_ERROR','PINNED_COSIGN_UNAVAILABLE');
+  if(run.error||run.status!==0||version!=='v3.1.6') fail('INTEGRATION_ERROR','PINNED_COSIGN_UNAVAILABLE');
 }
 function verifyBundle(cosign,bundle,key,root,image,type) {
   const run=spawnSync(cosign,['verify-blob-attestation','--key',key,'--trusted-root',root,'--insecure-ignore-tlog',

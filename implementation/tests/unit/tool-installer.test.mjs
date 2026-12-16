@@ -41,6 +41,91 @@ sys.exit(response.get('code',0))
 }
 function absent(f,r) {assert.notEqual(r.status,0,r.stdout+r.stderr);assert.equal(fs.existsSync(f.installed),false);assert.doesNotMatch(r.stdout+r.stderr,/DO_NOT_LOG|signed\.invalid/);}
 
+test('security refresh keeps independent release, signer and bundle expectations',()=>{
+ const lock=JSON.parse(fs.readFileSync(resolve(import.meta.dirname,'../../tools.lock.json')));
+ const {helm,cosign}=lock.tools;
+ assert.equal(lock.platform,'linux/amd64');
+ assert.equal(cosign.version,'3.1.6');
+ assert.equal(cosign.url,'https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64');
+ assert.equal(cosign.sha256,'318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6');
+ assert.equal(cosign.verification.bundle,cosign.url+'.sigstore.json');
+ assert.equal(cosign.verification.identity,'keyless@projectsigstore.iam.gserviceaccount.com');
+ assert.equal(cosign.verification.issuer,'https://accounts.google.com');
+ assert.equal(lock.compatibility.cosignBundles.imageSignaturePredicate,'https://sigstore.dev/cosign/sign/v1');
+ assert.equal(helm.version,'4.3.3');
+ assert.equal(helm.url,'https://get.helm.sh/helm-v4.3.3-linux-amd64.tar.gz');
+ assert.equal(helm.sha256,'6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656');
+ assert.equal(helm.member,'linux-amd64/helm');
+ assert.equal(helm.verification.fingerprint,'BF888333D96A1C18E2682AAED79D67C9EC016739');
+});
+
+for (const kind of ['regular','missing','symlink','hardlink','duplicate','empty','linked-output']) {
+ test('archive member selection: '+kind,t=>{
+  const f=fixture(t);
+  const r=f.run(`set -eu
+source '${installer}'
+cd "$TRANSPORT_FIXTURE"
+python3 - '${kind}' <<'PY'
+import io, sys, tarfile
+case=sys.argv[1]
+with tarfile.open('tools.tgz','w:gz') as archive:
+    entry=tarfile.TarInfo('other' if case=='missing' else 'linux-amd64/helm')
+    if case in ('symlink','hardlink'):
+        entry.type=tarfile.SYMTYPE if case=='symlink' else tarfile.LNKTYPE
+        entry.linkname='guard'
+    elif case!='empty':
+        entry.size=2
+    for _ in range(2 if case=='duplicate' else 1):
+        archive.addfile(entry,io.BytesIO(b'ok'))
+PY
+echo untouched > guard
+if [[ '${kind}' == linked-output ]]; then ln -s guard output; fi
+extract_tool_member tools.tgz linux-amd64/helm output
+cat output`);
+  assert.equal(fs.readFileSync(join(f.root,'guard'),'utf8'),'untouched\n');
+  if(kind==='regular') {assert.equal(r.status,0,r.stderr);assert.equal(r.stdout,'ok');}
+  else assert.notEqual(r.status,0);
+ });
+}
+
+for (const fault of ['none','wrong-signer','bad-signature','missing-status']) {
+ test('Helm detached signature contract: '+fault,t=>{
+  const f=fixture(t);
+  const signer=fault==='wrong-signer'?'A'.repeat(40):'BF888333D96A1C18E2682AAED79D67C9EC016739';
+  const r=f.run(`source '${installer}'
+download() { return 0; }
+gpg() {
+  if [[ " $* " == *" --import "* ]]; then return 0; fi
+  [[ " $* " == *" --verify "*"release.asc archive "* ]] || return 1
+  echo '[GNUPG:] ${fault==='missing-status'?'GOODSIG':'VALIDSIG'} ${signer} date'
+  return ${fault==='bad-signature'?1:0}
+}
+verify_helm_release '${resolve(import.meta.dirname,'../../tools.lock.json')}' archive "$TRANSPORT_FIXTURE/gpg"`);
+  assert.equal(r.status===0,fault==='none',r.stderr);
+ });
+}
+
+for(const suffix of ['/', '/nested', '/./nested', '/../alias']) {
+ test('installer refuses linked prefix before writes or downloads: '+suffix,t=>{
+  const f=fixture(t);
+  fs.mkdirSync(join(f.root,'guard'));
+  fs.symlinkSync('guard',join(f.root,'alias'));
+  const r=f.run(`source '${installer}'
+PREFIX="$TRANSPORT_FIXTURE/alias${suffix}" install_security_tools`);
+  assert.notEqual(r.status,0);
+  assert.deepEqual(f.calls(),[]);
+  assert.deepEqual(fs.readdirSync(join(f.root,'guard')),[]);
+ });
+}
+test('installer rejects root aliases and relative directories',t=>{
+ const f=fixture(t);
+ const r=f.run(`source '${installer}'
+checked_install_path "$TRANSPORT_FIXTURE/./installed/" || exit 1
+for bad in / /// /. /tmp/.. relative; do
+  if checked_install_path "$bad"; then exit 1; fi
+done`);
+ assert.equal(r.status,0,r.stderr);
+});
 test('installer primary success verifies exact bytes and reports safe diagnostics',t=>{
  const f=fixture(t),r=f.run();assert.equal(r.status,0,r.stderr);assert.equal(fs.readFileSync(f.installed,'utf8'),payload);
  assert.match(r.stderr,/tool=fixture version=1.2.3 route=primary.*http=200.*exit=0.*elapsed=/);

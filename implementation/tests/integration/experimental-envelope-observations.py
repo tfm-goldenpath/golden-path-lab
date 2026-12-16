@@ -148,6 +148,28 @@ def validate_delivery(checks, revision, run_id):
     return token(DIGEST, checks.get('imageDigest'), 'image digest')
 
 
+def validate_interruption(details):
+    # Historical elapsedMs included scraping and cannot prove client duration.
+    raw = details['admission-client-interrupted']
+    detail = re.fullmatch(
+        r'clientExit=124 calls=1 clientElapsedMs=([0-9]+) webhookMs=([0-9]+) '
+        r'observationElapsedMs=([0-9]+) deadlineSeconds=([0-9]+) '
+        r'accepted=0 rejectionSeries=([0-9]+) changed=none', raw if isinstance(raw, str) else '')
+    if not detail:
+        raise ValueError('Missing interruption counter observations')
+    client, webhook, observation, deadline, series = map(int, detail.groups())
+    if not (2000 <= webhook <= observation and 4000 <= client <= observation < deadline * 1000
+            and deadline <= 30 and series >= 2):
+        raise ValueError('Inconsistent interruption counter observations')
+    server = details['deadline-expired']
+    positive = re.fullmatch(
+        r'phase=registry-paused operation=Pod-CREATE-dry-run exit=1 elapsedMs=([0-9]+) '
+        rf'deadlineSeconds={deadline} webhookMs=([0-9]+) countedCallError=True cause=context deadline exceeded',
+        server if isinstance(server, str) else '')
+    if not positive or not deadline * 1000 - 300 <= int(positive[2]) <= int(positive[1]) <= deadline * 1000 + 6000:
+        raise ValueError('Missing interruption counter positive control')
+
+
 def validate_matrix(profile, rows, summary, revision, run_id, digest):
     required = expectations(profile)
     pending = UNEXERCISED if profile == 'fixed' else {}
@@ -181,6 +203,8 @@ def validate_matrix(profile, rows, summary, revision, run_id, digest):
     for name in required:
         if name not in observed:
             raise ValueError('Missing admission case ' + name)
+    if profile == 'fixed':
+        validate_interruption({row['case']: row.get('detail') for row in rows})
     require(summary, 'matrix summary', observed=observed)
 
 
@@ -205,7 +229,7 @@ for stage in ('initial', 'replacement'):
     PAIR.update({
         f'l01-{stage}-i3-update': (REJECT, 'gp-envelope-deployments'),
         f'l01-{stage}-i3-pod-dry-run': (REJECT, 'gp-envelope-pods'),
-        f'l01-{stage}-intact': (ACCEPT, 'live-generation-template-owners-digest'),
+        f'l01-{stage}-intact': (ACCEPT, 'live-revision-after-update-and-pod'),
     })
 
 F13 = {
@@ -253,6 +277,8 @@ def validate_pair(pair, rows, revision, run_id, digest):
         expected, control = PAIR[case]
         require(row, case, **identity, digest=digest if case.startswith('l01-initial-') else second,
                 expected=expected, observed=expected, matched=True, control=control)
+        if case.endswith('-intact'):
+            require(row, case, detail='checkpoints=update,pod-dry-run')
 
 
 def validate_f13(rows, revision, run_id, digest):
