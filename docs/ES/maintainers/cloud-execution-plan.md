@@ -21,6 +21,29 @@ Cambios de M1 integrados por orden de dependencia · [M1.1 #84](https://github.c
 
 El [stack #110](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/110) integró #108 y #109 en `9fbeca3`. Coincide con el árbol `dc41b72c3a937e11328a1bf4767522c75364986c` de `2494471`. La [CI posterior](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49832957659) pasó al primer intento sin artefactos. Revisar la [seguridad mínima propuesta](../../../implementation/docs/ES/delivery-contracts.md#product-baseline). Los resultados históricos de M2.6 conservan su alcance.
 
+### ¿Qué vía de entrega conviene financiar?
+
+**Recomendamos la opción 2 sujeta a [D1–D5](#owner-decisions) y la 4 mientras falte soporte.** Mantener Linux AMD64 para quotes-node, Node independiente y Java acotado, siete controles, cuatro evidencias, entrega verificable, admisión soportada, restricciones de ejecución, retirada segura y finalización explícita. El [redespliegue vinculado al contexto](attestation-selection-contract.md#redeployment) podría evitar un registro de uso único. La selección exacta sigue pendiente. M2.6 evaluó la instalación única bajo un contrato aparte.
+
+| Vía | Beneficio y coste | Trabajo restante tras M2.7 (estimaciones) |
+| --- | --- | --- |
+| 1 · GP-RC1 actual | Preservar requisitos vigentes. Esperar selección exacta soportada. | Si aparece una versión apta, 2–4 PR para M2, 2–3 para M3 y una finalización, **5–8** en total. |
+| 2 · Revisar el reuso | Permitir reinstalación legítima con comprobaciones vigentes. Mantener todos los requisitos esenciales. Aplazar instalación única solo con aprobación. Riesgo de acciones autorizadas repetidas. | **6–10** contando la vía 1 más 1–2 PR para contexto, frescura y pruebas de redespliegue. Exige aprobación y verificador mantenido. |
+| 3 · Evaluación privada | Mostrar perfiles locales en entornos aislados desechables. El propietario debe aceptar componentes sin soporte, límites de exposición, público, plazo y retirada. Sin producción ni distribución general. | **2–3** para aislamiento, validación restringida y revisión con perfiles existentes. Distribución sujeta a autorización aparte. GP-RC1 sigue bloqueada. |
+| 4 · Esperar a upstream | Evitar un servicio de seguridad propio. Demora la entrega soportada. Mantener aislamiento y revisar parches. | **0** PR de implementación durante la espera. Reabrir con una evaluación incluida en la vía 1 o 2. |
+
+Sin calendario fiable hasta confirmar soporte y recursos. Las alternativas no se suman. Un servicio de coordinación nuevo requiere encargo y estimación propios.
+
+### Condiciones de salida en orden
+
+1. **Cerrar la investigación de M2.7** tras revisar requisitos, 28 casos, alternativas, regresiones del selector, CI del stack exacto y limpieza. Registrar opciones pendientes o descartadas. Integrar documentación no autoriza implementación.
+2. **Reabrir viabilidad técnica** en `spike/supported-admission-revalidation` solo ante un selector publicado u otra solución mantenida y una combinación Kubernetes compatible y parcheada. Reproducir el contraejemplo pertinente con la API publicada. Revisar bibliotecas integradas y permisos.
+3. **Seleccionar candidato** solo con identidad, reutilización y alcance decididos y verificación oficial de los bytes seleccionados con conflictos, ausencias y reordenación. **Iniciar implementación** con plan aislado, destino de recuperación, presupuesto y matriz de aceptación aprobados.
+4. **Cerrar técnicamente M2** tras comprobar aplicación independiente en los tres perfiles, CREATE/UPDATE reales, negativos de ejecución, reconciliación autorizada, entradas actuales y antiguas, atribución de errores, RBAC efectivo, caché, recuperación, interrupción, limpieza y reversión protegida. Exigir mantenimiento soportado y revisión del propietario. Mantener protección histórica hasta probar sustitución y vuelta atrás. Bloquear escrituras si falta destino seguro.
+5. **Autorizar M3** aparte tras M2, decisión del propietario sobre D1–D5, candidato identificado y plan de custodia probado. **Preparar GP-RC1** tras matriz completa, restauración independiente y detección de alteración, finalización explícita y revisión de límites. **Publicar** solo con aceptación, licencia, canal privado, distribución autorizada y verificación de bytes en destino.
+
+Las recomendaciones y estimaciones de M2.6 que siguen corresponden a su fecha.
+
 <a id="m26"></a>
 ## M2.6 · Viabilidad de la autorización independiente · 16 de diciembre de 2026
 
@@ -154,7 +177,7 @@ una exención. Este plan no añade soporte general de consumidores alojados.
 | M2 · `test/experimental-f13-before-results` | F13 antes de emitir | Tres tipos autenticados, inventarios estables, salida 42 y recuperación. Distinguir detección CI de admisión. |
 | M2 · `test/experimental-hosted-trust` | Límites de confianza alojada | Identificar el objeto seleccionado y evaluar la confianza en GitHub. Separar la autorización para nuevas emisiones públicas. |
 
-La preparación M3 en `chore/product-release-readiness` exige D1/D2/D4, candidato exacto, D3 (auditoría o reejecución, presupuesto, destino, responsable y caducidad) y D5 (licencia y canal privado de seguridad para revisión pública). Solo la finalización autorizada aparte repite la matriz inmutable y conserva resultados desfavorables pertinentes en un conjunto deduplicado por hash. Medir pico y bytes finales por categoría, ensayar restauración limpia, rechazo de copia alterada y fallo de transferencia, y verificar bytes remotos antes de atribuir custodia. Tras GP-RC1 priorizar #81 sobre consistencia imagen/SBOM y reevaluación por digest en despliegues y redespliegues. Calidad, políticas adicionales, IA, dashboard de gestión y herramientas de contexto siguen independientes.
+La preparación M3 en `chore/product-release-readiness` exige D1/D2/D4, candidato exacto, D3 (auditoría o reejecución, presupuesto, destino, responsable y caducidad) y D5 (licencia y canal privado de seguridad para revisión pública). Solo la finalización autorizada aparte repite la matriz inmutable y conserva resultados desfavorables pertinentes en un conjunto deduplicado por hash. Medir pico y bytes finales por categoría, ensayar restauración limpia, rechazo de copia alterada y fallo de transferencia, y verificar bytes remotos antes de atribuir custodia. Tras GP-RC1 considerar #81 y análisis continuo de digests desplegados por separado del control previo al reuso propuesto. Calidad, políticas adicionales, IA, dashboard de gestión y herramientas de contexto siguen independientes.
 
 M2 avanza por etapas: primero inspección de soporte/código/API oficiales; después,
 el contraejemplo local mínimo de criptografía/selección; luego, admisión real y casos
@@ -188,13 +211,16 @@ humana. Sin merges, releases, cambios administrativos ni publicaciones ajenas si
 autoridad explícita. No reutilizar aceptación humana antigua para atribuir aprobación
 a cambios nuevos.
 
-| Decisión para revisión conjunta | Recomendación | Alternativa y consecuencia |
-| --- | --- | --- |
-| D1 — identidad y delegación | Mantener cuatro originales por digest y verificación directa como objetivo. Revisar la [delegación propuesta](attestation-selection-contract.md#delivery-authorization-v1) por separado. | Con D, un emisor comprometido podría firmar una autorización falsa. Requiere aprobar identidades, separación y recuperación. |
-| D2 — alcance | Mantener Linux AMD64 local, quotes-node, Node independiente y Java acotado, siete controles, cuatro evidencias y admisión soportada. Calidad optativa. | Aprobar aparte una [evaluación privada](#m25) limitada y aislada con riesgo explícito. No habilita GP-RC1 ni confianza alojada. |
-| D3 — conservación | Mantener desarrollo efímero. Acordar custodia, destino y recuperación antes de adquirir material final en M3. Finalización explícita posterior. | Mayor capacidad de repetición exige más entradas. D necesitaría estado de seguridad duradero con retención aprobada y separado de los informes de desarrollo. |
-| D4 — admisión | Esperar un selector soportado. Exigir [transición protegida](immutable-envelope-authorization.md#supported-strategy), permisos mínimos, caché segura, bloqueo ante fallos y reversión ensayada. | Financiar aparte la evaluación del cierre de escrituras de D añade coste operativo. No activar autoridad, actualizar en sitio ni volver a un destino desprotegido. |
-| D5 — licencia y canal privado | El propietario elige los términos de uso y verifica un canal privado antes de la distribución general. | Restringir la evaluación sin atribuir licencias ni un canal verificado. |
+<a id="owner-decisions"></a>
+### Decisiones pendientes del propietario
+
+| Pregunta y responsable | Recomendación | Alternativa, riesgo residual y coste relativo | Condición de aceptación y bloqueo |
+| --- | --- | --- | --- |
+| D1 · ¿Qué evidencias y reutilización admitir? Seguridad | Seleccionar cuatro originales exactos por digest antes de evaluar. Verificación directa y reutilización contextual con controles actuales. Un PASS ajeno nunca rescata un FAIL. Cambiar selección exige otra aprobación. | Acciones repetidas posibles con coste medio. Delegar añade riesgo de emisor comprometido. Instalación única exige coordinación costosa. | Aprobar reglas de identidad, contradicción, revocación y reutilización. Demostrar aplicación antes de cerrar M2. |
+| D2 · ¿Qué soportamos? Producto | Mantener los tres perfiles locales Linux AMD64, carga restringida y calidad optativa fuera de resultados firmados. Reevaluar ante cambios de seguridad. | Evaluación privada más limitada con riesgo de admisión sin soporte. Ampliar plataformas, calidad firmada y análisis continuo añade mantenimiento. | Aprobar límites, vigencia de análisis, severidad y proceso de excepciones. Bloquea pruebas de aceptación y alcance GP-RC1. |
+| D3 · ¿Qué se conserva y quién lo restaura? Custodio y propietario | Retirar datos de desarrollo. Finalizar explícitamente un candidato deduplicado por hash con identidades de fuente, motor y configuración, revisión de política, material público de confianza, digest de imagen, cuatro pruebas y resultados favorables y desfavorables. | Solo auditoría cuesta menos que repetición completa. Entradas ausentes limitan reconstrucción. Proteger aparte estado de autorización y revocación. Nunca autorizar desde un archivo. | Nombrar custodio, destino, plazo y nivel de recuperación. Probar restauración y caducidad. Bloquea adquisición M3 y afirmaciones de custodia. |
+| D4 · ¿Qué versiones pueden aplicar admisión? Plataforma y seguridad | Sin sustituto aprobado. Exigir combinación soportada y parcheada, revisión exacta de política, RBAC efectivo mínimo, caché acotada y bloqueo ante incertidumbre. | Esperar demora la entrega. Verificación paralela y reversión protegida cuestan más y evitan vacíos de protección. | Aprobar versiones y objetivos de disponibilidad y recuperación. Ensayar [transición y reversión](immutable-envelope-authorization.md#supported-strategy) antes de retirar el backend histórico. Bloquea M2. |
+| D5 · ¿Quién puede reutilizar y comunicar en privado? Propietario | Elegir licencia, canal privado, política de divulgación y contacto de mantenimiento antes de distribuir. | La revisión restringida reduce el coste de mantenimiento pero deja pendientes los derechos de uso y la recepción de vulnerabilidades. | Registrar condiciones, verificar recepción privada y asignar clasificación y parches. Bloquea publicación general. |
 
 ## Clasificación del backlog para esta versión
 

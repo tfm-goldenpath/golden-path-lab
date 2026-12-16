@@ -2,6 +2,28 @@
 
 ## Current decisions and actions
 
+### CURRENT
+
+[Stack #110](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/110) merged at `9fbeca3`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49832957659) passed. M2.7 proposes the [security baseline](docs/EN/delivery-contracts.md#product-baseline) and [28 redeployment decisions](../docs/EN/maintainers/attestation-selection-contract.md#redeployment). Review the four PRs together. Integration does not approve any new trust model.
+
+### BLOCKED
+
+Technical M2, M3 and GP-RC1 need supported independent admission and exact selection. Keep Kyverno isolated. M2.6 rejected the reviewed single-installation paths. Permitting contextual reuse would leave the selection requirement intact. No implementation or adoption approval.
+
+### NEXT
+
+1. Decide [D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions), including whether legitimate repeat installations are in scope. Agree freshness, custody and recovery.
+2. While waiting, review maintenance exposure, license and private reporting. Prepare acceptance criteria independently. Keep [#81](https://github.com/tfm-goldenpath/golden-path-lab/pull/81) separate.
+3. Reopen on a qualifying release with `spike/supported-admission-revalidation`. Follow the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27) through official capabilities, real verification, protected migration and candidate review.
+
+### POST_RC1
+
+Independent extensions include SBOM/image consistency, runtime vulnerability reassessment, authenticated quality, additional policies, dashboard improvements, AI-assisted diagnosis and repair, Serena and Repomix evaluation and other consumer adapters. Separately scoped research can proceed earlier. None replaces admission.
+
+### HISTORICAL
+
+The table and dated records below preserve earlier decisions, dependencies and unfinished reviews. Use the current links above for priorities.
+
 M1 merged through [#84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84), [#85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) and [#86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86). M2.1 reached **NO_GO** at the official-capability gate on 9 December 2026. Stack #91 integrated #87–90 at `46a4527`. Adoption is pending. See the [M2.1 decision and gates](../docs/EN/maintainers/kyverno-cel-migration.md#m2-1) and the [operating modes](../docs/EN/legitimate-delivery.md#evidence-and-retirement).
 
 | Item | Current status/type | Decision owner / role | Next action | Blocks | Canonical record |

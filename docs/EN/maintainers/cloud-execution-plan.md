@@ -21,6 +21,29 @@ Merged M1 changes in dependency order · [M1.1 #84](https://github.com/tfm-golde
 
 [Stack #110](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/110) merged #108 and #109 at `9fbeca3`. It matches tree `dc41b72c3a937e11328a1bf4767522c75364986c` of `2494471`. [Post-merge CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49832957659) passed on attempt 1 with zero artifacts. Review the [proposed security baseline](../../../implementation/docs/EN/delivery-contracts.md#product-baseline). Historical M2.6 findings retain their original scope.
 
+### Which release path should we fund?
+
+**Recommend option 2 subject to [D1–D5](#owner-decisions), with option 4 while support is missing.** Keep Linux AMD64 quotes-node, independent Node and bounded Java, seven checks, four proofs, verifiable delivery, supported admission, runtime restrictions, safe cleanup and explicit evidence finalization. [Context-bound reuse](attestation-selection-contract.md#redeployment) could avoid operating a single-use ledger. It cannot solve exact selection. M2.6 assessed that advanced guarantee under a separate contract.
+
+| Path | Benefit and cost | Remaining work after M2.7 (planning estimates) |
+| --- | --- | --- |
+| 1 · Keep current GP-RC1 | Preserve the existing requirements. Release waits on supported exact selection. | If a suitable release appears, 2–4 PRs for M2, 2–3 for M3 and one finalization, **5–8** total. |
+| 2 · Revise reuse semantics | Allow legitimate repeat installations after current checks. Retain all core requirements. Explicitly defer single-installation if approved. Residual risk of repeated authorized actions. | **6–10** assuming path 1 plus 1–2 PRs for context, freshness and redeployment tests. Requires owner approval and a maintained verifier. |
+| 3 · Private evaluation only | Demonstrate local profiles in disposable isolated environments. Owner must explicitly accept unsupported components, exposure limits, audience, term and teardown. No production or general distribution. | **2–3** for isolation, restricted validation and review assuming existing profiles. Separate authorization for any distribution. GP-RC1 stays blocked. |
+| 4 · Wait for upstream | Avoid a custom security service. Delays supported delivery. Maintain isolation and review patches. | **0** implementation PRs while waiting. Reopen with one assessment included in path 1 or 2. |
+
+No reliable schedule before support and resource checks. These are alternatives, not additive commitments. A new coordination service needs a separate estimate and mandate.
+
+### Exit conditions in order
+
+1. **Close M2.7 research** after review of the baseline, 28 cases, alternatives, selector regressions, exact stack CI and cleanup. Record rejected or pending choices. Integrating the documents grants no implementation authority.
+2. **Reopen technical feasibility** on `spike/supported-admission-revalidation` only with a published selector or other maintained solution and a compatible patched Kubernetes combination. Reproduce the relevant counterexample against the released API. Review embedded libraries and privileges.
+3. **Select a candidate** only after the owner fixes identity, reuse and scope and the official verifier authenticates the selected bytes under conflicting, missing and reordered inputs. **Start implementation** only with an approved isolated plan, recovery target, budget and acceptance matrix.
+4. **Close technical M2** after independent enforcement for all scoped profiles, real CREATE/UPDATE, runtime negatives, authorized reconciliation, fresh and stale inputs, error attribution, effective RBAC, cache, outage recovery, interruption, cleanup and protected reversal. Require supported maintenance and owner review. Keep legacy enforcement until replacement and rollback are proven. Freeze writes if no safe target exists.
+5. **Authorize M3** separately after M2, owner disposition of D1–D5, one identified candidate and a tested custody plan. **Prepare GP-RC1** only after the full candidate matrix, independent restoration and tamper checks, explicit finalization and review of limitations. **Publish** only after owner acceptance, licensing, private reporting, authorized distribution and verified destination bytes.
+
+The following M2.6 recommendations and estimates are dated context.
+
 <a id="m26"></a>
 ## M2.6 · Independent authorization feasibility · 16 December 2026
 
@@ -148,7 +171,7 @@ not an implied waiver. No general hosted-consumer support is added by this plan.
 | M2 · `test/experimental-f13-before-results` | F13 before issuance | Three authenticated types, stable inventories, exit 42 and recovery. Separate CI detection from admission. |
 | M2 · `test/experimental-hosted-trust` | Hosted boundaries | Identify the exact selected object and evaluate GitHub trust. Gate new public issuance separately. |
 
-M3 preparation in `chore/product-release-readiness` requires D1/D2/D4, an exact candidate, D3 (audit or replay, budget, destination, custodian and expiry) and D5 (license and private security channel for public review). Only separately authorized finalization reruns the immutable matrix and keeps relevant unfavorable results in one hash-deduplicated set. Measure peak and final bytes by category, test clean restoration, tamper rejection and transfer failure, and verify remote bytes before claiming custody. After GP-RC1 prioritize #81 on image/SBOM consistency and digest reassessment on deployment and redeployment. Quality, additional policies, AI, management dashboard and context tools remain independent.
+M3 preparation in `chore/product-release-readiness` requires D1/D2/D4, an exact candidate, D3 (audit or replay, budget, destination, custodian and expiry) and D5 (license and private security channel for public review). Only separately authorized finalization reruns the immutable matrix and keeps relevant unfavorable results in one hash-deduplicated set. Measure peak and final bytes by category, test clean restoration, tamper rejection and transfer failure, and verify remote bytes before claiming custody. After GP-RC1 consider #81 and continuous assessment of deployed digests separately from the proposed pre-reuse check. Quality, additional policies, AI, management dashboard and context tools remain independent.
 
 M2 proceeds in gates: inspect official support/source/API first, then the minimal
 local cryptographic/selection counterexample, then real admission and hosted cases
@@ -178,13 +201,16 @@ is automated review, never human acceptance. No merges, releases, administrative
 changes or unrelated publications without explicit authority. Do not reopen old
 human acceptance to claim approval of new changes.
 
-| Decision for joint review | Recommendation | Alternative and consequence |
-| --- | --- | --- |
-| D1 — identity and delegation | Retain four selected originals per digest and direct verification as the goal. Review [proposed delegation](attestation-selection-contract.md#delivery-authorization-v1) separately. | Under D a compromised issuer could sign a false authorization. Approve identities, separation and recovery explicitly. |
-| D2 — scope | Retain local Linux AMD64, quotes-node, independent Node and bounded Java, seven checks, four proofs and supported admission. Quality remains optional. | Separately approve a limited, isolated [private evaluation](#m25) with explicit risk. This cannot qualify GP-RC1 or hosted trust. |
-| D3 — custody | Keep development ephemeral. Agree custody, destination and recovery before M3 acquisition. Finalize explicitly later. | Stronger repeatability needs more inputs. D would need durable security state with approved retention separate from development reports. |
-| D4 — admission | Await a supported selector. Require [protected transition](immutable-envelope-authorization.md#supported-strategy), least privilege, cache safety, fail-closed behavior and rehearsed reversal. | Separately funding a write barrier assessment for D increases operating cost. No trust activation, in-place upgrade or fallback to an unprotected target. |
-| D5 — license and private channel | Owner selects reuse terms and verifies private reporting before general distribution. | Restrict evaluation without claiming a license or verified channel. |
+<a id="owner-decisions"></a>
+### Pending owner decisions
+
+| Question and responsible role | Recommendation | Alternative, residual risk and relative cost | Acceptance condition and dependency |
+| --- | --- | --- | --- |
+| D1 · Which evidence and reuse can we trust? Security owner | Select four exact originals per digest before evaluation. Verify directly and allow context-bound reuse on current checks. Unselected PASS never overrides FAIL. Changed selection needs fresh approval. | Repeated actions remain possible at medium cost. Delegation adds issuer compromise. Strict single-installation adds high coordination cost. | Approve identity, contradiction, revocation and reuse rules. Demonstrate enforcement before M2 closure. |
+| D2 · What do we support? Product owner | Keep the three local Linux AMD64 profiles, restricted workload and optional quality outside signed results. Require fresh assessments on security changes. | A narrower private evaluation retains unsupported admission risk. More platforms, signed quality and continuous scanning add maintenance. | Approve profile limits, scan freshness, severity and exception process. Blocks acceptance tests and GP-RC1 scope. |
+| D3 · What survives and who restores it? Custodian and owner | Retire development data. Explicitly finalize one hash-deduplicated candidate with source, engine and configuration identities, policy revision, public trust material, image digest, four proofs and favorable and unfavorable checks. | Audit-only storage costs less than full replay. Missing inputs limit reconstruction. Operational authority and revocation state need independent protection. Never authorize from an archive. | Name custodian, destination, term and recovery level. Test restoration and expiry. Blocks M3 acquisition and custody claims. |
+| D4 · Which versions may enforce admission? Platform and security owners | No approved replacement. Require a supported patched pair, exact policy revision, minimum effective RBAC, bounded cache and fail-closed behavior on uncertainty. | Waiting delays delivery. Parallel verification and protected reversal cost more but avoid an enforcement gap. | Approve versions, availability and recovery objectives. Rehearse [cutover and reversal](immutable-envelope-authorization.md#supported-strategy) before retiring the legacy backend. Blocks M2. |
+| D5 · Who may reuse and report privately? Repository owner | Choose licensing terms, a private reporting channel, disclosure policy and maintenance contact before distribution. | Restricted review lowers maintenance cost but leaves reuse rights and vulnerability intake unresolved. | Record terms, verify private intake and assign triage and patch ownership. Blocks general release. |
 
 ## Backlog classification for this version
 
