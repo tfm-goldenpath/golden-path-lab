@@ -197,15 +197,16 @@ La colección final es estricta y no sigue enlaces. `checksums.json` verifica
 bytes locales, no firmas ni autorización de despliegue.
 
 Revise `unit-tests.log` y `errors.json` de cada fase ante errores. Descarga fallida
-no significa pruebas ejecutadas. `result.json` identifica recuperación externa a
-los artefactos cuando retirada/colección falla. Use `python3
+no significa pruebas ejecutadas. Un recorrido completo puede rechazar una entrada
+y terminar la limpieza. Si la retirada o la recogida quedan incompletas,
+`result.json` identifica el trabajo de recuperación externo. Use `python3
 "$ENGINE/src/java-tests.py" cleanup "$QUALITY_OUTPUT/tests"` sustituyendo la fase
 registrada; exige ID, propietario e imagen exactos. No elimine trabajo vivo.
 
 CI usa Ubuntu con Node/Docker y motor por SHA; calidad activa o pruebas ordinarias
 una vez, con resumen y verificación incluso al rechazar. El runner alojado retira sus informes. Sin Docker-in-Docker
 privilegiado, secretos de publicación ni cambios de admisión. El
-[registro único](../EN/maintainers/consumer-quality-validation.md) distingue fixtures
+[contrato de pruebas](maintainers/java-consumer-validation.md#verificación-de-los-casos-de-calidad-java) distingue fixtures
 locales/CI del motor de ejecución alojada en un repositorio consumidor real.
 
 Para el desajuste observado universal/NVM: examine `type -a node npm npx`,

@@ -1,5 +1,13 @@
 # Validación del consumidor Java — seguimiento de PR #78
 
+## Verificación de los casos de calidad Java
+
+Desde la raíz del motor ejecute `node implementation/tests/integration/java-quality.mjs "$NEW_DIRECTORY"` con un destino nuevo bajo un directorio temporal propio. Cada aviso de Actions separa el resultado del producto, la integridad de los archivos y la causa observada. Un `ERROR/2` con hashes válidos puede ocurrir antes de compilar. Exija `fixtureAccepted=true` y la causa correspondiente. Los recibos históricos conservan su interpretación original.
+
+Tras comprobar identidad, retirada y Surefire, el caso positivo exige cobertura válida. El de umbral exige un déficit calculado con recuentos exactos y pruebas correctas. El de aserción identifica la única prueba JUnit que debe fallar. La clase sin ejecutar debe aparecer sin cobertura y explicar el incumplimiento al repetir el cálculo sin ella. Los dos errores requieren que se ejecute la prueba controlada y que el recolector detecte el directorio en lugar de los datos JaCoCo o el enlace exacto de informes sin seguirlo ni recoger el centinela.
+
+Los fallos de descarga, ejecución, evidencias o limpieza invalidan la integración. Consulte `rejectedAt` y el posible síntoma de Maven. Un recorrido completo permite retirar el trabajo tras rechazar la entrada. Si la retirada o la recogida quedan incompletas, compruebe la recuperación. CI retira el directorio temporal. En local corresponde a quien lo creó, sin archivar evidencias de desarrollo.
+
 ## Resolución de Maven
 
 Las pruebas y la puerta de calidad comparten `MAVEN_ARGS` de `src/java-tests.py`. Cada ejecución parte de un repositorio privado vacío. Las fases de calidad lo comparten dentro de esa ejecución, incluidos los fallos de resolución en caché. La construcción de imagen conserva el Dockerfile fijo del consumidor y sus valores de transporte predeterminados. JaCoCo usa herramientas fijadas por separado.

@@ -219,7 +219,8 @@ or resolves external entities. Final collection is strict and follows no links.
 
 A compilation or dependency download failure is ERROR even without Surefire XML.
 Check each phase's `unit-tests.log` and `errors.json`; missing/unsafe data and
-instrumentation failures remain errors. If retirement or collection fails,
+instrumentation failures remain errors. A completed scan may reject an unsafe entry
+and still finish cleanup. If retirement or collection is incomplete,
 `result.json` identifies recovery directories outside uploadable evidence. Retire
 only a phase's verified container with `python3 "$ENGINE/src/java-tests.py" cleanup
 "$QUALITY_OUTPUT/tests"` (substitute the recorded phase). Never delete live recovery
@@ -229,7 +230,7 @@ The starter workflow uses Ubuntu with Node/Docker and the exact engine checkout.
 Opted-in consumers invoke this public command; otherwise the bounded ordinary
 Java tests run once. Rejections appear in the job summary. The hosted runner retires its reports. No privileged
 Docker-in-Docker, publication secrets or admission changes are introduced.
-See the [single quality validation record](maintainers/consumer-quality-validation.md)
+See the [Java fixture checks](maintainers/consumer-quality-validation.md#java-fixture-verification)
 for actual local/engine-CI observations, distinct from hosted consumer execution.
 
 For the observed universal-image/NVM mismatch, inspect `type -a node npm npx`,
