@@ -170,7 +170,7 @@ Keep the old protected target intact until the new target enforces every gate. F
 <a id="m26"></a>
 ### M2.6 · Can admission enforce one delivery? · 16 December 2026
 
-**Gate A did not pass.** NO_GO for the configurations below. A stronger deletion protocol remains INCONCLUSIVE. None earned GO_FOR_BOUNDED_EXPERIMENT. B and C have no newer stable release. Prefer a supported direct selector if one ships. D would add key custody and durable lifecycle state even if the cluster could check a signed grant today.
+**Gate A did not pass.** NO_GO for the configurations below. A stronger deletion protocol remains INCONCLUSIVE. None earned GO_FOR_BOUNDED_EXPERIMENT. B and C have no newer stable release. Prefer a supported direct selector if one ships. D would add key custody and durable lifecycle state even if the cluster could check a signed grant today. [Proposed contract and conditions to reopen](attestation-selection-contract.md#delivery-authorization-v1).
 
 #### A counterexample at the storage boundary
 

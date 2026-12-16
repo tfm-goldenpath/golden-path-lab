@@ -23,6 +23,8 @@ Merged M1 changes in dependency order · [M1.1 #84](https://github.com/tfm-golde
 
 [M2.6 gate A](immutable-envelope-authorization.md#m26) stops experimentation. NO_GO for the reviewed configurations. INCONCLUSIVE for closure with a provable write barrier. Gates B and C for D cryptography and admission are NOT_EXECUTED. Keep the lab isolated and retain the support requirement. Technical M2 remains open, M3 and GP-RC1 blocked. M2.5 integration leaves human acceptance pending.
 
+Review [delivery-authorization/v1](attestation-selection-contract.md#delivery-authorization-v1) and D1–D5 together. All require owner decisions. After a relevant release, recheck on `spike/supported-admission-revalidation`. Estimate 5–8 PRs after M2.6 only if a maintained path emerges (2–4 to revalidate, implement and prove M2, 2–3 for M3 and one authorized finalization). Without a viable route there is no reliable estimate.
+
 The following M2.5 actions and estimates are historical.
 
 <a id="m25"></a>
@@ -173,11 +175,11 @@ human acceptance to claim approval of new changes.
 
 | Decision for joint review | Recommendation | Alternative and consequence |
 | --- | --- | --- |
-| D1 — authorization identity | Preserve exact selection of four originals per digest. Keep E experimental. Unselected conflicts cannot override the trusted decision. | A changed E needs fresh preparation. Delegating trust to a delivery issuer requires separate approval. |
-| D2 — version boundary | Keep all three local GP-RC1 profiles and supported admission. Quality remains optional and outside signed results. | A [private evaluation](#m25) requires a separate scope decision. Hosted issuance remains gated. |
-| D3 — retention and final custody | Accept ephemeral development, limits below, one fresh final candidate archive; use an existing owner-approved remote destination when finalizing. | Stronger offline reexecution needs additional pinned inputs/storage. Choose that level and destination before M3 acquisition; no new storage service is a prerequisite. |
-| D4 — supported admission | NO_GO. No supported route meets the selection contract. Assess [independent authorization](immutable-envelope-authorization.md#supported-strategy) before funding implementation. | Require minimal privileges, isolated comparison, cache, failure, full interruption and protected rollback tests. |
-| D5 — license/private security channel | Owner selects reuse terms and confirms a private reporting route before a generally reusable/public release. | Keep an explicitly restricted evaluation candidate without claiming a license grant or verified private channel. No license is invented by the agent. |
+| D1 — identity and delegation | Retain four selected originals per digest and direct verification as the goal. Review [proposed delegation](attestation-selection-contract.md#delivery-authorization-v1) separately. | Under D a compromised issuer could sign a false authorization. Approve identities, separation and recovery explicitly. |
+| D2 — scope | Retain local Linux AMD64, quotes-node, independent Node and bounded Java, seven checks, four proofs and supported admission. Quality remains optional. | Separately approve a limited, isolated [private evaluation](#m25) with explicit risk. This cannot qualify GP-RC1 or hosted trust. |
+| D3 — custody | Keep development ephemeral. Agree custody, destination and recovery before M3 acquisition. Finalize explicitly later. | Stronger repeatability needs more inputs. D would need durable security state with approved retention separate from development reports. |
+| D4 — admission | Await a supported selector. Require [protected transition](immutable-envelope-authorization.md#supported-strategy), least privilege, cache safety, fail-closed behavior and rehearsed reversal. | Separately funding a write barrier assessment for D increases operating cost. No trust activation, in-place upgrade or fallback to an unprotected target. |
+| D5 — license and private channel | Owner selects reuse terms and verifies private reporting before general distribution. | Restrict evaluation without claiming a license or verified channel. |
 
 ## Backlog classification for this version
 

@@ -170,7 +170,7 @@ Mantener intacto el destino protegido anterior hasta que el nuevo aplique todos 
 <a id="m26"></a>
 ### M2.6 · Autorización de una sola entrega · 16 de diciembre de 2026
 
-**Puerta A no superada.** NO_GO para las configuraciones estudiadas. Un protocolo más fuerte de cierre permanece INCONCLUSIVE. Ninguna justifica GO_FOR_BOUNDED_EXPERIMENT. B y C siguen sin nueva versión estable. Priorizar un selector directo con soporte si se publica. D añade custodia de claves y estado duradero incluso con verificación criptográfica en admisión.
+**Puerta A no superada.** NO_GO para las configuraciones estudiadas. Un protocolo más fuerte de cierre permanece INCONCLUSIVE. Ninguna justifica GO_FOR_BOUNDED_EXPERIMENT. B y C siguen sin nueva versión estable. Priorizar un selector directo con soporte si se publica. D añade custodia de claves y estado duradero incluso con verificación criptográfica en admisión. [Contrato de revisión y criterios de reapertura](attestation-selection-contract.md#delivery-authorization-v1).
 
 #### Contraejemplo en la persistencia
 
