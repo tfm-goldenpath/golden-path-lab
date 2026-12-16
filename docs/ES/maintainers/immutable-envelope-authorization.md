@@ -167,6 +167,63 @@ Inventariar [las cinco políticas activas](../../../implementation/policies/kyve
 
 Mantener intacto el destino protegido anterior hasta que el nuevo aplique todos los controles. Congelar cambios durante la transición. Ante un fallo, detener nuevas escrituras, volver solo a un destino aprobado que conserve la protección y repetir sondas negativas y positivas. Si ninguno cumple, mantener el bloqueo. Retirar el controlador anterior y sus credenciales tras verificar la vía nueva y ensayar la reversión. No conmutar automáticamente. Siguen sin probarse la reversión en caliente y la interrupción de la entrega completa.
 
+<a id="m26"></a>
+### M2.6 · Autorización de una sola entrega · 16 de diciembre de 2026
+
+**Puerta A no superada.** NO_GO para las configuraciones estudiadas. Un protocolo más fuerte de cierre permanece INCONCLUSIVE. Ninguna justifica GO_FOR_BOUNDED_EXPERIMENT. B y C siguen sin nueva versión estable. Priorizar un selector directo con soporte si se publica. D añade custodia de claves y estado duradero incluso con verificación criptográfica en admisión. [Contrato de revisión y criterios de reapertura](attestation-selection-contract.md#delivery-authorization-v1).
+
+#### Contraejemplo en la persistencia
+
+Supongamos firma, emisor, destino, plantilla y vigencia perfectos. Se razona sobre interfaces publicadas, sin ejecutar solicitudes.
+
+1. Kubernetes admite A, pero otra comprobación o la escritura falla. Consumir el permiso al admitir impide el reintento legítimo. Una simulación tampoco puede producir efectos de entrega. Véanse [efectos externos](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#side-effects) y [validación final e idempotencia](https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/).
+2. Si A persiste y después se borra, los mismos bytes y permiso vigente pueden crear otro UID. Ambos CREATE carecen de objeto previo. Ni el identificador de solicitud, la imagen o la caché distinguen el reintento. Una réplica con datos antiguos también puede desconocer la revocación.
+3. Incluso retirando el permiso antes del borrado y consultando el estado en directo, dos solicitudes pueden superar admisión antes del cierre. Una persiste y la otra se retrasa hasta que el nombre queda libre. [Validar precede a escribir](https://github.com/kubernetes/kubernetes/blob/v1.37.4/staging/src/k8s.io/apiserver/pkg/registry/generic/registry/store.go#L569-L594). [CREATE](https://github.com/kubernetes/kubernetes/blob/v1.37.4/staging/src/k8s.io/apiserver/pkg/storage/etcd3/store.go#L297-L336) comprueba ausencia de la clave de destino sin comparar la revisión de un permiso separado. Agotar el tiempo no prueba el fin de las escrituras. La concurrencia optimista con UID y revisión previos ayuda en UPDATE.
+
+Denegar DELETE al desplegador ayuda. Prohibirlo para siempre, admitir solo UPDATE sobre objetos precreados o confiar en el desplegador cambia el requisito. Reabrir A con una barrera soportada que cubra escritores, borrado, sustitución de namespace, recolección y recuperación, incluida la escritura tardía tras revocar. Un servicio propio de reconciliación exigiría autorización, custodia, exclusión de escritores antiguos, recuperación, guardias y revisión de seguridad.
+
+#### Matriz de capacidades
+
+La [matriz canónica con fuentes, privilegios y avisos](../../EN/maintainers/immutable-envelope-authorization.md#m26) detalla las versiones y referencias para repetir la revisión por etiqueta. S = SUPPORTED, P = PARTIAL, U = UNSUPPORTED en esa composición, ? = UNKNOWN. Emisor e imagen corresponden al objeto verificado. Firma se refiere al permiso de entrega. Clúster exige identidad fiable, NS es namespace, carga incluye configuración, C/U distingue CREATE y UPDATE. Reuso mide su prevención, reintento incluye respuesta perdida, caché exige seguridad ante datos antiguos, separación se refiere al desplegador y Pods incluye demostrar ascendencia.
+
+| Vía | Firma | Emisor | Audiencia | Clúster | NS | Carga | Imagen | C/U |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| VAP | U | U | U | P | S | S | S | S |
+| JWT + VAP | S | S | S | P | S | S | S | S |
+| Kyverno IVP | P | S | P | P | S | S | S | S |
+| Policy Controller + VAP | P | S | P | P | S | S | S | S |
+| Gatekeeper + JWT | S | S | S | P | S | S | S | S |
+| OPA + GET directo | S | S | S | P | S | S | S | S |
+| Ratify + Gatekeeper plantilla de imagen | U | S | U | U | U | U | S | P |
+| Kubewarden política de imagen | U | S | U | U | U | U | S | P |
+| Connaisseur | U | S | U | U | U | U | S | P |
+| kubectl sigstore | P | S | U | U | P | P | P | U |
+| Binary Authorization v1 | U | S | U | P | P | U | S | U |
+
+| Vía | Tiempo | Reuso | Reintento | Revocar | Rotar | Caché | Separación | Pods |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| VAP | U | U | P | P | U | P | P | P |
+| JWT + VAP | P | U | P | P | P | P | P | P |
+| Kyverno IVP | S | U | P | P | P | P | P | P |
+| Policy Controller + VAP | P | U | P | U | P | P | P | P |
+| Gatekeeper + JWT | S | U | P | P | P | P | P | P |
+| OPA + GET directo | S | U | P | P | P | P | P | P |
+| Ratify + Gatekeeper plantilla de imagen | U | U | U | U | P | P | P | P |
+| Kubewarden política de imagen | U | U | U | U | P | P | P | P |
+| Connaisseur | U | U | U | U | P | P | P | P |
+| kubectl sigstore | U | U | U | U | P | ? | U | U |
+| Binary Authorization v1 | U | U | U | P | P | ? | P | P |
+
+| Opción publicada | Límite y coste estimado |
+| --- | --- |
+| Kubernetes 1.37.4, ramas mantenidas 1.35–1.37 | VAP compara campos a bajo coste. JWT añade emisor y claves del API server. Un token portador carece de revocación individual y el parámetro puede venir de caché. |
+| Kyverno 1.20.0 y Policy Controller 0.15.1 con VAP | B mantiene la selección por fecha en 1.34–1.37. C verifica E local pero su tabla publicada llega a 1.29. Coste medio y alto respectivamente por políticas, registro y privilegios. Sus cachés carecen de estado por entrega. |
+| Gatekeeper 3.24.0 y OPA directo 1.23.2 | JWT permite verificar firma, emisor, audiencia y fechas si se exigen. La réplica de inventario es eventual. OPA permite GET sin caché entre consultas y excluye efectos externos mediante http.send. Coste medio o alto según quién gestione TLS y estado. |
+| Ratify 1.4.9 con Gatekeeper, Kubewarden 1.39.0 con verify-image-signatures 1.0.15 y Connaisseur 3.14.1 | Mismo resultado para otra instalación de la imagen. Revisar correspondencias vacías, aprobación automática de descendientes y cachés de 10, 60 y 30 s respectivamente. Desactivar la aprobación automática en Connaisseur limita la validación a Pods y puede admitir un Deployment cuyos Pods se rechacen. Coste medio a alto por proveedores, registro y permisos. |
+| k8s-manifest-sigstore 0.5.4 y Binary Authorization v1 | El cliente es evitable. La segunda vía requiere plataforma gestionada y valida imágenes por atestador. Ninguna acredita admisión independiente por entrega en kind. |
+
+Los módulos integrados requieren revisión propia. Destacan las versiones de Cosign en B/C y OPA en Gatekeeper y Ratify. Los permisos proceden de las fuentes y charts, sin prueba efectiva de RBAC para D. Aplicar la [transición protegida](#supported-strategy) en cualquier sustitución. Un [resumen de verificación SLSA](https://slsa.dev/spec/v1.2/verification_summary) describe la evaluación de artefactos sin conceder una instalación exclusiva. No se afirma conformidad VSA.
+
 <a id="m2-review"></a>
 ### Observaciones de M2 · stack #96 integrado
 

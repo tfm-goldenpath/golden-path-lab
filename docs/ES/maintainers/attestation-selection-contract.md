@@ -14,6 +14,94 @@ identidad de declaración. No hubo nueva admisión ni ejecución alojada; siguen
 pendientes aprobación humana, adopción y desbloqueo de implementación. Las
 observaciones fechadas siguientes conservan su procedencia original.
 
+<a id="delivery-authorization-v1"></a>
+## Propuesta M2.6 · delivery-authorization/v1 · 16 de diciembre de 2026
+
+**Diseño para revisión.** La [puerta A](immutable-envelope-authorization.md#m26) detiene la experimentación. Esta propuesta deja intactos el ADR histórico y la confianza activa. D1 exige decidir si Kubernetes puede delegar la verificación de los cuatro originales. Con comprobación directa, admisión autentica cada objeto seleccionado. Con delegación, un emisor comprometido podría firmar una decisión falsa aunque Kubernetes comprobara perfectamente la firma.
+
+```mermaid
+flowchart LR
+    C[Commits de fuente y motor] --> P[Productor de evidencias]
+    P -->|Cuatro originales por imagen| V[Verificador independiente]
+    V -->|Decisión autenticada| I[Emisor]
+    I -->|Permiso firmado| S[Estado protegido de entrega]
+    R[Autoridad de revocación] --> S
+    D[Desplegador] -->|Deployment| A[Verificador de admisión]
+    S -->|Permiso y época vigentes| A
+    T[Administrador de políticas] -->|Confianza y reglas| A
+    A -->|Aceptación| W[Política de ejecución]
+    W -->|Aceptación| K[Persistencia del API]
+    K -->|UID y revisión observados| S
+    K -->|Solicitudes de controladores para ReplicaSets y Pods| A
+```
+
+El diagrama expresa requisitos. Ambas comprobaciones son obligatorias con independencia del orden de los webhooks. La observación de persistencia requiere reconciliación confiable, pendiente de demostrar.
+
+### Permisos mínimos e impacto de un compromiso
+
+| Identidad | Acceso necesario | Riesgo y respuesta |
+| --- | --- | --- |
+| Productor | Construir y publicar su imagen y cuatro evidencias, sin clave de entrega. | Puede falsear entradas. Proteger fuente y proceso y verificar de forma independiente. |
+| Verificador previo | Leer bytes seleccionados, fuente, política y confianza. Autenticar su decisión ante el emisor. | Puede informar falsamente. Vincular identidad, entradas y política para repetir la verificación. |
+| Emisor | Leer decisión e intención aprobadas, firmar el permiso y proponer una reserva, sin escritura de cargas ni administración de confianza. | Puede autorizar entregas falsas. Suspender clave y permisos, revisar instancias y volver a verificar. |
+| Desplegador | Enviar el Deployment y observar estado en un namespace. Limitar nombre en admisión. Sin suplantación, borrado, hijos directos, emisión de tokens, escalado ni políticas. | Puede reintentar o retener la acción aprobada sin elegir otro permiso. |
+| Admisión | Autenticar la solicitud, leer confianza, estado y ascendientes exactos. Sin firma, lectura general de Secrets ni escritura de cargas. | Puede omitir controles. Aislar administración, auditar y mantener política de ejecución independiente. |
+| Administrador de políticas | Gestionar reglas, enlaces, identidades, emisor y confianza bajo revisión. | Puede redefinir la frontera. Separar de emisión y despliegue y auditar los cambios. |
+| Revocación | Avanzar épocas de denegación para destino, permiso o clave. Sin emisión, reversión ni borrado de estado. | Puede bloquear entregas u omitir revocaciones. Supervisión independiente y bloqueo de emergencia. |
+| Reconciliación pendiente | Serializar reserva y cierre y observar escrituras y descendencia, sin firmar ni cambiar confianza. | Puede reabrir permisos. Proteger monotonía y comprobar recuperación por separado. |
+
+El [rol actual](../../../src/lib/local-environment.sh) admite escrituras de Pods y la automatización usa la administración de kind para suplantar la cuenta de servicio. Faltan pruebas efectivas entre namespaces, subrecursos, suplantación, secretos y políticas.
+
+### Información autenticada obligatoria
+
+Usar una implementación mantenida de un formato estándar como [JWS](https://www.rfc-editor.org/rfc/rfc7515) con [JWT](https://www.rfc-editor.org/rfc/rfc7519) y [reglas de validación específicas](https://www.rfc-editor.org/rfc/rfc8725). El perfil describe semántica y deja abierta la implementación. Autenticar cabecera protegida y contenido original antes de confiar en los campos. Rechazar claves duplicadas, ausencias, ambigüedades, versiones, algoritmos o extensiones críticas inadmisibles, datos sin firma y URLs externas de confianza. Exigir firma asimétrica, `typ`, `kid` y `alg` protegidos, un algoritmo permitido por clave fijada para el emisor y solo la clave pública de verificación en admisión.
+
+| Grupo | Quién lo determina | Comparación obligatoria |
+| --- | --- | --- |
+| Permiso | Emisor y administración | `delivery-authorization/v1`, tipo exclusivo, ID único de entrega (`jti`), emisor, audiencia única de admisión, clave, desplegador autorizado, ID y revisión de política y época de confianza frente a reserva vigente y actor autenticado. Identificar la emisión por SHA-256 de los bytes exactos del permiso firmado. |
+| Vigencia | Emisor bajo límites administrativos | Segundos enteros UTC, `iat ≤ nbf < exp`, duración máxima y `nbf ≤ ahora < exp` en cada decisión inicial. Bloquear si faltan límites o el reloj es incierto o alcanza una frontera dentro de su margen de error. |
+| Imagen y origen | Intención aprobada y verificador | Registro, repositorio y digest OCI inmutable por imagen Linux AMD64. En índices, autenticar el descriptor antes de admitir. Exigir resolución inequívoca al manifiesto de plataforma verificado. Bloquear si no se puede imponer la imagen escaneada y autenticada. Comprobar el digest efectivo al desplegar. Contrastar repositorio, ref autorizada, commit completo, consumidor y perfil, repositorio y commit del motor, hash de configuración versionada e identidades de verificación y construcción con la preparación confiable. Exigir el vínculo completo del consumidor cuando corresponda, incluidos `producer`, `engineSnapshot`, `consumerSnapshot` y `configurationSha256`. |
+| Destino | Administración e intención aprobada | Identidad local fiable de clúster, nombre y UID vivo de namespace, grupo, versión, tipo y nombre, nombre y UID de cuenta de servicio, operación, plantilla y política de controladores. CREATE requiere reserva del nombre libre. UPDATE vincula además UID, generación, plantilla y resourceVersion exacta previos. |
+| Decisión | Verificador y firma del emisor | Cuatro asociaciones, identidad autenticada de decisión, perfil de confianza, `golden-path-v1`, revisión exacta y PASS global y por control. Vincular cada evidencia con fuente, imagen y entrega. |
+
+La preparación confiable bajo política administrativa fija intención y cuatro selecciones independientemente del solicitante. La identidad de clúster se fija al aprovisionar cada instancia y se cambia tras recrearla. El permiso incluye la proyección tipada completa aprobada. El emisor reserva un ID único y antes de firmar contrasta la decisión autenticada del verificador sobre ese ID, intención, selecciones y revisión de política. Nunca reutilizar una decisión previa. Admisión obtiene la reserva por destino y operación, verifica el permiso y compara decisión, fuente, política y destino con el estado protegido y la solicitud real tras mutaciones. El solicitante no elige valores esperados mediante etiquetas, anotaciones o tokens.
+
+Por digest, autenticar los [cuatro predicados](../../../src/contracts.mjs) de firma `https://sigstore.dev/cosign/sign/v1`, CycloneDX `https://cyclonedx.org/bom`, SLSA `https://slsa.dev/provenance/v1` y `https://tfm-goldenpath.dev/attestations/verification-results/v1`. Validar sujetos, confianza, esquemas y contenido según los [contratos vigentes](../../../implementation/docs/ES/delivery-contracts.md). Exigir `unitTests`, `manifestPolicy`, `workflowPolicy`, `vulnerabilityPolicy`, `signature`, `sbom` y `provenance`. La calidad Node/Java sigue optativa y fuera de resultados firmados. Las claves locales no demuestran identidad alojada ni transparencia.
+
+Registrar firmante y perfil, sujeto, localización y digest del descriptor OCI, digest del bundle, SHA-256 de los bytes originales de la declaración firmada decodificada e identidad del envoltorio DSSE completo en su representación declarada. Conservar durante la verificación los bytes exactos o referencias inmutables. [E](immutable-envelope-authorization.md#local-envelope) identifica el blob clásico publicado por separado. Si se usa, exigir asociación exacta de contenido, tipo y firmas. No reconstruir originales serializando JSON. Cambios de representación, firma o selección requieren otra aprobación. Duplicados idénticos y reordenación son inocuos. Un FAIL seleccionado con PASS ajeno o un SBOM sin firma de imagen bloquean la emisión.
+
+### Persistencia, reintentos y revocación
+
+Exigir un historial autoritativo duradero por clúster, instancia de namespace y carga, transiciones condicionales atómicas y épocas crecientes que excluyan escritores antiguos. Proteger el nombre incluso al cambiar UID. Leer en admisión nunca consume el permiso. **Implementación sin demostrar.**
+
+| Evento | Resultado exigido |
+| --- | --- |
+| Reserva | Reservar un único permiso e intención exacta antes del envío. Una simulación solo evalúa. Duplicados concurrentes pueden validarse, pero como máximo persiste una transición inicial. Rechazar otra intención. El UID de solicitud solo correlaciona diagnósticos. |
+| Fallo o respuesta perdida | Conciliar lectura consistente e historial confiable. Reintentar la misma reserva vigente solo sin escritura previa y con destino ausente en CREATE o predecesor intacto en UPDATE. Si existe la escritura exacta, devolver éxito observado sin reaplicar. AlreadyExists por sí solo resulta insuficiente. Bloquear ambigüedades. |
+| Persistencia y mantenimiento | Registrar UID, generación, plantilla, controladores y revisiones activas. Una decisión protegida separada para esa instancia permite reparar después de caducar el permiso inicial, sin autorizar otro despliegue. Sin ella, impedir sustituciones y advertir la pérdida de disponibilidad. |
+| UPDATE o reversión | Exigir permiso nuevo incluso para el mismo digest, redespliegue o vuelta atrás. Deployment permite actualizaciones incondicionales. Comparar el predecesor firmado con oldObject en cada evaluación y exigir escritura condicional. Un rollout requiere un cambio de plantilla aprobado, como una marca de revisión vinculada. La misma plantilla puede reutilizar un ReplicaSet. La marca por sí sola no concede autoridad. Cambios de resourceVersion, incluso de estado, obligan a preparar de nuevo. Autorizar ambas revisiones solo en el solapamiento explícito y retirar la anterior. |
+| Revocación, caducidad o borrado | La caducidad termina la autorización inicial. Revocar también detiene el mantenimiento afectado. Cerrar escrituras, drenar o invalidar solicitudes previas hasta persistencia, conciliar escrituras tardías y guardar el cierre antes de liberar el nombre. Impedir elusión por borrado de namespace o recolección. Recrear exige nueva época y permiso. Una persistencia tardía tras caducar o revocar queda en cuarentena sin mantenimiento automático. Contener Pods existentes requiere acción aparte. |
+| Caída y recuperación | Sin emisor no hay permisos nuevos. El mantenimiento exige estado vigente independiente. Bloquear ante pérdida de cuórum, datos antiguos, reloj incierto o verificador caído. Restaurar contrastando el último avance fiable independiente y los UID vivos. Ante historial incierto, congelar y reautorizar en una época nueva. |
+
+Guardar en caché solo la verificación inmutable, identificada por permiso exacto, clave, política, época de confianza y destino. Revalidar vigencia, revocación, actor, padres y solicitud en cada operación. Limitar la caché al primer vencimiento aplicable. Distribuir primero la nueva confianza, acotar solapamiento, emitir con la clave nueva y retirar la antigua tras el cierre. Un compromiso anula el solapamiento. Nunca recuperar permisos antiguos de caché o respaldo.
+
+### Comparación de la carga final
+
+Usar el mismo esquema, conversión y valores por defecto de Kubernetes en preparación y validación final. Comparar una proyección tipada de la especificación completa del Deployment, la plantilla del Pod y los metadatos controlables. Conservar el orden de las listas y la presencia de campos cuando sean significativos. Ignorar el orden de los mapas y normalizar las cantidades con exactitud. Equiparar un campo omitido únicamente a su valor predeterminado documentado. Rechazar campos duplicados y desconocidos en preparación y exigir decodificación estricta en la vía de envío. Admisión ve el objeto ya decodificado y no detecta campos descartados. Rechazar mutaciones sin modelar. Una simulación ayuda a prever inyecciones, pero hay que verificar de nuevo el objeto real tras mutaciones y cada actualización.
+
+- Incluir selectores, réplicas, estrategia, etiquetas, anotaciones, cuenta y montaje de token, secretos de descarga, contenedores normales e init incluidos sidecars, imágenes por digest, comandos, argumentos, sondas, ciclo de vida, recursos, puertos, red, planificación, contextos de seguridad, volúmenes, montajes y entorno. Exigir versiones inmutables protegidas de ConfigMaps y Secrets externos sin sustitución durante la vida de la carga o prohibir sus referencias. Nunca copiar secretos en el permiso.
+- Excluir estado, managedFields, tiempos del servidor y UID, generación y resourceVersion generados de la igualdad deseada. Verificar identidad y concurrencia aparte. Restringir el estado a escritores autenticados y denegar cambios de metadatos salvo los modelados como la revisión del controlador.
+- Solo el planificador aprobado puede vincular un Pod apto con un nodo Linux AMD64 verificado. Controlar bindings y pods/binding incluidos los metadatos que añaden al Pod. Denegar finalizadores y propietarios sin aprobar, imágenes inyectadas, Pods directos, depuración y contenedores efímeros, escalado y vías alternativas. [tfm-runtime](../../../implementation/policies/kyverno/render.py) sigue independiente incluso con permiso válido en F11. D trasladaría las comprobaciones de tfm-signature, tfm-sbom, tfm-provenance y tfm-results al verificador previo, sujeto a D1.
+- Exigir controladores autenticados de Deployment para ReplicaSets y de ReplicaSet para Pods. Validar cadena viva de UID, namespace, revisión activa y plantilla derivada exacta. Validar nombres generados, etiquetas, hash, selectores y valores predeterminados según las reglas fijadas. Una ownerReference resulta insuficiente. Limitar escrituras a reconciliación y réplicas permitidas. Impedir adopciones huérfanas y transformaciones desconocidas. Observar aparte Pods Ready, digest y HTTP.
+
+### Reapertura
+
+**A** exige una barrera soportada o alternativa equivalente. **B** requiere firmas reales y verificador oficial sobre los casos anteriores, emisor, clave o audiencia incorrectos, límites temporales, rotación, campos alterados o ambiguos, originales sustituidos, estado antiguo y recuperación. **C** requiere clúster aislado con parches, RBAC efectivo, L01, F11, integridad tras cada rechazo, reinicio, límites de tiempo, caché fría y caliente, concurrencia, reversión protegida y limpieza. Sin ejecución de B ni C para D.
+
+En F13 distinguir inventario completo sin resultados en CI, imposibilidad de emitir, rechazo de admisión sin permiso y rechazo directo por falta del original. El último exige verificación directa. En el [F13 anterior](immutable-envelope-authorization.md#local-envelope) no hubo solicitud de admisión antes de emitir los resultados. Conservar NOT_EXECUTED en esa frontera. Un negativo exige entrada prevista, control alcanzado, motivo preciso y contraparte positiva íntegra. Errores de red, permisos, dependencias, transporte, verificador o almacenamiento bloquean como fallos operativos. Un código no nulo es insuficiente.
+
+## Decisión y alcance históricos
+
 Propuesta experimental separada, **1 de noviembre de 2026**:
 `spike/inmutable-envelope-authorization` investiga identificar el blob OCI del
 envoltorio DSSE completo por SHA-256, asociado al mismo objeto autenticado y

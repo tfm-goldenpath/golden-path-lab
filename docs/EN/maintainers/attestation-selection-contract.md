@@ -11,6 +11,92 @@ signatures and fails statement-identity equivalence. No new admission or hosted
 execution; design/adoption approval and the implementation gate remain pending.
 The dated observations below retain their original provenance.
 
+<a id="delivery-authorization-v1"></a>
+## M2.6 proposal · delivery-authorization/v1 · 16 December 2026
+
+**Design for review only.** [Gate A](immutable-envelope-authorization.md#m26) found no qualifying deployment path. This section defines the obligations of a future candidate. It changes neither the dated ADR below nor the active verifier. The key D1 decision is whether Kubernetes may trust another principal's finding about the originals. Direct verification requires admission to authenticate the selected objects itself. Delegation makes a compromised issuer capable of authorizing a false result even with perfect signature verification in Kubernetes.
+
+```mermaid
+flowchart LR
+    C[Source and engine commits] --> P[Evidence producer]
+    P -->|Four originals per image| V[Independent verifier]
+    V -->|Authenticated decision| I[Delivery issuer]
+    I -->|Signed grant| S[Protected delivery state]
+    R[Revocation authority] --> S
+    D[Deployer] -->|Deployment request| A[Admission verifier]
+    S -->|Current grant and epoch| A
+    T[Policy administrator] -->|Trust and rules| A
+    A -->|Allow| W[Runtime policy]
+    W -->|Allow| K[API storage]
+    K -->|Observed UID and revision| S
+    K -->|Controller requests for ReplicaSets and Pods| A
+```
+
+Arrows express required checks and observations. Admission and runtime checks must both pass regardless of webhook order. The return from storage requires trusted reconciliation. No such service is installed.
+
+### Minimum authority and compromise boundary
+
+| Principal | Smallest required access | If compromised |
+| --- | --- | --- |
+| Producer | Build and publish its own image and four scoped proofs. No grant key. | Can lie about inputs. Require protected build identity, source and independent checks. |
+| Pre-authorization verifier | Read selected registry bytes, source, pinned policy and trust. Authenticate its decision to issuer only. | Can misreport verification. Bind its identity, inputs and policy and permit independent recheck. |
+| Issuer | Read verified decision and approved intent, sign only this grant, propose one reservation. No workload writes or trust administration. | Can mint false decisions. Suspend key and affected grants, reassess running instances and require fresh verification. |
+| Deployer | Submit the named Deployment in one namespace, observe status. Admission constrains CREATE by name. No impersonation, deletes, direct children, token minting, scale or policy writes. | Can retry or withhold the approved action. Cannot select another grant. |
+| Admission verifier | Authenticate requests, read pinned trust, current state and exact live parents. No grant key, arbitrary Secret reads or workload writes. | Could bypass authorization. Isolate administration, audit decisions and retain independent runtime enforcement. |
+| Policy administrator | Manage narrowly scoped bindings, approved issuers, target identity, runtime and trust revisions under reviewed changes. | Can redefine the boundary. Separate from issuance and deployment and audit changes independently. |
+| Revocation authority | Advance deny epochs for grants, keys or targets. Cannot issue, roll back or erase state. | Can stop delivery or withhold revocation. Require independent monitoring and emergency freeze. |
+| Lifecycle reconciler (missing) | Serialize reservations and closure, observe durable writes and verified controller lineage. No signing or trust changes. | Can reopen consumed grants. Protect monotonic state and require independent recovery checks. |
+
+The [current lab role](../../../src/lib/local-environment.sh) includes Pod writes. The harness uses kind administration to impersonate that service account. These proposed restrictions need effective cross-namespace, subresource, impersonation, secret and policy access tests. A role manifest alone cannot establish them.
+
+### Required authenticated information
+
+Use a maintained verifier for a standard signed representation such as [JWS](https://www.rfc-editor.org/rfc/rfc7515) carrying [JWT](https://www.rfc-editor.org/rfc/rfc7519) claims with [separate validation rules](https://www.rfc-editor.org/rfc/rfc8725). This is a semantic profile, without a selected wire implementation. Authenticate the protected header and original payload before using claims. Reject duplicate keys, missing or ambiguous values, unsupported versions, algorithms or critical extensions, unsigned data and externally supplied trust URLs. Require an asymmetric signature, protected `typ`, `kid` and `alg`, and one permitted algorithm per pinned issuer key. Admission holds only the public verification key. Never derive authority from the request.
+
+| Authenticated group | Determined by | Mandatory comparison |
+| --- | --- | --- |
+| Grant | Issuer and policy administrator | Require `delivery-authorization/v1`, distinct token type, unique delivery ID (`jti`), issuer, one audience for this admission domain, key ID, authorized deployer identity, policy ID, revision and trust epoch. Match the single current reservation and authenticated caller. Identify this issuance by SHA-256 of exact signed grant bytes. |
+| Interval | Issuer within administrator limits | Integer UTC seconds, `iat ≤ nbf < exp`. Enforce a configured maximum lifetime and `nbf ≤ now < exp` at each initial decision. Block uncertain clocks, unknown limits or intervals overlapping a boundary within clock uncertainty. |
+| Image and source | Approved intent plus verifier | Exact registry, repository and immutable OCI digest for each image. Require Linux AMD64. For an index, authenticate the descriptor link before admission. Require unambiguous resolution to the verified platform manifest. Block unless the exact scanned and authenticated image can be enforced. Recheck the effective digest after rollout. Match source repository, authorized ref and full commit, consumer/profile, engine repository and commit, committed configuration hash, verifier and build identities to trusted preparation. Require the complete consumer binding where applicable, including `producer`, `engineSnapshot`, `consumerSnapshot` and `configurationSha256`. |
+| Destination | Administrator and approved intent | Match the locally pinned cluster identity, namespace name and live UID, API group/version/kind, workload name, service account name and UID, operation, authorized template and controller policy. CREATE requires the reserved absent slot. UPDATE also binds the prior workload UID, generation, template and exact resourceVersion. |
+| Decision | Verifier, signed over by issuer | Require the selected four associations below, authenticated decision identity, trust profile, `golden-path-v1`, exact policy revision, PASS result and each required PASS. Bind every association to this source, image and delivery. |
+
+Trusted preparation under administrator policy fixes intent and four exact selections independently of the submitter. Pin a distinct cluster identity at provisioning and replace it on recreation. Include the complete approved typed projection in the grant. The issuer reserves a unique ID for evaluation and checks the verifier's authenticated decision over that ID, intent, selections and policy revision before signing. Never reuse an earlier decision. The admission verifier obtains the reservation by trusted target and operation, verifies the grant and compares the decision references, source, policy and target against protected state and the actual final request. A label, annotation or bearer-selected permit cannot set any expected value.
+
+For each digest require all four [contract predicates](../../../src/contracts.mjs) independently. Verify image signature `https://sigstore.dev/cosign/sign/v1`, CycloneDX `https://cyclonedx.org/bom`, SLSA `https://slsa.dev/provenance/v1` and `https://tfm-goldenpath.dev/attestations/verification-results/v1`. Validate authenticated subjects, trust, schemas and content under the [current contracts](../../../implementation/docs/EN/delivery-contracts.md). Require `unitTests`, `manifestPolicy`, `workflowPolicy`, `vulnerabilityPolicy`, `signature`, `sbom` and `provenance`. Optional Node/Java quality remains outside signed results. Local keys prove nothing about hosted certificate and transparency checks.
+
+Record per predicate the signer and trust profile, subject, evidence locator and OCI descriptor digest, bundle digest, SHA-256 of the original decoded signed statement bytes and identity of the complete DSSE envelope in its declared representation. Preserve exact source bytes or immutable byte references during verification. [E](immutable-envelope-authorization.md#local-envelope) specifically hashes a separately published classic envelope blob. Require exact payload, type and signature association if E is used. Never reconstruct any original by serializing parsed JSON. Neither descriptor nor grant hash replaces a statement hash. Changed representation, signature or selection needs fresh approval under this proposal. Reordering and identical duplicates are inert. Selected FAIL plus unselected PASS, or SBOM without image signature, must block issuance.
+
+### Persistence, retries and revocation
+
+Require a single authoritative, durable history per cluster, namespace incarnation and workload slot, with atomic conditional transitions and monotonic fencing epochs. Maintain a name-level guard across UID changes. Admission reads never consume a permission. These are **requirements without a demonstrated implementation**.
+
+| Event | Required outcome |
+| --- | --- |
+| Reserve and attempt | Reserve one signed grant and exact intent before submission. A dry run only evaluates. Concurrent identical requests can validate against the same reservation, but at most one initial transition may persist. Reject another intent. A request UID correlates diagnostics only. |
+| Failure or lost response | Reconcile against a consistent read and trusted write history. Retry the same live reservation only with no earlier commit and either an absent CREATE target or the intact UPDATE predecessor. If the matching commit exists, return observed success to the coordinator without reapplying. AlreadyExists alone is insufficient. Block ambiguous state. |
+| Commit and maintenance | Record observed UID, generation, approved template, controller identities and allowed active revisions. A separate protected maintenance decision for that incarnation permits controller repair after initial grant expiry. No fresh top-level write follows from it. Without that decision, block replacements and report availability loss. |
+| Update and rollback | Require a fresh grant even for the same digest, redeployment or rollback. [Deployment permits unconditional updates](https://github.com/kubernetes/kubernetes/blob/v1.37.4/pkg/registry/apps/deployment/strategy.go#L148-L150). Compare the signed predecessor with oldObject on every evaluation and require a conditional write. A rollout needs an approved template change such as a bound revision marker. [An unchanged template can reuse a ReplicaSet](https://github.com/kubernetes/kubernetes/blob/v1.37.4/pkg/controller/deployment/util/deployment_util.go#L611-L638). A marker alone conveys no authority. A changed resourceVersion, including status churn, requires re-preparation. Allow old and new descendants only for the explicit overlap, then retire the old revision. |
+| Revoke, expire or delete | End initial eligibility at expiry. Revocation also stops maintenance for the affected scope. Fence writers, drain or invalidate prior admissions through persistence, reconcile any late commit and retain a tombstone before freeing the name. Forbid bypass through namespace deletion or garbage collection. Recreation requires a new epoch and grant. Quarantine late commits after expiry or revocation without automatic maintenance. Running Pods need separate containment. |
+| Outage or restoration | No new grants during issuer outage. Existing maintenance requires independently current state. Stop protected writes on lost quorum, stale data, uncertain time or unavailable verifier. Restore against an independently trusted high-water mark, reconcile live UIDs and deny unknown histories. Without a safe baseline, freeze and reauthorize under a new epoch. |
+
+Cache only immutable verification work keyed by exact grant, key, policy, trust epoch and target. Recheck live eligibility, revocation, time, caller, parent and request every time. Limit cache lifetime to the earliest applicable deadline. For planned rotation distribute new trust first, bound overlap, issue with the new key and retire the old key after fencing. Compromise overrides overlap immediately. Never restore an older allow from cache or backup.
+
+### Comparing the final workload
+
+Use the same pinned Kubernetes schema and conversion/defaulting rules in trusted preparation and final validation. Compare a typed projection of the complete desired Deployment spec and Pod template plus all user-controlled metadata. Preserve list order and presence where significant. Ignore map ordering, normalize typed quantities exactly and equate omitted fields only to documented defaults. Reject duplicate and unknown fields in preparation and require [strict decoding](https://github.com/kubernetes/kubernetes/blob/v1.37.4/staging/src/k8s.io/apiserver/pkg/endpoints/handlers/create.go#L119-L137) on the protected submission path. Admission sees the decoded object and cannot detect discarded fields. Reject unmodeled mutations. An authorized server dry run helps predict defaults and approved injection, but the real post-mutation object must match again. Revalidate every update and deny uncovered write paths.
+
+- Include selectors, replicas, rollout strategy, labels and annotations, service account and token mounting, pull secrets, all regular and init containers including sidecars, images by digest, commands, arguments, probes, lifecycle, resources, ports, network, scheduling, Pod and container security contexts, volumes, mounts and environment. Bind external ConfigMaps and Secrets to protected immutable versions and prevent replacement for the lifetime of the workload. Otherwise forbid those references. Do not copy secret values into grants.
+- Exclude status, managedFields, server times and generated UID, generation and resourceVersion from desired equality. Check identity and concurrency separately. Restrict status to authenticated status writers and reject metadata changes except modeled deltas such as the [controller revision](https://github.com/kubernetes/kubernetes/blob/v1.37.4/pkg/controller/deployment/sync.go#L289-L297).
+- Allow only the approved scheduler to bind each eligible Pod to a verified Linux AMD64 node. Check both bindings and pods/binding paths including [metadata merged onto the Pod](https://github.com/kubernetes/kubernetes/blob/v1.37.4/pkg/registry/core/pod/storage/storage.go#L258-L274). Reject unapproved finalizers, owner changes, injected images, direct Pods, debug and ephemeral container updates, scale and other subresource bypasses. Keep [tfm-runtime](../../../implementation/policies/kyverno/render.py) independent. A valid grant cannot excuse F11. Under D1, delegating tfm-signature, tfm-sbom, tfm-provenance and tfm-results would require prior verification and independent grant enforcement at admission.
+- Require the authenticated Deployment controller for ReplicaSets and ReplicaSet controller for Pods. Verify a live unbroken owner UID chain, namespace, active revision and exact derived template. Validate generated names, revision labels, template hash, selectors and controller defaults against pinned derivation rules. An ownerReference alone is insufficient. Limit controller writes to authorized reconciliation and replica bounds. Refuse orphan adoption and unknown transformations. Observe Ready Pods, effective digest and HTTP separately.
+
+### Reopening the gates
+
+**Gate A** first requires a supported path that demonstrates the missing write barrier or an equally strong alternative. **B** then needs real signed fixtures and the official verifier for the table above, wrong issuer/key/audience, time and rotation edges, modified or ambiguous fields, swapped originals, stale state and recovery. **C** needs an isolated patched cluster, real RBAC, L01, F11, denial integrity, restart, deadlines, cold and warm cache, concurrency, protected reversal and verified cleanup. None ran for D.
+
+For F13 distinguish complete inventory and missing results in CI, refusal to issue, Kubernetes denial for a missing grant, and direct denial for a missing original. The last requires a direct checker. [Historical F13](immutable-envelope-authorization.md#local-envelope) made no pre-issuance admission request. Preserve NOT_EXECUTED. Count a negative only with the expected input, reached control, precise reason and intact positive counterpart. Network, permissions, dependencies, transport, verifier or storage errors block progress as operational failures. A nonzero exit proves no rejection by itself.
+
 ## Decision and scope
 
 ### Separate experimental proposal — 1 November 2026

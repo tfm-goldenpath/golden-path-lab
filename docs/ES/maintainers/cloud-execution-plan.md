@@ -16,6 +16,17 @@ gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=develo
 
 Cambios de M1 integrados por orden de dependencia · [M1.1 #84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84) → [M1.2 #85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) → [M1.3 #86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86).
 
+<a id="m26"></a>
+## M2.6 · Viabilidad de la autorización independiente · 16 de diciembre de 2026
+
+El [stack #106](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/106) integró #103–105 y #107 en `b7d186e`. La [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49781785983) pasó al primer intento. Su árbol `28d999e1d70799ae5ecc136ca1299d48f943ae02` coincide con `b038009` de #107 y la fusión sintética `e42f96e`. Los [dos intentos fallidos de #105](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49495249256) siguen atribuidos a la resolución Maven antes de Surefire, con causa raíz desconocida. Por separado, en #107 pasaron [push](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49760861685), [PR](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49760884116) y la [integración acumulada de E](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49760884070), incluida admisión Java, tiempos separados y ambas comprobaciones L01 por revisión.
+
+La [puerta A de M2.6](immutable-envelope-authorization.md#m26) detiene la experimentación. NO_GO para las configuraciones revisadas. INCONCLUSIVE para un cierre con barrera verificable. B y C quedan NOT_EXECUTED como puertas de criptografía y admisión de D. Mantener el laboratorio aislado y la exigencia de soporte. M2 sigue abierto, M3 y GP-RC1 bloqueados. La integración de M2.5 deja pendiente la aceptación humana.
+
+Revisar [delivery-authorization/v1](attestation-selection-contract.md#delivery-authorization-v1) y D1–D5 en conjunto. Todas requieren decisión del propietario. Tras una publicación pertinente, revalidar en `spike/supported-admission-revalidation`. Estimación condicionada de 5–8 PR posteriores a M2.6 si aparece una vía mantenida (2–4 para revalidar, implementar y comprobar M2, 2–3 para M3 y una finalización autorizada). Sin vía viable no hay estimación fiable.
+
+Las acciones y estimaciones de M2.5 que siguen corresponden a su fecha.
+
 <a id="m25"></a>
 ## Revisión M2.5 y próxima decisión · 15 de diciembre de 2026
 
@@ -174,11 +185,11 @@ a cambios nuevos.
 
 | Decisión para revisión conjunta | Recomendación | Alternativa y consecuencia |
 | --- | --- | --- |
-| D1 — identidad de autorización | Mantener la selección exacta de cuatro originales por digest y E experimental. Los conflictos no seleccionados no alteran la decisión de confianza. | Cambiar E exige otra preparación. Delegar confianza en un emisor de entregas requiere aprobación separada. |
-| D2 — alcance de versión | Mantener los tres perfiles locales de GP-RC1 y la admisión soportada. La calidad sigue optativa y fuera de los resultados firmados. | Una [evaluación privada](#m25) exige decidir su alcance aparte. La emisión alojada sigue restringida. |
-| D3 — conservación y custodia final | Aceptar desarrollo efímero, límites siguientes y un archivo nuevo del candidato final; usar un destino remoto existente aprobado por el propietario al finalizar. | Reejecución offline más fuerte necesita otras entradas fijadas/almacenamiento. Elegir nivel y destino antes de adquirir material para M3; no exigir un servicio de almacenamiento nuevo. |
-| D4 — admisión soportada | NO_GO. Ninguna vía soportada cumple el contrato de selección. Evaluar la [autorización independiente](immutable-envelope-authorization.md#supported-strategy) antes de financiar la implementación. | Exigir privilegios mínimos, comparación aislada, pruebas de caché, fallo, interrupción completa y reversión protegida. |
-| D5 — licencia/canal privado de seguridad | El propietario elige condiciones de reutilización y confirma un canal privado antes de una release pública/de reutilización general. | Mantener un candidato de evaluación explícitamente restringido, sin afirmar concesión de licencia ni canal privado verificado. El agente no inventa una licencia. |
+| D1 — identidad y delegación | Mantener cuatro originales por digest y verificación directa como objetivo. Revisar la [delegación propuesta](attestation-selection-contract.md#delivery-authorization-v1) por separado. | Con D, un emisor comprometido podría firmar una autorización falsa. Requiere aprobar identidades, separación y recuperación. |
+| D2 — alcance | Mantener Linux AMD64 local, quotes-node, Node independiente y Java acotado, siete controles, cuatro evidencias y admisión soportada. Calidad optativa. | Aprobar aparte una [evaluación privada](#m25) limitada y aislada con riesgo explícito. No habilita GP-RC1 ni confianza alojada. |
+| D3 — conservación | Mantener desarrollo efímero. Acordar custodia, destino y recuperación antes de adquirir material final en M3. Finalización explícita posterior. | Mayor capacidad de repetición exige más entradas. D necesitaría estado de seguridad duradero con retención aprobada y separado de los informes de desarrollo. |
+| D4 — admisión | Esperar un selector soportado. Exigir [transición protegida](immutable-envelope-authorization.md#supported-strategy), permisos mínimos, caché segura, bloqueo ante fallos y reversión ensayada. | Financiar aparte la evaluación del cierre de escrituras de D añade coste operativo. No activar autoridad, actualizar en sitio ni volver a un destino desprotegido. |
+| D5 — licencia y canal privado | El propietario elige los términos de uso y verifica un canal privado antes de la distribución general. | Restringir la evaluación sin atribuir licencias ni un canal verificado. |
 
 ## Clasificación del backlog para esta versión
 
