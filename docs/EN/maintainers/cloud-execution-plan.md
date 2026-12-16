@@ -16,6 +16,11 @@ gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=develo
 
 Merged M1 changes in dependency order · [M1.1 #84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84) → [M1.2 #85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) → [M1.3 #86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86).
 
+<a id="m27"></a>
+## M2.7 · Product proposal · 16 December 2026
+
+[Stack #110](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/110) merged #108 and #109 at `9fbeca3`. It matches tree `dc41b72c3a937e11328a1bf4767522c75364986c` of `2494471`. [Post-merge CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49832957659) passed on attempt 1 with zero artifacts. Review the [proposed security baseline](../../../implementation/docs/EN/delivery-contracts.md#product-baseline). Historical M2.6 findings retain their original scope.
+
 <a id="m26"></a>
 ## M2.6 · Independent authorization feasibility · 16 December 2026
 

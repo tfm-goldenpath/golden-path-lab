@@ -16,6 +16,11 @@ gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=develo
 
 Cambios de M1 integrados por orden de dependencia · [M1.1 #84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84) → [M1.2 #85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) → [M1.3 #86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86).
 
+<a id="m27"></a>
+## M2.7 · Propuesta de producto · 16 de diciembre de 2026
+
+El [stack #110](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/110) integró #108 y #109 en `9fbeca3`. Coincide con el árbol `dc41b72c3a937e11328a1bf4767522c75364986c` de `2494471`. La [CI posterior](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49832957659) pasó al primer intento sin artefactos. Revisar la [seguridad mínima propuesta](../../../implementation/docs/ES/delivery-contracts.md#product-baseline). Los resultados históricos de M2.6 conservan su alcance.
+
 <a id="m26"></a>
 ## M2.6 · Viabilidad de la autorización independiente · 16 de diciembre de 2026
 
