@@ -5,37 +5,127 @@ import os
 from pathlib import Path
 import re
 import subprocess
+from typing import NamedTuple
 from urllib.parse import unquote
 
 SHA = re.compile(r'[a-f0-9]{40}')
 
 
+# Includes the tested merge. Bound both Git subprocesses and stack traversal.
+MAX_STACK_DEPTH = 8
+TRUNK = 'refs/remotes/origin/main'
+
+
+class Comparison(NamedTuple):
+    paths: list[str] | None
+    reason: str
+    ancestor: str | None = None
+
+
+class UncertainHistory(Exception):
+    pass
+
+
+def valid_sha(value):
+    return SHA.fullmatch(value) and value != '0' * 40
+
+
+def git(*args):
+    try:
+        return subprocess.run(['git', '--no-replace-objects', *args], capture_output=True,
+                              check=True, timeout=15).stdout
+    except (OSError, subprocess.SubprocessError) as error:
+        raise UncertainHistory('git-error') from error
+
+
 def changed(base, head):
-    if any(not SHA.fullmatch(s) or s == '0' * 40 for s in (base, head)):
+    if not all(map(valid_sha, (base, head))):
         return None
-    diff = subprocess.run(['git', 'diff', '--name-only', '--no-renames', '-z', base, head, '--'],
-                          capture_output=True)
-    if diff.returncode:
+    try:
+        diff = git('diff', '--name-only', '--no-renames', '--ignore-submodules=none', '-z', base, head, '--')
+    except UncertainHistory:
         return None
-    return [p.decode(errors='surrogateescape') for p in diff.stdout.split(b'\0') if p]
+    return [p.decode(errors='surrogateescape') for p in diff.split(b'\0') if p]
+
+
+def commit(sha):
+    # Reject tags even if they peel to the expected commit.
+    if git('cat-file', '-t', sha).strip() != b'commit':
+        raise UncertainHistory('not-commit')
+    tree, *parents = git('show', '-s', '--no-show-signature', '--format=%T %P', sha).decode('ascii').split()
+    return tree, parents
+
+
+def common_base(left, right):
+    bases = git('merge-base', '--all', left, right).decode('ascii').split()
+    if len(bases) != 1:
+        raise UncertainHistory('ambiguous-ancestry')
+    return bases[0]
+
+
+def stack_layers(first, base, head, ancestor):
+    """Prove each lower merge joins the preceding layer to its actual branch tip."""
+    layers = []
+    upper = head
+    while first != ancestor:
+        if len(layers) >= MAX_STACK_DEPTH - 1:
+            raise UncertainHistory('depth-limit')
+        tree, parents = commit(first)
+        if len(parents) != 2:
+            raise UncertainHistory('invalid-chain')
+        earlier, lower = parents
+        # The immediate lower tip is supplied by the event. Deeper tips must be
+        # the unique common ancestor of that merge and the branch above it.
+        if (not layers and lower != base) or lower == upper or common_base(first, upper) != lower:
+            raise UncertainHistory('invalid-chain')
+        if tree != commit(lower)[0]:
+            raise UncertainHistory('invalid-chain')
+        layers.append((earlier, first))
+        first, upper = earlier, lower
+    if not layers or upper == ancestor or common_base(ancestor, upper) != ancestor:
+        raise UncertainHistory('invalid-chain')
+    return layers
+
+
+def compare_stack(base, tested, head):
+    """Bound the scope of the exact PR checkout. Uncertainty requires all jobs."""
+    if not all(map(valid_sha, (base, tested, head))):
+        return Comparison(None, 'invalid-sha')
+    try:
+        if git('rev-parse', '--is-shallow-repository').strip() != b'false':
+            raise UncertainHistory('shallow')
+        trunk = git('show-ref', '--verify', '--hash', TRUNK).decode('ascii').strip()
+        for sha in (trunk, base, head):
+            commit(sha)
+        tested_tree, parents = commit(tested)
+        if len(parents) != 2 or parents[1] != head or parents[0] == head:
+            raise UncertainHistory('invalid-parents')
+        first = parents[0]
+        ancestor = common_base(trunk, tested)
+        comparisons = [(base, tested), (ancestor, tested)]
+        if first == base:
+            common_base(base, head)
+            reason = 'ordinary'
+        else:
+            if tested_tree != commit(head)[0]:
+                raise UncertainHistory('invalid-chain')
+            comparisons.extend(stack_layers(first, base, head, ancestor))
+            reason = 'stack'
+
+        # Keep intermediate changes even if another layer reverted them.
+        paths = set()
+        for before, after in dict.fromkeys(comparisons):
+            delta = changed(before, after)
+            if delta is None:
+                raise UncertainHistory('git-error')
+            paths.update(delta)
+        return Comparison(sorted(paths), reason, ancestor)
+    except UncertainHistory as error:
+        return Comparison(None, str(error))
 
 
 def stack_paths(base, tested, head):
-    """Cover both the event diff and all inherited changes in this tested merge."""
-    if any(not SHA.fullmatch(s) or s == '0' * 40 for s in (base, tested, head)):
-        return None
-    def git(*args):
-        result = subprocess.run(['git', *args], text=True, capture_output=True)
-        return result.stdout.strip() if result.returncode == 0 else None
-    if git('show', '-s', '--format=%P', tested) != base + ' ' + head:
-        return None
-    ancestor = git('merge-base', 'refs/remotes/origin/main', tested)
-    if not ancestor:
-        return None
-    immediate, cumulative = changed(base, tested), changed(ancestor, tested)
-    if immediate is None or cumulative is None:
-        return None
-    return sorted(set(immediate) | set(cumulative))
+    return compare_stack(base, tested, head).paths
 
 
 def guide(path):
@@ -143,16 +233,27 @@ def main():
     parser.add_argument('base')
     parser.add_argument('head')
     parser.add_argument('--check-links', action='store_true')
-    parser.add_argument('--pr-head', default='')
+    parser.add_argument('--pr-head')
     parser.add_argument('--envelope', choices=('auto','all',*ENVELOPE_JOBS))
     args = parser.parse_args()
-    paths = (stack_paths(args.base, args.head, args.pr_head) if args.pr_head
-             else changed(args.base, args.head))
+    comparison = None
+    if args.pr_head is not None and args.envelope in (None, 'auto'):
+        comparison = compare_stack(args.base, args.head, args.pr_head)
+        paths = comparison.paths
+    else:
+        paths = changed(args.base, args.head)
     if args.envelope:
         selected = envelope_jobs(paths, args.envelope)
         print('lanes=' + json.dumps(selected, separators=(',', ':')))
         if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
             with open(summary, 'a', encoding='utf-8') as stream:
+                mode = comparison.reason if comparison else 'direct' if args.envelope == 'auto' else 'manual'
+                print(f'Experimental scope · {args.envelope} · {mode}', file=stream)
+                if comparison:
+                    for label, value in [('Base', args.base), ('Head', args.pr_head), ('Merge', args.head),
+                                         ('Common ancestor', comparison.ancestor)]:
+                        if value and valid_sha(value):
+                            print(f'- {label} `{value}`', file=stream)
                 for job in ENVELOPE_JOBS:
                     print(f"- {job} — {'selected' if job in selected else 'NOT_EXECUTED (outside selected inputs)'}", file=stream)
     elif args.check_links:

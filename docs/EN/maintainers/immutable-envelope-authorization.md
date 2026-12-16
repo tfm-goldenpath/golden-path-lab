@@ -55,7 +55,9 @@ Before creating the selected ClusterImagePolicy, the installer submits the same 
 
 The ordinary development lifecycle retires the whole owned cluster, registry and private materials. After an interrupted delivery, use `bash bin/deliver cleanup "$absolute_state"` with the printed recovery receipt. Subsequent ordinary deliveries select Kyverno by omitting the backend option. The experiment adds one controller replica, CRDs, webhooks, native policies, one private classic manifest plus four envelope blobs per image, and one additional verification pass over the four local canonical bundles. Hosted identity, project release and cutover remain pending.
 
-The read-only experimental workflow checks both parents of the tested merge, then combines the immediate diff with changes since its common ancestor with main. An unknown input or comparison selects every job. Only intentional omissions can bypass a dependency. A failed prerequisite blocks later trials. Use the PR checks to identify the tested tree, selected jobs and actual outcomes.
+The experimental workflow checks the tested merge's ordered parents and combines its immediate diff with changes since the unique common ancestor with `origin/main`. For a native stack it follows up to eight merges (including the tested one), checking each lower tip, tree and ancestry back to that ancestor. It includes intermediate diffs even after reverts. The event SHAs and local Git objects suffice. Stack membership alone cannot prove which tree ran. An unknown input or uncertain comparison selects all four jobs. Only intentional omissions can bypass a dependency. A failed prerequisite blocks later trials.
+
+Read the scope summary for the comparison, revisions and selected jobs. The shared CI profile is independent. For example, the maintainer decision in [#109](https://github.com/tfm-goldenpath/golden-path-lab/pull/109) still requires full shared CI, but a proven documentation-only stack needs just scope in this workflow. Changing the selector itself requires selection, producer, controller and admission.
 
 ### Reproduce the compatibility matrix
 

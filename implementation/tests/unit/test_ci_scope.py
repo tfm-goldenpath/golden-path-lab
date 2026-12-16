@@ -12,6 +12,16 @@ scope = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(scope)
 
 
+def setUpModule():
+    # A caller such as a Git hook can export the original repository and index.
+    from unittest.mock import patch
+    env = patch.dict(os.environ)
+    env.start()
+    unittest.addModuleCleanup(env.stop)
+    for name in subprocess.check_output(['git', 'rev-parse', '--local-env-vars'], text=True).splitlines():
+        os.environ.pop(name, None)
+
+
 class ScopeTests(unittest.TestCase):
     def test_envelope_selection_is_independent_of_future_branch_names(self):
         from unittest.mock import patch
@@ -139,6 +149,230 @@ class ScopeTests(unittest.TestCase):
             (root/'docs').mkdir()
             (root/'docs/g.md').write_text('# Bounded run\n[valid](#bounded-run) [broken](bad.md)\n')
             self.assertEqual(scope.check_links(root, ['docs/g.md']), ['docs/g.md: missing bad.md'])
+
+
+class StackHistoryTests(unittest.TestCase):
+    """Build ordinary and stacked event checkouts without GitHub or persistent refs."""
+
+    main = 'refs/remotes/origin/main'
+    guide = 'README.md'
+    decision = 'docs/EN/maintainers/immutable-envelope-authorization.md'
+    controller = 'src/envelope-controller.py'
+    all_jobs = ['selection', 'producer', 'controller', 'admission']
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(directory.name)
+        self.git('init', '-q', '-b', 'main')
+        self.trunk = self.edit(None, self.guide)
+        self.git('update-ref', self.main, self.trunk)
+
+    @staticmethod
+    def git(*args):
+        return subprocess.check_output(['git', '-c', 'user.name=Fixture', '-c',
+                                        'user.email=test@example.invalid', *args], text=True).strip()
+
+    def commit(self, tree, *parents):
+        flags = [arg for p in parents for arg in ('-p', p)]
+        return self.git('commit-tree', tree, *flags, '-m', 'fixture')
+
+    def edit(self, parent, path):
+        target = Path(path)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open('a') as f:
+            f.write('change\n')
+        self.git('add', '-A')
+        return self.commit(self.git('write-tree'), *([parent] if parent else []))
+
+    def merge(self, base, head):
+        return self.commit(self.git('rev-parse', head+'^{tree}'), base, head)
+
+    def stack(self, *paths):
+        parent = merged = self.trunk
+        for path in paths:
+            base = parent
+            parent = self.edit(base, path)
+            merged = self.merge(merged, parent)
+        return base, merged, parent
+
+    def test_native_documentation_stack_like_109(self):
+        event = self.stack(self.guide, self.decision)
+        paths = scope.stack_paths(*event)
+        self.assertEqual(paths, sorted([self.guide, self.decision]))
+        self.assertEqual(scope.profile(paths), 'full')  # The ADR is outside EDITORIAL.
+        self.assertEqual(scope.envelope_jobs(paths), [])
+
+    def assert_scope(self, event, paths, jobs, profile='full', reason='stack'):
+        result = scope.compare_stack(*event)
+        self.assertEqual(result.reason, reason)
+        self.assertEqual(result.paths, sorted(paths) if paths is not None else None)
+        self.assertEqual(scope.profile(result.paths), profile)
+        self.assertEqual(scope.envelope_jobs(result.paths), jobs)
+
+    def fallback(self, event, reason):
+        self.assert_scope(event, None, self.all_jobs, reason=reason)
+
+    def test_ordinary_pr(self):
+        for path, jobs, profile in [(self.guide, [], 'docs'), (self.controller, ['controller', 'admission'], 'full')]:
+            with self.subTest(path=path):
+                self.git('read-tree', '--reset', '-u', self.trunk)
+                self.assert_scope(self.stack(path), [path], jobs, profile, 'ordinary')
+
+    def test_three_and_four_editorial_layers(self):
+        paths = [self.guide, 'README.es.md', 'implementation/TODO.md', 'docs/EN/legitimate-delivery.md']
+        for depth in (3, 4):
+            with self.subTest(depth=depth):
+                self.git('read-tree', '--reset', '-u', self.trunk)
+                self.assert_scope(self.stack(*paths[:depth]), paths[:depth], [], 'docs')
+
+    def test_inherited_inputs(self):
+        for path, jobs in [
+            ('src/other.mjs', ['producer', 'admission']),
+            (self.controller, ['controller', 'admission']),
+            ('src/contracts.mjs', ['selection', 'producer', 'admission']),
+            ('implementation/policies/kyverno/render.py', ['producer', 'admission']),
+            ('.github/workflows/ci.yml', self.all_jobs),
+            ('.github/workflows/experimental-envelope.yml', self.all_jobs),
+            ('implementation/scripts/ci-scope.py', self.all_jobs),
+            ('implementation/versions.env', self.all_jobs),
+            ('implementation/tools.lock.json', self.all_jobs),
+            ('future\n--input', self.all_jobs),
+        ]:
+            with self.subTest(path=path):
+                self.git('read-tree', '--reset', '-u', self.trunk)
+                self.assert_scope(self.stack(path, self.guide, self.decision),
+                                  [path, self.guide, self.decision], jobs)
+
+    def test_delete_rename_and_intermediate_revert(self):
+        for rename in (False, True):
+            with self.subTest(rename=rename):
+                self.git('read-tree', '--reset', '-u', self.trunk)
+                lower = self.edit(self.trunk, self.controller)
+                if rename:
+                    Path(self.controller).rename('README.es.md')
+                else:
+                    Path(self.controller).unlink()
+                self.git('add', '-A')
+                base = self.commit(self.git('write-tree'), lower)
+                head = self.edit(base, self.guide)
+                first = self.merge(self.merge(self.trunk, lower), base)
+                paths = [self.controller, self.guide] + (['README.es.md'] if rename else [])
+                self.assert_scope((base, self.merge(first, head), head), paths, ['controller', 'admission'])
+
+    def test_direct_deletion_and_rename_out_of_trunk(self):
+        self.trunk = self.edit(self.trunk, self.controller)
+        self.git('update-ref', self.main, self.trunk)
+        for rename in (False, True):
+            self.git('read-tree', '--reset', '-u', self.trunk)
+            if rename:
+                Path(self.controller).rename('README.es.md')
+            else:
+                Path(self.controller).unlink()
+            paths = [self.controller, self.guide] + (['README.es.md'] if rename else [])
+            self.assert_scope(self.stack(self.guide, self.guide), paths, ['controller', 'admission'])
+
+    def test_unrelated_equal_tree_wrong_tree_and_wrong_lower_head(self):
+        base, _, head = self.stack('README.es.md', self.guide)
+        tree = self.git('rev-parse', base+'^{tree}')
+        alien = self.commit(tree)
+        # Even an identical tree cannot substitute an unrelated root or sibling.
+        other = self.edit(self.trunk, 'other')
+        for first in (alien, self.merge(alien, base), self.merge(other, base),
+                      self.merge(self.trunk, alien), self.commit(tree, base, self.trunk),
+                      self.commit(self.git('rev-parse', head+'^{tree}'), self.trunk, base)):
+            self.fallback((base, self.merge(first, head), head), 'invalid-chain')
+
+    def test_wrong_parents_and_unexpected_shape(self):
+        base, tested, head = self.stack(self.guide, self.decision)
+        first = self.git('rev-parse', tested+'^1')
+        tree = self.git('write-tree')
+        for wrong in (self.merge(head, first), self.merge(first, base), self.commit(tree, first),
+                      self.commit(tree, first, head, self.trunk)):
+            self.fallback((base, wrong, head), 'invalid-parents')
+        wrong_tree = self.commit(self.git('rev-parse', base+'^{tree}'), first, head)
+        self.fallback((base, wrong_tree, head), 'invalid-chain')
+        # A lower head outside the upper head's lineage is not a stack.
+        other = self.commit(tree, self.trunk)
+        self.fallback((base, self.merge(first, other), other), 'invalid-chain')
+
+    def test_invalid_missing_and_non_commit_objects(self):
+        event = self.stack(self.guide, self.decision)
+        self.git('tag', '-a', 'fixture', '-m', 'fixture', event[0])
+        for bad, reason in [('a'*39, 'invalid-sha'), ('--help', 'invalid-sha'), ('0'*40, 'invalid-sha'),
+                            ('', 'invalid-sha'), ('f'*40, 'git-error'),
+                            (self.git('rev-parse', 'fixture'), 'not-commit'),
+                            (self.git('write-tree'), 'not-commit')]:
+            for i in range(3):
+                with self.subTest(bad=bad, position=i):
+                    self.fallback((*event[:i], bad, *event[i+1:]), reason)
+
+    def test_missing_trunk_and_shallow_repository(self):
+        event = self.stack('README.es.md', self.guide)
+        Path('.git/shallow').write_text(self.trunk+'\n')
+        self.fallback(event, 'shallow')
+        Path('.git/shallow').unlink()
+        self.git('update-ref', '-d', self.main)
+        self.fallback(event, 'git-error')
+
+        # A tag cannot replace the exact remote tracking ref.
+        self.git('update-ref', 'refs/tags/'+self.main, self.trunk)
+        self.fallback(event, 'git-error')
+
+    def test_multiple_common_bases(self):
+        left = self.edit(self.trunk, 'README.es.md')
+        right = self.edit(self.trunk, self.guide)
+        a = self.merge(left, right)
+        b = self.merge(right, left)
+        self.fallback((a, self.merge(a, b), b), 'ambiguous-ancestry')
+        self.git('update-ref', self.main, a)
+        tip = self.edit(b, self.decision)
+        self.fallback((b, self.merge(b, tip), tip), 'ambiguous-ancestry')
+
+    def test_trunk_advanced_after_event(self):
+        event = self.stack(self.controller, self.guide)
+        self.git('read-tree', '--reset', '-u', self.trunk)
+        self.git('update-ref', self.main, self.edit(self.trunk, 'unrelated-main-file'))
+        self.assert_scope(event, [self.controller, self.guide], ['controller', 'admission'])
+
+    def test_trunk_change_in_lower_merge_requires_full_validation(self):
+        base, _, head = self.stack('README.es.md', self.guide)
+        self.git('read-tree', '--reset', '-u', self.trunk)
+        newer = self.edit(self.trunk, self.controller)
+        self.git('update-ref', self.main, newer)
+        self.git('read-tree', '--reset', '-u', base)
+        self.git('checkout', newer, '--', self.controller)
+        first = self.commit(self.git('write-tree'), newer, base)
+        self.git('checkout', head, '--', self.guide)
+        tested = self.commit(self.git('write-tree'), first, head)
+        self.fallback((base, tested, head), 'invalid-chain')
+
+    def test_depth_limit(self):
+        self.assert_scope(self.stack(*([self.guide] * scope.MAX_STACK_DEPTH)), [self.guide], [], 'docs')
+        self.git('read-tree', '--reset', '-u', self.trunk)
+        self.fallback(self.stack(*([self.guide] * (scope.MAX_STACK_DEPTH+1))), 'depth-limit')
+
+    def test_operational_git_error(self):
+        from unittest.mock import patch
+        event = self.stack(self.guide, self.decision)
+        with patch.object(scope.subprocess, 'run', side_effect=OSError('unavailable')):
+            self.fallback(event, 'git-error')
+        with patch.object(scope, 'changed', return_value=None):
+            self.fallback(event, 'git-error')
+
+    def test_manual_profiles_and_safe_summary(self):
+        import json
+        import sys
+        summary = Path('summary')
+        for choice in ['auto', 'all', *self.all_jobs]:
+            output = subprocess.check_output(
+                [sys.executable, str(script), 'bad\n## injected', self.trunk, '--pr-head', '', '--envelope', choice],
+                env=dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)), text=True)
+            self.assertEqual(json.loads(output.removeprefix('lanes=')),
+                             [choice] if choice in self.all_jobs else self.all_jobs)
+        self.assertNotIn('injected', summary.read_text())
+        self.assertIn('invalid-sha', summary.read_text())
 
 
 if __name__ == '__main__':
