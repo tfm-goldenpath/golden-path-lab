@@ -167,6 +167,136 @@ Map [the five active policies](../../../implementation/policies/kyverno/render.p
 
 Keep the old protected target intact until the new target enforces every gate. Freeze changes during cutover. On failure stop new writes, route back only to a still-protected approved target, and recheck negative and positive probes. If neither target qualifies, keep writes blocked. Remove the old controller and credentials only after verifying the new path and rehearsing reversal. Never switch automatically. Hot rollback and full delivery interruption remain untested.
 
+<a id="m26"></a>
+### M2.6 · Can admission enforce one delivery? · 16 December 2026
+
+**Gate A did not pass.** NO_GO for the configurations below. A stronger deletion protocol remains INCONCLUSIVE. None earned GO_FOR_BOUNDED_EXPERIMENT. B and C have no newer stable release. Prefer a supported direct selector if one ships. D would add key custody and durable lifecycle state even if the cluster could check a signed grant today.
+
+#### A counterexample at the storage boundary
+
+Consider a legitimate signed CREATE for one exact Deployment. Give the verifier perfect signature, issuer, target, template and time checks. These are reasoning cases against published interfaces, without trial traffic.
+
+1. Admission allows A. A later check or a storage failure prevents persistence. Consuming the grant on admission breaks a valid retry. A dry run must have no delivery effects. See [Kubernetes side effects](https://kubernetes.io/docs/reference/access-authn-authz/extensible-admission-controllers/#side-effects) and [final validation and idempotence](https://kubernetes.io/docs/concepts/cluster-administration/admission-webhooks-good-practices/).
+2. Keep the grant usable. A persists, the object is deleted, then the same grant and bytes arrive before expiry. Both CREATEs lack an old object. An unused-looking token, image, admission request ID or cached allow cannot prove this is a retry. The new UID represents a second installation. An eventually consistent replica may also miss a completed revocation.
+3. Close before delete and require a live read. Two requests can pass before closure. One persists. After deletion the delayed second write can find the name free again. [Validation precedes storage][d-store]. [CREATE checks absence][d-etcd] of the target key, without comparing a separate permission record. A [timeout][d-timeout] does not prove all work drained. UPDATE with a required previous UID and revision can use optimistic concurrency on the same object. It cannot guard that CREATE.
+
+Denying deletes to the deployer helps. A permanent ban, pre-creating all targets for UPDATE only, or assuming a trusted deployer changes the requirement. To reopen A, show a supported barrier across writers, deletion, namespace turnover, garbage collection and recovery, including a delayed write after revocation. A protected state machine with reconciliation might supply it. Operating that service would require a separate mandate, durable storage, fencing, backups, on-call support and an independent security review.
+
+#### Capability matrix
+
+Checked on the date above against release metadata, tagged source, schemas and upstream tests. Recheck `GET /repos/{owner}/{repo}/releases/latest` and compare the linked paths at any successor tag. Use the named Kubewarden policy release and the pinned Google API revision. Maintenance is distinct from compatibility. [Supported Kubernetes branches][d-support] are 1.35–1.37. The [lab exposure](security-toolchain-refresh-validation.md#m25) remains on kind 0.33.0 / 1.35.8. No binaries installed or privileges exercised for D.
+
+S = SUPPORTED primitive, P = PARTIAL, U = UNSUPPORTED in this composition, ? = UNKNOWN. Issuer and image refer to the object actually verified. Signature means a delivery grant. Cluster needs a trusted target identity, NS means namespace, workload includes configuration, C/U means CREATE versus UPDATE. Retry includes a lost response. Cache means safety under stale data. Separate means independent of the deployer. Pods includes proving ancestry. A field comparison alone earns no replay credit. For the image-only rows, U under Signature means they verify the image but have no separate grant input. Rotation ratings cover key replacement and its propagation.
+
+| Route | Signature | Issuer | Audience | Cluster | NS | Workload | Image | C/U |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| VAP | U | U | U | P | S | S | S | S |
+| JWT + VAP | S | S | S | P | S | S | S | S |
+| Kyverno IVP | P | S | P | P | S | S | S | S |
+| Policy Controller + VAP | P | S | P | P | S | S | S | S |
+| Gatekeeper + JWT | S | S | S | P | S | S | S | S |
+| OPA + live GET | S | S | S | P | S | S | S | S |
+| Ratify + Gatekeeper image template | U | S | U | U | U | U | S | P |
+| Kubewarden image policy | U | S | U | U | U | U | S | P |
+| Connaisseur | U | S | U | U | U | U | S | P |
+| kubectl sigstore | P | S | U | U | P | P | P | U |
+| Binary Authorization v1 | U | S | U | P | P | U | S | U |
+
+| Route | Time | Replay | Retry | Revoke | Rotate | Cache | Separate | Pods |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| VAP | U | U | P | P | U | P | P | P |
+| JWT + VAP | P | U | P | P | P | P | P | P |
+| Kyverno IVP | S | U | P | P | P | P | P | P |
+| Policy Controller + VAP | P | U | P | U | P | P | P | P |
+| Gatekeeper + JWT | S | U | P | P | P | P | P | P |
+| OPA + live GET | S | U | P | P | P | P | P | P |
+| Ratify + Gatekeeper image template | U | U | U | U | P | P | P | P |
+| Kubewarden image policy | U | U | U | U | P | P | P | P |
+| Connaisseur | U | U | U | U | P | P | P | P |
+| kubectl sigstore | U | U | U | U | P | ? | U | U |
+| Binary Authorization v1 | U | U | U | P | P | ? | P | P |
+
+#### Release evidence and operating cost
+
+Each row is **NO_GO** for the described path, including a live GET without a write barrier. Support outside the cited combinations is UNKNOWN. Access describes source or chart grants, subject to effective RBAC verification. Costs are relative estimates. For every path keep the protected target intact, freeze writes and follow the [transition checks](#supported-strategy) before withdrawing any experimental binding, webhook, credentials or external dependency.
+
+| Released option and maintenance | Verification and scope | Dependencies, privilege, cache and residual risk |
+| --- | --- | --- |
+| [Kubernetes 1.37.4][d-k] · maintained | [VAP](https://kubernetes.io/docs/reference/access-authn-authz/validating-admission-policy/) compares request, old object and parameters. [CEL](https://kubernetes.io/docs/reference/using-api/cel/) has no grant signature verifier. [JWT authentication][d-auth] adds issuer, signature, audience and claim mapping. | Low incremental VAP cost, higher with API server trust changes and issuer/JWKS. ID tokens are bearer credentials without individual revocation. [Parameter lookup][d-param] can reuse a positive informer entry even with a fallback on miss. Protect mappings, parameters, bindings and impersonation. |
+| [Kyverno 1.20.0][d-ky] · 1.34–1.37 | [ImageValidatingPolicy](https://kyverno.io/docs/policy-types/image-validating-policy/) offers [request, time and HTTP][d-ivp]. A signed predicate could carry fields. The [selector][d-new] and [order test][d-newtest] still choose newest for B. | Medium. Registry, [webhook administration][d-kyr] and policy rewrite. [Cache key][d-kycache] uses image, attestors and attestation definition. Neither this nor a separate GET records a committed delivery. |
+| [Sigstore 0.15.1][d-pc] + VAP · release table through 1.29 with caveat | [Policy Controller](https://docs.sigstore.dev/policy-controller/overview/) verifies E locally. [Policy output][d-pco] exposes digest and optional metadata, omits payload bytes from outer JSON. VAP cannot authenticate a link to a separate webhook decision. | High. CRDs, trust roots, registry, [secret reads and policy writes][d-pcr]. Optional [image and policy cache][d-pcc] lacks a delivery epoch. Newer CI coverage does not extend C support. |
+| [Gatekeeper 3.24.0][d-gk] · current and previous minor, assumes supported Kubernetes | Embedded OPA 1.23.0. [JWT verification][d-jwt] can check issuer, audience and dates. Require the claims, algorithm and trusted key explicitly. [Synced inventory][d-sync] is eventual. | Medium. [Broad reads and VAP writes][d-gkr]. [Chart defaults][d-gkc] include Ignore, external data cache 3 min and disabled http.send. Fail closed and disable stale responses. Neither resolves the persistence race. |
+| [Plain OPA 1.23.2][d-opa] · maintained alternative, exact cluster matrix unknown | [JWS checks][d-jws] plus Rego request comparisons and [HTTP][d-http] can read protected state with TLS and inter-query caching off. OPA excludes using http.send for side effects. | High. Operate webhook TLS, policy distribution, narrow state reads and network access. No atomic link between GET and commit. A separate lifecycle authority remains unproven. |
+| [Ratify 1.4.9][d-r] + Gatekeeper · [requires Kubernetes ≥1.30 and Gatekeeper ≥3.18][d-rqs], [AKS CI][d-rci] includes 1.35.5 with 3.22.2 | [Notation issuer template][d-rt] sends Pod image keys, including init and ephemeral. The separate [Cosign verifier][d-rc] checks subject. Same image under another rollout yields the same lookup. | High. OCI, provider, [secret reads and Provider writes][d-rr]. [Two 10 s caches][d-rv] plus Gatekeeper. Certificate revocation cannot retire one delivery. |
+| [Kubewarden 1.39.0][d-kw] + [verify-image-signatures 1.0.15][d-kwp] · [chart][d-kwchart] accepts ≥1.19 | [Policy][d-kwread] checks configured image matches and signers. No match passes. Signed image annotations stay the same on recreation. | High. Wasm policy distribution, OCI, [webhook writes][d-kwr] and [60 s verification cache][d-kwc]. Chart constraint alone gives no tested support range. |
+| [Connaisseur 3.14.1][d-con] · active, exact matrix unknown | Image trust pinning. [Child approval][d-child] can skip re-verification. It lacks delivery identity. | Medium. Registry, [secret and workload reads][d-conrole], [Redis default 30 s][d-redis]. Disabling child approval leaves Pod-only verification, so a Deployment can pass while its Pods fail. |
+| [k8s-manifest-sigstore 0.5.4][d-man] · February 2024, current support unknown | [Resource verification][d-manv] compares signed content with configurable exclusions. A client can skip the CLI. | Low client cost. Independent enforcement would need another verifier. No supported server lifecycle established. |
+| [Google Binary Authorization v1][d-ba] · managed schema, no local kind enforcement shown | Attestor keys and image occurrences. Cluster, namespace or service account rule selection does not bind a unique installation. | High platform change. Requires cloud IAM, attestors and occurrence reads. No local rollback equivalent. Only the API contract was reviewed. |
+
+**Dependency screen.** [Kubernetes][d-kmod] declares go-oidc 2.5.0, go-jose v2.6.3 and cel-go 0.29.2. B/C embed Cosign 3.1.3/3.0.5 respectively, covered by the [M2.5 advisory review](security-toolchain-refresh-validation.md#m25). [Gatekeeper][d-gmod] and [plain OPA][d-omod] reference jwx 3.4.0. [Ratify][d-rmod] uses OPA 1.18.2, Notation-Go 1.3.2 and Cosign 2.6.4. [OPA set evaluation][d-ogh] affects both embedded OPA ranges through 1.23.1. Assess actual Rego usage. Updating a CLI leaves those copies unchanged.
+
+[Kubewarden][d-kwmod] uses Rust sigstore 0.15.0. Release 1.39.0 fixes [TLS rotation][d-kwgh]. [Connaisseur][d-cmod] uses Cosign 2.6.5 and Notation-Go 1.3.2. The release addresses [updates during deletion][d-cgh]. The [manifest plugin][d-mmod] pins Cosign 2.2.1 and Kubernetes API 0.28.3. Ratify, Policy Controller and the plugin fall within the [legacy Cosign advisory][d-cosgh] ranges. Distinguish legacy JSON from unaffected protobuf verification. Managed internals, binary reachability and residual CVEs are UNKNOWN. Check the exact deployed images before any trial.
+
+A [SLSA v1.2 verification summary](https://slsa.dev/spec/v1.2/verification_summary) reports a verifier's policy decision for artifacts. It grants no exclusive right to install one revision. We claim no VSA conformance. The [specification source][d-vsa] and the references below are review inputs. No cryptographic or admission result for D follows from them.
+
+[d-k]: https://github.com/kubernetes/kubernetes/releases/tag/v1.37.4
+[d-kmod]: https://github.com/kubernetes/kubernetes/blob/v1.37.4/go.mod
+[d-store]: https://github.com/kubernetes/kubernetes/blob/v1.37.4/staging/src/k8s.io/apiserver/pkg/registry/generic/registry/store.go#L569-L594
+[d-etcd]: https://github.com/kubernetes/kubernetes/blob/v1.37.4/staging/src/k8s.io/apiserver/pkg/storage/etcd3/store.go#L297-L336
+[d-timeout]: https://github.com/kubernetes/kubernetes/blob/v1.37.4/staging/src/k8s.io/apiserver/pkg/server/filters/timeout.go#L117-L147
+[d-param]: https://github.com/kubernetes/kubernetes/blob/v1.37.4/staging/src/k8s.io/apiserver/pkg/admission/plugin/policy/generic/policy_dispatcher.go#L344-L367
+[d-support]: https://github.com/kubernetes/website/blob/fb6f79ec4d7a599f0f6aee7c707ec3c0f48aa986/data/releases/schedule.yaml
+[d-auth]: https://github.com/kubernetes/website/blob/fb6f79ec4d7a599f0f6aee7c707ec3c0f48aa986/content/en/docs/reference/access-authn-authz/authentication.md#L407-L653
+[d-ky]: https://github.com/kyverno/kyverno/releases/tag/v1.20.0
+[d-ivp]: https://github.com/kyverno/kyverno/blob/v1.20.0/pkg/image/verification/evaluator/compiler.go#L227-L310
+[d-new]: https://github.com/kyverno/kyverno/blob/v1.20.0/pkg/image/verifiers/ivpol/cosign/verifier.go#L421-L509
+[d-newtest]: https://github.com/kyverno/kyverno/blob/v1.20.0/pkg/image/verifiers/ivpol/cosign/timestamp_test.go#L174-L197
+[d-kycache]: https://github.com/kyverno/kyverno/blob/v1.20.0/pkg/image/verification/cache/client.go#L96-L129
+[d-kyr]: https://github.com/kyverno/kyverno/blob/v1.20.0/charts/kyverno/templates/admission-controller/clusterrole.yaml#L32-L51
+[d-pc]: https://github.com/sigstore/policy-controller/blob/v0.15.1/README.md#L133-L150
+[d-pco]: https://github.com/sigstore/policy-controller/blob/v0.15.1/pkg/webhook/validator_result.go#L36-L125
+[d-pcr]: https://github.com/sigstore/policy-controller/blob/v0.15.1/config/200-clusterrole.yaml#L54-L77
+[d-pcc]: https://github.com/sigstore/policy-controller/blob/v0.15.1/pkg/webhook/cache.go#L33-L56
+[d-gk]: https://github.com/open-policy-agent/gatekeeper/blob/v3.24.0/docs/Release_Management.md#L49-L63
+[d-gkr]: https://github.com/open-policy-agent/gatekeeper/blob/v3.24.0/charts/gatekeeper/templates/gatekeeper-manager-role-clusterrole.yaml#L21-L56
+[d-gkc]: https://github.com/open-policy-agent/gatekeeper/blob/v3.24.0/charts/gatekeeper/values.yaml
+[d-gmod]: https://github.com/open-policy-agent/gatekeeper/blob/v3.24.0/go.mod
+[d-sync]: https://github.com/open-policy-agent/gatekeeper/blob/v3.24.0/website/docs/sync.md#L31-L78
+[d-jwt]: https://github.com/open-policy-agent/opa/blob/v1.23.0/v1/topdown/tokens.go#L1085-L1178
+[d-jws]: https://github.com/open-policy-agent/opa/blob/v1.23.2/v1/topdown/tokens.go#L1085-L1178
+[d-opa]: https://github.com/open-policy-agent/opa/blob/v1.23.2/docs/docs/kubernetes/index.md#L54-L64
+[d-omod]: https://github.com/open-policy-agent/opa/blob/v1.23.2/go.mod
+[d-ogh]: https://github.com/open-policy-agent/opa/security/advisories/GHSA-3286-9922-cjp3
+[d-http]: https://github.com/open-policy-agent/opa/blob/v1.23.2/docs/docs/policy-reference/builtins/http.mdx#L9-L92
+[d-r]: https://github.com/notaryproject/ratify/releases/tag/v1.4.9
+[d-rqs]: https://github.com/notaryproject/ratify-web/blob/85b750a4f6958b03fb771f62b6b04777e13e12bf/versioned_docs/version-1.4/quick-start.mdx#L11-L12
+[d-rci]: https://github.com/notaryproject/ratify/blob/v1.4.9/.github/workflows/run-full-validation.yml#L28-L49
+[d-rt]: https://github.com/notaryproject/ratify/blob/v1.4.9/library/notation-issuer-validation/template.yaml#L23-L73
+[d-rc]: https://github.com/notaryproject/ratify/blob/v1.4.9/pkg/verifier/cosign/cosign.go#L235-L280
+[d-rr]: https://github.com/notaryproject/ratify/blob/v1.4.9/charts/ratify/templates/ratify-manager-role-clusterrole.yaml#L242-L258
+[d-rv]: https://github.com/notaryproject/ratify/blob/v1.4.9/charts/ratify/values.yaml#L112-L143
+[d-rmod]: https://github.com/notaryproject/ratify/blob/v1.4.9/go.mod
+[d-kw]: https://github.com/kubewarden/adm-controller/releases/tag/v1.39.0
+[d-kwchart]: https://github.com/kubewarden/adm-controller/blob/v1.39.0/charts/admission-controller/Chart.yaml#L6
+[d-kwp]: https://github.com/kubewarden/policies/releases/tag/verify-image-signatures/v1.0.15
+[d-kwread]: https://github.com/kubewarden/policies/blob/747d55bdad42a04594fac809bbb2a7e3a7816b8d/policies/verify-image-signatures/README.md#L14-L21
+[d-kwr]: https://github.com/kubewarden/adm-controller/blob/v1.39.0/charts/admission-controller/templates/controller/controller-rbac-roles.yaml#L14-L23
+[d-kwc]: https://github.com/kubewarden/adm-controller/blob/v1.39.0/crates/policy-evaluator/src/callback_handler/sigstore_verification.rs#L29-L50
+[d-kwmod]: https://github.com/kubewarden/adm-controller/blob/v1.39.0/Cargo.lock#L6865-L6869
+[d-kwgh]: https://github.com/kubewarden/adm-controller/security/advisories/GHSA-g62h-p6qf-949g
+[d-con]: https://github.com/sse-secure-systems/connaisseur/releases/tag/v3.14.1
+[d-child]: https://github.com/sse-secure-systems/connaisseur/blob/v3.14.1/docs/features/automatic_child_approval.md
+[d-conrole]: https://github.com/sse-secure-systems/connaisseur/blob/v3.14.1/charts/connaisseur/templates/role.yaml
+[d-redis]: https://github.com/sse-secure-systems/connaisseur/blob/v3.14.1/docs/features/caching.md
+[d-cmod]: https://github.com/sse-secure-systems/connaisseur/blob/v3.14.1/go.mod
+[d-cgh]: https://github.com/sse-secure-systems/connaisseur/security/advisories/GHSA-5vh9-3jwq-3qq4
+[d-man]: https://github.com/sigstore/k8s-manifest-sigstore/releases/tag/v0.5.4
+[d-manv]: https://github.com/sigstore/k8s-manifest-sigstore/blob/v0.5.4/pkg/k8smanifest/verify_resource.go#L54-L151
+[d-mmod]: https://github.com/sigstore/k8s-manifest-sigstore/blob/v0.5.4/go.mod
+[d-cosgh]: https://github.com/sigstore/cosign/security/advisories/GHSA-fx35-mq7g-6g98
+[d-ba]: https://github.com/googleapis/googleapis/blob/63e76e8295ec988c97281b6b3c2fc18de298176a/google/cloud/binaryauthorization/v1/resources.proto#L73-L254
+[d-vsa]: https://github.com/slsa-framework/slsa/blob/v1.2/docs/spec/v1.2/verification_summary.md
+
 <a id="m2-review"></a>
 ### M2 observations · merged stack #96
 

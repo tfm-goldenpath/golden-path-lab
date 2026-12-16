@@ -16,6 +16,15 @@ gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=develo
 
 Merged M1 changes in dependency order · [M1.1 #84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84) → [M1.2 #85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) → [M1.3 #86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86).
 
+<a id="m26"></a>
+## M2.6 · Independent authorization feasibility · 16 December 2026
+
+[Stack #106](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/106) integrated #103–105 and #107 at `b7d186e`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49781785983) passed on attempt 1. Its tree `28d999e1d70799ae5ecc136ca1299d48f943ae02` matches #107 head `b038009` and synthetic merge `e42f96e`. [Both failed #105 attempts](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49495249256) remain Maven acquisition failures before Surefire with unknown root cause. Separately, #107 passed [push](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49760861685), [PR](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49760884116) and [cumulative E integration](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49760884070), including Java admission, separate timings and both L01 checks per revision.
+
+[M2.6 gate A](immutable-envelope-authorization.md#m26) stops experimentation. NO_GO for the reviewed configurations. INCONCLUSIVE for closure with a provable write barrier. Gates B and C for D cryptography and admission are NOT_EXECUTED. Keep the lab isolated and retain the support requirement. Technical M2 remains open, M3 and GP-RC1 blocked. M2.5 integration leaves human acceptance pending.
+
+The following M2.5 actions and estimates are historical.
+
 <a id="m25"></a>
 ## M2.5 review and next decision · 15 December 2026
 
