@@ -80,13 +80,20 @@ def phase(work, out, argv, request, tool_dir):
                                                   observation=observed if argv[0] == 'mvn' else None)
     collected = False
     if retired:
-        try: write(out/'exit.json', {'exitCode':status,'startedNs':start,'finishedNs':end})
+        try: write(out/'exit.json', {'exitCode':status,'startedNs':start,'finishedNs':end,
+                                   'runId':request.get('runId'),'phase':out.name,'producerRetired':True})
         except BaseException as e: errors.append(('exit receipt',e))
         try:
             now=work.lstat()
             if not stat.S_ISDIR(now.st_mode) or (now.st_dev,now.st_ino)!=(identity.st_dev,identity.st_ino): raise ValueError('Work identity changed before collection')
             J.collect(work,out,quality_limit=request['config']['limits']['maxOutputBytes']); collected=True
+        except J.RejectedQualityEntry as e:
+            # The unsafe object was excluded and the full no-follow scan finished.
+            # Reject the phase, but permit normal owned cleanup after retirement.
+            collected=True
+            errors.append(('collection',e))
         except BaseException as e: errors.append(('collection',e))
+    resolution = {}
     if 'logFd' in observed:
         # A diagnostic may supplement a failed phase only after safe collection.
         # Never change the primary failure or classify quality from log text.
@@ -95,16 +102,21 @@ def phase(work, out, argv, request, tool_dir):
                     and observed.get('category') == 'unknown'):
                 report = J.reports.process_diagnostic([], start, J.checked_log(out, observed))
                 if report['category'] == 'dependency-resolution':
-                    fields = J.reports.project_resolution(report['diagnostic'])
-                    if fields:
-                        errors[0][1].add_note('Maven resolution ' + json.dumps(fields))
+                    resolution = J.reports.project_resolution(report['diagnostic'])
+                    if resolution:
+                        errors[0][1].add_note('Maven resolution ' + json.dumps(resolution))
         except Exception:
             errors[0][1].add_note('Maven resolution diagnostic unavailable')
         finally:
             try: os.close(observed['logFd'])
             except OSError as error: errors.append(('cleanup', error))
     if errors:
-        diagnostics=[{'stage':s,'type':type(e).__name__,'message':str(e)} for s,e in errors]
+        diagnostics=[{'stage':s,'type':type(e).__name__,'message':str(e),
+                      **({'rejection':dict(e.observation,runId=request['runId'],phase=out.name)}
+                         if isinstance(e,J.RejectedQualityEntry) else {})}
+                     for s,e in errors]
+        if resolution:
+            diagnostics[0]['resolution'] = resolution
         try: write(out/'errors.json', diagnostics)
         except BaseException: pass
         primary=errors[0][1]
@@ -119,6 +131,37 @@ class PhaseError(Exception):
 def inventory(directory):
     return {f['path']:(f['sha256'],f['mode']) for f in json.loads((directory/'java-quality-files.json').read_text())}
 
+
+def verify_test_inputs(out, before):
+    after=inventory(out/'tests')
+    stable_after={n:v for n,v in after.items() if n!='service/target/jacoco.exec'}
+    if stable_after!=before: raise ValueError('Sources, configuration or compiled classes changed during tests')
+    artifacts=lambda d:{f['path']:f['sha256'] for f in json.loads((out/d/'java-build-artifacts.json').read_text())}
+    before_artifacts,after_artifacts=artifacts('compile'),artifacts('tests')
+    if any(after_artifacts.get(n)!=v for n,v in before_artifacts.items()): raise ValueError('Resolved artifacts changed during tests')
+
+
+def test_reports(out, start, end):
+    reports=[]
+    for p in sorted((out/'tests/java-test-reports').glob('TEST-*.xml')):
+        if not start<=p.lstat().st_mtime_ns<=end: raise ValueError('Stale Surefire report')
+        reports.append(safe_read(p,4*1024**2))
+    return reports
+
+
+def evaluate(out, expected, config, run_id, tests, start, end):
+    report=out/'report/java-quality-files/report'
+    production=C.class_info(safe_read(report/'classes.txt').decode())
+    compiled_tests=C.class_info(safe_read(report/'test-classes.txt').decode())
+    execution_info=C.execution_info(safe_read(report/'execution.txt').decode(),run_id,
+                                    {**production,**compiled_tests},tests['classes'])
+    files=out/'tests/java-quality-files'
+    sources={n.removeprefix('service/'):len(safe_read(files/n).splitlines()) for n in inventory(out/'compile')
+             if n.startswith('service/src/main/java/') and n.endswith('.java')}
+    return C.evaluate_report(safe_read(report/'jacoco.xml'),expected,sources,config['thresholds'],
+                             production,execution_info,run_id,start,end)
+
+
 def run(request):
     out=Path(request['output']); work=None; tool_dir=None; removable=True
     result={'status':'ERROR','exitCode':2,'diagnostics':[],'metrics':None}
@@ -127,7 +170,9 @@ def run(request):
         expected=C.expected_files(config,request['receipt']['source']['files'])
         write(out/'scope.json',expected);write(out/'toolchain.json',{'java':J.PIN,'jacoco':PIN})
         J.capacity(out)
-        tool_dir=Path(tempfile.mkdtemp(prefix='gp-java-quality-tools-'))/'tools';tools(tool_dir)
+        tool_dir=Path(tempfile.mkdtemp(prefix='gp-java-quality-tools-'))/'tools'
+        tool_identity=tool_dir.parent.lstat()
+        tools(tool_dir)
         work=Path(tempfile.mkdtemp(prefix='gp-java-quality-'));work_identity=work.stat()
         write(out/'work.json',{'path':str(work),'device':work_identity.st_dev,'inode':work_identity.st_ino})
         selected=[f for f in request['receipt']['source']['files'] if f['path'].startswith('service/')]
@@ -152,20 +197,11 @@ def run(request):
         if any(n.startswith('service/target/surefire-reports/') or n=='service/target/jacoco.exec' for n in before):
             raise ValueError('Unexpected pre-test execution evidence')
         start,end=phase(work,out/'tests',mvn+['surefire:test'],request,tool_dir)
-        after=inventory(out/'tests')
-        stable_after={n:v for n,v in after.items() if n!='service/target/jacoco.exec'}
-        if stable_after!=before: raise ValueError('Sources, configuration or compiled classes changed during tests')
-        artifacts=lambda d:{f['path']:f['sha256'] for f in json.loads((out/d/'java-build-artifacts.json').read_text())}
-        before_artifacts,after_artifacts=artifacts('compile'),artifacts('tests')
-        if any(after_artifacts.get(n)!=v for n,v in before_artifacts.items()): raise ValueError('Resolved artifacts changed during tests')
+        verify_test_inputs(out,before)
         files=out/'tests/java-quality-files'
         execution=safe_read(files/'service/target/jacoco.exec')
         if not execution: raise ValueError('Empty JaCoCo execution data')
-        reports=[]
-        for p in sorted((out/'tests/java-test-reports').glob('TEST-*.xml')):
-            if not start<=p.stat().st_mtime_ns<=end: raise ValueError('Stale Surefire report')
-            reports.append(safe_read(p,4*1024**2))
-        tests=C.surefire(reports);result['tests']=tests
+        tests=C.surefire(test_reports(out,start,end));result['tests']=tests
         # Retire and collect before reporting. The report producer runs no consumer code.
         report_input=work/'report-input';report_input.mkdir()
         for kind in ('classes','test-classes'):
@@ -175,13 +211,7 @@ def run(request):
         cli='java -Xmx256m -XX:ActiveProcessorCount=2 -jar /quality-tools/jacococli.jar '
         script='set -eu\n'+cli+'classinfo report-input/classes > report/classes.txt\n'+cli+'classinfo report-input/test-classes > report/test-classes.txt\n'+cli+'execinfo report-input/jacoco.exec > report/execution.txt\n'+cli+'report report-input/jacoco.exec --classfiles report-input/classes --xml report/jacoco.xml\n'
         phase(work,out/'report',['sh','-c',script],request,tool_dir)
-        report=out/'report/java-quality-files/report'
-        production=C.class_info(safe_read(report/'classes.txt').decode());compiled_tests=C.class_info(safe_read(report/'test-classes.txt').decode())
-        execution_info=C.execution_info(safe_read(report/'execution.txt').decode(),request['runId'],
-                                        {**production,**compiled_tests},tests['classes'])
-        sources={n.removeprefix('service/'):len(safe_read(files/n).splitlines()) for n in before if n.startswith('service/src/main/java/') and n.endswith('.java')}
-        evaluated=C.evaluate_report(safe_read(report/'jacoco.xml'),expected,sources,config['thresholds'],
-                                     production,execution_info,request['runId'],start,end)
+        evaluated=evaluate(out,expected,config,request['runId'],tests,start,end)
         result.update(evaluated);result['diagnostics'].extend(result.pop('failures'))
         if tests['failures']: result['diagnostics'].append('Attributed Java assertion failure')
         recheck(request)
@@ -204,10 +234,16 @@ def run(request):
                     result.update(status='ERROR',exitCode=2);result['diagnostics'].append('Working directory cleanup: '+str(e));result['recoveryWork']=str(work)
             else: result['recoveryWork']=str(work)
         if tool_dir and removable:
-            try: shutil.rmtree(tool_dir.parent)
+            try:
+                now=tool_dir.parent.lstat()
+                if not stat.S_ISDIR(now.st_mode) or not os.path.samestat(now,tool_identity):
+                    raise ValueError('Tool directory identity changed')
+                shutil.rmtree(tool_dir.parent)
             except BaseException as e:
                 result.update(status='ERROR',exitCode=2);result['diagnostics'].append('Tool cleanup: '+str(e))
+                result['recoveryTools']=str(tool_dir.parent)
         elif tool_dir: result['recoveryTools']=str(tool_dir.parent)
+        result['cleanup']='recovery-required' if 'recoveryWork' in result or 'recoveryTools' in result else 'complete'
     return result
 
 if __name__=='__main__':

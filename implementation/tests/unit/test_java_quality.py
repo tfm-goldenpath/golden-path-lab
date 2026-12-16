@@ -225,4 +225,267 @@ class InputBinding(unittest.TestCase):
                 with self.assertRaises((OSError,ValueError)):Q.safe_read(root/name)
             with self.assertRaises(ValueError):Q.safe_read(sentinel,2)
 
+
+class FixtureAcceptance(unittest.TestCase):
+    """Synthetic producers, real collection, contracts, hash verifier and fixture entry point."""
+
+    def make_case(self, name):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        parent = Path(tmp.name)
+        out = parent/name
+        out.mkdir()
+        config = copy.deepcopy(CONFIG)
+        config['thresholds'] = dict(lines=80, methods=40, branches=70)
+        if name == 'threshold':
+            config['thresholds'] = dict.fromkeys(C.METRICS, 100)
+        consumer = parent/'consumer'
+        sources = {'service/pom.xml':(ROOT/'templates/java-http/service/pom.xml').read_bytes(),
+                   'service/src/main/java/trial/A.java':b'class A {}',
+                   'service/quality-gate.json':json.dumps(config,indent=2).encode()+b'\n'}
+        if name == 'unexercised':
+            sources['service/src/main/java/trial/Never.java'] = b'class Never {}'
+        for file, data in sources.items():
+            (consumer/file).parent.mkdir(parents=True, exist_ok=True)
+            (consumer/file).write_bytes(data)
+        inputs = dict(commit='a'*40, binding={'engineCommit':'b'*40}, source={'files':[
+            {'path':k,'sha256':Q.digest(v),'mode':'644'} for k,v in sources.items()]})
+        methods = [('ServerTest','realHttpReadinessIdentityAndGreeting'),('ServerTest','rejectsMissingBuildIdentity'),
+                   ('AgentTest','actualAgentAndLimits')]
+        negative = {'assertion':'controlledAssertion','unsafe-output':'createReportLink',
+                    'evidence-error':'replaceExecutionData'}
+        if name in negative:
+            methods.append(('NegativeTest',negative[name]))
+        sentinel = parent/'sentinel'
+        sentinel.write_text('HARMLESS_EXTERNAL_JAVA_QUALITY_SENTINEL')
+
+        def producer(work, directory, *args, **kwargs):
+            cid = 'c'*64
+            (directory/'java-test-container.id').write_text(cid)
+            Q.write(directory/'java-test-container.json',dict(id=cid,owner=str(directory),reference=Q.J.PIN['builderImage']))
+            Q.write(directory/'process-state.json',dict(ExitCode=0,Running=False,OOMKilled=False,Error=''))
+            target = work/'service/target'
+            if directory.name == 'compile':
+                for kind in ('classes','test-classes'):
+                    (target/kind).mkdir(parents=True)
+                    (target/kind/'A.class').write_bytes(b'synthetic')
+            elif directory.name == 'tests':
+                reports = target/'surefire-reports'
+                reports.mkdir()
+                if name == 'unsafe-output':
+                    (reports/'external-link').symlink_to(sentinel)
+                suite = ET.Element('testsuite',tests=str(len(methods)),failures=str(int(name=='assertion')),errors='0',skipped='0')
+                for cls, method in methods:
+                    case = ET.SubElement(suite,'testcase',classname='trial.'+cls,name=method)
+                    if method == 'controlledAssertion':
+                        ET.SubElement(case,'failure',type='org.opentest4j.AssertionFailedError')
+                xml = reports/'TEST-trial.xml'
+                xml.write_bytes(ET.tostring(suite))
+                os.utime(xml, ns=(1000000000,1000000000))
+                data = target/'jacoco.exec'
+                if name == 'evidence-error':
+                    data.mkdir()
+                else:
+                    data.write_bytes(b'synthetic')
+            else:
+                d = work/'report'
+                classes = sorted(set('trial/'+c for c,_ in methods))
+                line = '1 2 1 1 1 class 0xaaaaaaaaaaaaaaaa '
+                production = ['trial/A']
+                root = ET.fromstring(report(name!='threshold'))
+                if name == 'unexercised':
+                    production.append('trial/Never')
+                    missed = ET.fromstring(report(False).replace(b'trial/A',b'trial/Never').replace(b'A.java',b'Never.java'))
+                    package = root.find('package')
+                    package.extend(missed.find('package').findall('class')+missed.find('package').findall('sourcefile'))
+                    for node in (root,package):
+                        for c in node.findall('counter'):
+                            c.set('missed',c.get('covered'))
+                (d/'jacoco.xml').write_bytes(ET.tostring(root))
+                (d/'classes.txt').write_text(''.join(line+c+'\n' for c in production))
+                (d/'test-classes.txt').write_text(''.join(line+c+'\n' for c in classes))
+                (d/'execution.txt').write_text(f'Session "{RUN}": start - end\n'+''.join(
+                    'aaaaaaaaaaaaaaaa 1 of 2 '+c+'\n' for c in classes+['trial/A']))
+            start = {'compile':998000000,'tests':1000000000,'report':1002000000}[directory.name]
+            return 0,start,start+2000000,True,[]
+
+        Q.write(out/'inputs.json',inputs)
+        Q.write(out/'quality-gate.json',config)
+        Q.write(out/'effective-config.json',config)
+        with patch.object(Q,'tools'),patch.object(Q,'recheck'),patch.object(Q.J,'capacity'), \
+                patch.object(Q.J,'execute',side_effect=producer):
+            execution=Q.run(dict(output=str(out),receipt=inputs,consumer=str(consumer),config=config,runId=RUN))
+        Q.write(out/'execution-result.json',execution)
+        digest=Q.digest((out/'quality-gate.json').read_bytes())
+        binding=dict(inputs['binding'],consumerCommit=inputs['commit'],runId=RUN,
+                     qualityConfigurationSha256=digest,effectiveConfigurationSha256=digest)
+        Q.write(out/'result.json',dict(execution,schema='java-quality-result/v1',binding=binding,
+                output=str(out),runId=RUN,startedAt='start',finishedAt='end'))
+        self.assertFalse(Path(json.loads((out/'work.json').read_text())['path']).exists())
+        return dict(output=str(out),name=name,inputs=inputs,consumerCommit=inputs['commit'],
+                    engineCommit=inputs['binding']['engineCommit'],config=config,started=0,exitCode=execution['exitCode'])
+
+    def check(self, request, *, seal=True):
+        out = Path(request['output'])
+        if seal:
+            files = sorted(p for p in out.rglob('*') if p.is_file() and p.name!='checksums.json')
+            manifest = dict(schema='java-quality-hashes/v1',runId=RUN,artifacts=[
+                dict(path=str(p.relative_to(out)),sha256=Q.digest(p.read_bytes())) for p in files])
+            (out/'checksums.json').write_text(json.dumps(manifest))
+        script = """import {verifyFixture} from './implementation/tests/integration/java-quality.mjs';
+                    import fs from 'node:fs';
+                    console.log(JSON.stringify(verifyFixture(JSON.parse(fs.readFileSync(0)))));"""
+        raw=Q.subprocess.check_output(['node','--input-type=module','-e',script],cwd=ROOT,input=json.dumps(request).encode())
+        self.assertLess(len(raw),1024)
+        self.assertNotRegex(raw.decode(),r'PRIVATE|SECRET|::|\\n|https:|HARMLESS|/tmp|arbitrary')
+        return json.loads(raw)
+
+    def test_six_controlled_cases(self):
+        for name,code,cause in [('pass',0,'quality-satisfied'),('threshold',1,'coverage-threshold'),
+                ('assertion',1,'junit-assertion'),('evidence-error',2,'execution-data-directory'),
+                ('unexercised',1,'uncovered-class'),('unsafe-output',2,'report-symlink')]:
+            with self.subTest(name=name):
+                result=self.check(self.make_case(name))
+                self.assertTrue(result['fixtureAccepted'],result)
+                self.assertEqual((result['exitCode'],result['observedCause'],result['cleanup']),(code,cause,'complete'))
+                self.assertTrue(result['producerRetired'] and result['integrityVerified'] and result['attributionVerified'])
+
+
+
+    def reject(self, request, *, sealed=True):
+        result = self.check(request, seal=sealed)
+        self.assertFalse(result['fixtureAccepted'] or result['attributionVerified'],result)
+        self.assertEqual(result['integrityVerified'],sealed,result)
+        return result
+
+    def test_sealed_operational_errors_are_not_negative_success(self):
+        for name in ('evidence-error','unsafe-output'):
+            request = self.make_case(name)
+            out = Path(request['output'])
+            for stage, causes in {
+                'preparation':['JavaCapacityError: Docker','JavaCapacityError: workspace','JaCoCo download',
+                               'JaCoCo checksum mismatch','Invalid configuration'],
+                'compile':['Maven resolution unknown','Unclassified Maven','DNS','TLS','Process exit 1',
+                           'Compilation failure','Docker start','Timeout','Resource exhaustion'],
+                'collection':['Missing evidence','Unexpected collection failure','Cleanup failed']
+            }.items():
+                for reason in causes:
+                    with self.subTest(name=name,reason=reason):
+                        # Seal the actual abbreviated shape of an earlier ERROR.
+                        with tempfile.TemporaryDirectory() as d:
+                            early=Path(d)
+                            result=json.loads((out/'result.json').read_text())
+                            execution=dict(status='ERROR',exitCode=2,metrics=None,diagnostics=[reason],cleanup='complete')
+                            Q.write(early/'result.json',dict(result,**execution,output=d))
+                            Q.write(early/'execution-result.json',execution)
+                            for filename in ['inputs.json','quality-gate.json','effective-config.json','scope.json','toolchain.json']:
+                                Q.shutil.copyfile(out/filename,early/filename)
+                            if stage!='preparation':
+                                for filename in ['transformation.json','original-pom.xml','effective-pom.xml','work.json']:
+                                    Q.shutil.copyfile(out/filename,early/filename)
+                            if stage=='collection':
+                                Q.shutil.copytree(out/'compile',early/'compile')
+                                c=early/'compile/java-test-container.json'
+                                c.write_text(json.dumps(dict(json.loads(c.read_text()),owner=str(early/'compile'))))
+                            self.reject(dict(request,output=d))
+
+    def test_resealed_wrong_receipts_and_untrusted_output(self):
+        hostile='org.PRIVATE:artifact:2 https://user:SECRET@host/arbitrary\n::error::\x1b'+('X'*10000)
+        for name in ('evidence-error','unsafe-output'):
+            req=self.make_case(name)
+            out=Path(req['output'])
+            errors='tests/errors.json'
+            for file,mutate in [
+                (errors,lambda v:v[0].update(stage='execution')),
+                (errors,lambda v:v[0]['rejection'].update(phase='compile')),
+                (errors,lambda v:v[0]['rejection'].update(kind='unknown')),
+                (errors,lambda v:v[0]['rejection'].update(kind=hostile)),
+                (errors,lambda v:v[0]['rejection'].update(pathSha256='0'*64)),
+                (errors,lambda v:v[0]['rejection'].update(runId='old')),
+                (errors,lambda v:v[0].pop('rejection')),
+                (errors,lambda v:v.append(dict(stage='cleanup',message=hostile))),
+                ('tests/exit.json',lambda v:v.update(producerRetired=False)),
+                ('tests/exit.json',lambda v:v.update(runId='stale')),
+                ('tests/exit.json',lambda v:v.update(exitCode=1)),
+                ('tests/process-state.json',lambda v:v.update(OOMKilled=True)),
+                ('tests/command.json',lambda v:v.update(argv=['mvn','verify'])),
+                ('compile/process-state.json',lambda v:v.update(ExitCode=1)),
+                ('result.json',lambda v:v.update(recoveryWork=hostile)),
+                ('result.json',lambda v:v['diagnostics'].append(hostile)),
+                ('result.json',lambda v:v['binding'].update(consumerCommit='f'*40)),
+                ('result.json',lambda v:v['binding'].update(engineCommit='f'*40)),
+                ('result.json',lambda v:v.update(observedCause=hostile)),
+                ('effective-config.json',lambda v:v['thresholds'].update(methods=1)),
+            ]:
+                with self.subTest(name=name,file=file,mutation=mutate.__code__.co_firstlineno):
+                    p=out/file
+                    original=p.read_bytes()
+                    data=json.loads(original)
+                    mutate(data)
+                    p.write_text(json.dumps(data))
+                    self.reject(req)
+                    p.write_bytes(original)
+            p=out/errors
+            original=p.read_bytes()
+            p.write_bytes(original.replace(b'"kind":',b'"kind":"unknown","kind":'))
+            self.reject(req)
+            p.unlink()
+            self.reject(req)
+            p.write_bytes(original)
+            contradictory=out/('tests/java-test-reports/external-link' if name=='unsafe-output'
+                               else 'tests/java-quality-files/service/target/jacoco.exec')
+            contradictory.write_bytes(b'wrong result')
+            self.reject(req)
+            contradictory.unlink()
+            xml=out/'tests/java-test-reports/TEST-trial.xml'
+            xml.write_bytes(xml.read_bytes().replace(b'trial.NegativeTest',b'trial.OtherTest'))
+            os.utime(xml,ns=(1000000000,1000000000))
+            self.reject(req)
+
+    def test_hash_verification_and_sentinel_are_mandatory(self):
+        req=self.make_case('unsafe-output')
+        out=Path(req['output'])
+        self.reject(req,sealed=False)
+        self.assertTrue(self.check(req)['fixtureAccepted'])
+        (out/'leak').write_bytes(b'HARMLESS_EXTERNAL_JAVA_QUALITY_SENTINEL')
+        self.reject(req,sealed=False)
+        self.assertEqual(self.reject(req)['rejectedAt'],'sentinel')
+
+    def test_incomplete_or_misattributed_failures(self):
+        for actual,wrong in [('threshold','assertion'),('assertion','threshold'),
+                             ('threshold','unexercised'),('unexercised','threshold')]:
+            with self.subTest(actual=actual,wrong=wrong):
+                req=self.make_case(actual)
+                self.reject(dict(req,name=wrong))
+        for name in ('pass','threshold','assertion','unexercised'):
+            req=self.make_case(name)
+            out=Path(req['output'])
+            for rel in ('tests/java-test-reports/TEST-trial.xml','compile/exit.json','tests/exit.json','report/command.json',
+                        'tests/java-quality-files/service/target/jacoco.exec','report/java-quality-files/report/jacoco.xml'):
+                with self.subTest(name=name,missing=rel):
+                    p=out/rel
+                    original=p.read_bytes()
+                    p.unlink()
+                    self.reject(req)
+                    p.write_bytes(original)
+                    os.utime(p,ns=(1000000000,1000000000))
+            for filename in ('execution-result.json','result.json'):
+                p=out/filename
+                value=json.loads(p.read_bytes())
+                value.update(status='FAIL',exitCode=1,diagnostics=[],metrics=None)
+                p.write_text(json.dumps(value))
+            self.reject(dict(req,name='threshold',exitCode=1))
+
+    def test_multiple_unsafe_objects_never_establish_a_single_cause(self):
+        with tempfile.TemporaryDirectory() as d:
+            work=Path(d)/'work'
+            reports=work/'service/target/surefire-reports'
+            reports.mkdir(parents=True)
+            (reports/'link').symlink_to('/nonexistent')
+            (reports.parent/'jacoco.exec').mkdir()
+            with self.assertRaises(Q.J.UnsafeJavaOutput) as error:
+                Q.J.collect(work,Path(d),quality_limit=4096)
+            self.assertNotIsInstance(error.exception,Q.J.RejectedQualityEntry)
+
+
 if __name__ == '__main__': unittest.main()

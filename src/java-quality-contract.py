@@ -199,6 +199,10 @@ def same_aggregate(actual, children, types=COUNTERS):
             raise ValueError('Inconsistent coverage aggregate: '+k)
 
 
+def below_threshold(metric):
+    return Decimal(metric['covered'])*100 < Decimal(str(metric['threshold']))*metric['total']
+
+
 def evaluate_report(data, expected, source_lines, thresholds, production, execution, run_id, started_ns, finished_ns):
     root = xml(data, 'report')
     if any(c.tag not in ('sessioninfo', 'package', 'counter') for c in root):
@@ -264,6 +268,6 @@ def evaluate_report(data, expected, source_lines, thresholds, production, execut
                          'threshold':thresholds[name],'status':'APPLICABLE' if total else 'NOT_APPLICABLE'}
         if not total:
             raise ValueError('Coverage '+name+' is NOT_APPLICABLE; configured threshold cannot be evaluated')
-        if Decimal(covered)*100 < Decimal(str(thresholds[name]))*total:
+        if below_threshold(metrics[name]):
             failures.append(name+' threshold unmet')
     return {'metrics':metrics,'failures':failures}
