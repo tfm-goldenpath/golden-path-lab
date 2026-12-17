@@ -8,7 +8,7 @@ Stacks [#91](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/
 
 The local four-producer trial accepted the selected classic envelopes and rejected a different E. It also completed the legacy rollout, digest observation and HTTP. The separate opt-in backend uses native workload policies and the official Sigstore validating webhook. Its exact-revision installation and admission results are maintained in the review stack. [Real producer run](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48505205666) · [Backend review](https://github.com/tfm-goldenpath/golden-path-lab/pull/89).
 
-The required `tests` job uses the documentation profile only for an exact, exclusively guide-only change. Code, configuration, mixed changes and unknown comparisons select the full suite. Ordinary CI verifies functional reports, writes a summary for the evaluated SHA and uploads no artifacts. GitHub retains console logs according to repository settings. To validate a single local development delivery on the pinned Actions devcontainer, use the Lane A workflow with the explicit purpose below. The campaign option retains its historical behavior.
+The shared CI job `tests` uses the documentation profile only when an exact diff contains exclusively paths in `EDITORIAL`. Code, configuration, mixed changes and unknown comparisons select the full suite. Ordinary CI verifies functional reports, writes a summary for the evaluated SHA and uploads no artifacts. GitHub retains console logs according to repository settings. To validate a single local development delivery on the pinned Actions devcontainer, use the Lane A workflow with the explicit purpose below. The campaign option retains its historical behavior.
 
 ```bash
 gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=development
@@ -244,7 +244,7 @@ Keep source, engine and configuration identities, policy and contract revisions,
 | Quality in authenticated results | **After this version**, recommended; D2 can change scope. | Seven current signed checks do not include quality. |
 | Independent SBOM↔image consistency | **After this version**; draft #81 is prior optional research. | Not a merged gate or general inventory guarantee; review before reuse. |
 | Deployed-image vulnerability reevaluation | **After this version**. | Needs triggers, DB age, running digest and revocation policy; ordinary pre-delivery scanning already exists. |
-| Fresh authorization on redeployment | **Decision pending**. | D1/M2 must define delivery-specific authorization; continuous freshness/supersession/revocation is deferred, not implied by newest selection. |
+| [Contextual redeployment](attestation-selection-contract.md#redeployment) | **D1 and D4 pending.** | Check revocation before each write. REVERIFY under a valid, explicitly reusable grant. Without reuse require REAUTHORIZE. DENY revoked grants and block on unknown state. Continuous monitoring stays deferred. |
 | Supported admission and explicit selection | **Required to close** GP-RC1. | M2; a successful spike alone is insufficient. |
 | AI diagnosis → draft repair PR | **After this version**. | One future bounded opt-in repair flow; no AI delivery authorization or measured manual task. |
 | Additional Kyverno and Conftest policies | **After this version**. | The owner defines expected workload and exception outcomes. |
