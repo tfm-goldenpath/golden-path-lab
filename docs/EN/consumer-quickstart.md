@@ -50,6 +50,15 @@ cannot prove that a remote host owns or serves those bytes. No origin is recorde
 as unverified. The maintainer fixture's `example.invalid` identity is explicitly
 local test data, never a real hosted repository.
 
+## Update an existing consumer
+
+Check out the reviewed engine SHA and update `engine.commit` in the consumer's
+`golden-path.json`. Compare `service/Dockerfile` and `service/.dockerignore` with
+`$ENGINE/templates/node-http/service/`. Copy any changed template files exactly,
+including Alpine security pins. The engine rejects even a committed older
+Dockerfile. Keep your application sources, review and commit the configuration
+and template changes together, then run the checks below.
+
 ## Check and deliver
 
 These commands work from the consumer root or an unrelated working directory:

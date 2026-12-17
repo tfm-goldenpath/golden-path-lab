@@ -69,6 +69,26 @@ test('selected consumer/engine changes, deletion, modes, symlink escape and orig
  command('git',['remote','set-url','origin','https://example.invalid/independent-consumer'],c);assert.equal(captureConsumer(e,c).remoteOriginVerified,true);
  command('git',['remote','set-url','origin','https://example.invalid/wrong-engine'],e);assert.throws(()=>captureConsumer(e,c),/checkout/);
 });
+test('fixed and independent Node builds share signed Alpine pins and require a coordinated consumer refresh',t=>{
+ const {e,c}=fixture(t);
+ const template=readFileSync(join(e,'templates/node-http/service/Dockerfile'),'utf8');
+ const fixed=readFileSync(join(engine,'implementation/services/quotes-node/Dockerfile'),'utf8');
+ const base=readFileSync(join(e,'implementation/versions.env'),'utf8').match(/^SERVICE_NODE_IMAGE=(.+)$/m)[1];
+ for(const recipe of [fixed,template]) {
+  assert.ok(recipe.startsWith('ARG NODE_IMAGE='+base+'\nFROM ${NODE_IMAGE}\n'));
+  const installs=recipe.replace(/\\\n\s*/g,'').split('\n').filter(line=>line.startsWith('RUN apk '));
+  assert.deepEqual(installs,[
+   'RUN apk add --no-cache --upgrade busybox=1.37.0-r33 busybox-binsh=1.37.0-r33 ssl_client=1.37.0-r33 libcrypto3=3.5.10-r0 libssl3=3.5.10-r0'
+  ]);
+ }
+ const file=join(c,'service/Dockerfile');
+ writeFileSync(file,template.replaceAll('1.37.0-r33','1.37.0-r31'));
+ commit(c);
+ assert.throws(()=>captureConsumer(e,c),/Unsupported build context Dockerfile/);
+ writeFileSync(file,template);
+ const refreshed=commit(c);
+ assert.equal(captureConsumer(e,c).commit,refreshed);
+});
 test('committed Docker context expansion and missing workflow never authorize',t=>{
  const {e,c}=fixture(t);writeFileSync(join(c,'service/Dockerfile'),readFileSync(join(c,'service/Dockerfile'),'utf8')+'\nCOPY ../ /escape\n');commit(c);assert.throws(()=>captureConsumer(e,c),/build context/);
  command('git',['checkout','HEAD~1','--','service/Dockerfile'],c);rmSync(join(c,'.github/workflows/ci.yml'));commit(c);assert.throws(()=>captureConsumer(e,c),/workflow|ENOENT/);

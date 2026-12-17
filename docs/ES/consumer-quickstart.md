@@ -49,6 +49,16 @@ un servidor remoto aloje o autentique el código. La ausencia de origin queda
 como no verificada. `example.invalid` en la prueba mantenedora es solo una
 identidad local declarada, nunca un repositorio alojado real.
 
+## Actualizar un consumidor existente
+
+Seleccione el SHA revisado del motor y actualice `engine.commit` en el
+`golden-path.json` del consumidor. Compare `service/Dockerfile` y
+`service/.dockerignore` con los de `$ENGINE/templates/node-http/service/`.
+Copie exactamente los archivos de plantilla que hayan cambiado, incluidas las
+versiones de seguridad de Alpine. El motor rechaza un Dockerfile anterior aunque
+esté en Git. Conserve el código de la aplicación, revise y confirme juntos los
+cambios de configuración y plantilla y ejecute las comprobaciones siguientes.
+
 ## Comprobar y entregar
 
 Desde el consumidor o cualquier directorio:

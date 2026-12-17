@@ -44,6 +44,28 @@ class WorkloadIdentityTests(unittest.TestCase):
                      spec=self.valid.copy()) for name in ('p1','p2','p3')]
         return deployment, rs, pods
 
+    def test_node_packages_match_the_deployed_image_and_its_sbom(self):
+        packages = [dict(name=name, version=v) for name,v in m.observations.NODE_APK.items()]
+        components = [dict(p, purl=f"pkg:apk/alpine/{p['name']}@{p['version']}?arch=x86_64") for p in packages]
+        sbom = dict(metadata=dict(component=dict(name=self.matrix.image)), components=components)
+        self.matrix.file = Mock(return_value=sbom)
+        self.matrix.generated_pod = 'owned-pod'
+        self.matrix.k = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(packages), ''))
+        self.assertEqual(self.matrix.node_packages(), m.observations.NODE_APK)
+        self.assertIn('--no-network', self.matrix.k.call_args.args)
+        stale = dict(components[0], version='0', purl='pkg:apk/alpine/busybox@0')
+        for bad in (components[1:], components + [stale], [stale] + components[1:]):
+            self.matrix.file.return_value = dict(sbom, components=bad)
+            with self.assertRaisesRegex(ValueError, 'SBOM'):
+                self.matrix.node_packages()
+        self.matrix.file.return_value = sbom
+        self.matrix.k.return_value.stdout = json.dumps(packages[1:])
+        with self.assertRaisesRegex(ValueError, 'installed'):
+            self.matrix.node_packages()
+        sbom['metadata']['component']['name'] = self.replacement
+        with self.assertRaisesRegex(ValueError, 'image'):
+            self.matrix.node_packages()
+
     def test_baseline_requires_default_account_and_explicit_boolean_false(self):
         deployment, rs, pods = self.revision(self.matrix.image)
         receipt = dict(toImage=self.matrix.image, status='PASS', pods=[p['metadata'] for p in pods])

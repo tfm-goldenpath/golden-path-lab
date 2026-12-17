@@ -44,6 +44,7 @@ def sample(profile):
             probe.record(name, expected, observed, control, details.get(name,''))
 
     probe.baseline = simulate
+    probe.node_packages = lambda: dict(contract.NODE_APK)
     probe.runtime_negative = probe.defensive = probe.evidence = lambda *args: None
     with patch.object(matrix, 'Matrix', return_value=probe), patch.object(matrix, 'module'), \
             patch.object(matrix, 'fault'), patch.object(matrix.subprocess, 'check_output', return_value=SHA), \
@@ -64,6 +65,10 @@ class ObservationTests(unittest.TestCase):
             self.validate(profile, rows, summary)
             self.assertEqual('PARTIAL' if profile == 'fixed' else 'OBSERVED', summary['integrationStatus'])
             self.assertEqual('java-runtime-rejected' in summary['observed'], profile == 'java')
+            self.assertEqual('installedApk' in summary, profile != 'java')
+            if profile != 'java':
+                with self.assertRaisesRegex(ValueError, 'installedApk'):
+                    self.validate(profile, rows, dict(summary, installedApk={}))
             self.assertEqual('controller-all-pods-stopped' in summary['observed'], profile == 'fixed')
         rows, summary = sample('fixed')
         self.assertEqual(set(summary['notExecuted']), {'F13-pre-issuance', 'L01-second-image',
@@ -274,6 +279,7 @@ class ProfileIntegrityTests(unittest.TestCase):
                 code, output, errors = self.report(profile, success(profile))
                 self.assertEqual((code, errors), (0, ''))
                 self.assertIn('"integrity":"PASS"', output)
+                self.assertEqual('"installedApk"' in output, profile in ('fixed', 'node'))
                 if profile == 'fixed':
                     self.assertIn('"matrixStatus":"PARTIAL"', output)
                     self.assertIn('"admission-client-interrupted":"' + INTERRUPTION + '"', output)

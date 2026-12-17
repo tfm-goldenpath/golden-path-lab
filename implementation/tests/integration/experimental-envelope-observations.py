@@ -7,6 +7,10 @@ REVISION = r'[0-9a-f]{40}'
 DIGEST = r'sha256:[0-9a-f]{64}'
 RUN_ID = r'delivery-[0-9a-f]{32}'
 
+# Only the explicitly upgraded Alpine packages in the two Node build contexts.
+NODE_APK = {'busybox': '1.37.0-r33', 'busybox-binsh': '1.37.0-r33', 'ssl_client': '1.37.0-r33',
+            'libcrypto3': '3.5.10-r0', 'libssl3': '3.5.10-r0'}
+
 TYPES = {'signature':'https://sigstore.dev/cosign/sign/v1', 'sbom':'https://cyclonedx.org/bom',
          'provenance':'https://slsa.dev/provenance/v1', 'results':'https://tfm-goldenpath.dev/attestations/verification-results/v1'}
 
@@ -178,6 +182,8 @@ def validate_matrix(profile, rows, summary, revision, run_id, digest):
     require(summary, 'matrix summary', schema='experimental-envelope-admission-summary/v1', **identity,
             candidate=token(REVISION, revision, 'engine revision'), notExecuted=pending,
             integrationStatus='PARTIAL' if pending else 'OBSERVED')
+    if profile in ('fixed', 'node'):
+        require(summary, 'matrix summary', installedApk=NODE_APK)
     observed = {}
     if not isinstance(rows, list):
         raise ValueError('Missing admission cases')

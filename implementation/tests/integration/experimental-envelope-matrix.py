@@ -336,6 +336,26 @@ class Matrix:
         other['metadata']['namespace'] = 'default'
         self.decision('actor-outside-namespace',self.create(other),REJECT,'RBAC','cannot create resource "pods"')
 
+    def node_packages(self):
+        """Compare the rolled-out Pod's offline APK database with its digest-bound SBOM."""
+        expected = observations.NODE_APK
+        sbom = self.file('sbom.cdx.json')
+        if sbom['metadata']['component']['name'] != self.image:
+            raise ValueError('SBOM belongs to a different image')
+        for name, version in expected.items():
+            prefix = f'pkg:apk/alpine/{name}@'
+            matches = [c for c in sbom['components'] if c.get('purl', '').startswith(prefix)]
+            if (len(matches) != 1 or matches[0]['name'] != name or matches[0]['version'] != version
+                    or matches[0]['purl'].split('?')[0] != prefix + version):
+                raise ValueError('Unexpected SBOM package: ' + name)
+        installed = as_json(self.k('exec', '-n', NAMESPACE, self.generated_pod, '-c', 'quotes-node',
+                                   '--', '/sbin/apk', 'query', '--no-network', '--installed', '--fields',
+                                   'name,version', '--format', 'json', *expected), 'read installed APK versions')
+        versions = {row['name']: row['version'] for row in installed}
+        if len(installed) != len(expected) or versions != expected:
+            raise ValueError('Unexpected installed APK versions')
+        return versions
+
     def runtime_negative(self, case):
         # A dry-run on the prepared image changes only the protected read-only
         # root filesystem field. The next baseline request uses the original.
@@ -561,12 +581,15 @@ def main():
     rotation = module('envelope_matrix_rotation',HERE/'experimental-envelope-rotation.py')
     cases = observations.expectations(args.profile)
     matrix = None
+    installed = None
     failed = True
     try:
         if args.operation == 'unreached':
             return 1
         matrix = Matrix(args.profile)
         matrix.baseline()
+        if args.profile in ('fixed', 'node'):
+            installed = matrix.node_packages()
         if args.profile == 'java':
             matrix.runtime_negative('java-runtime-rejected')
             fault.after_restore(matrix, 'java-runtime-restored')
@@ -595,6 +618,8 @@ def main():
                    'observed':{name:row['observed'] for name,row in rows.items() if row['observed'] != PENDING},
                    'notExecuted':pending,'integrationStatus':('FAILED' if failed else 'PARTIAL' if pending else 'OBSERVED'),
                    'cleanup':'see enclosing evidence-lifecycle-summary/v1'}
+        if installed is not None:
+            summary['installedApk'] = installed
         print(json.dumps(summary,separators=(',',':')),flush=True)
 
 

@@ -380,6 +380,8 @@ def project(group, name, line):
             group['diagnostics'].append(doc['case'] + ' ' + doc.get('detail','')[:360])
     elif schema == 'experimental-envelope-admission-summary/v1':
         group['candidate'] = doc['candidate']
+        if name in ('fixed', 'node') and doc.get('installedApk') == contract['NODE_APK']:
+            group['installedApk'] = doc['installedApk']
         group['matrixStatus'] = doc['integrationStatus']
         group['notExecuted'] = {key:reason for key,reason in doc['notExecuted'].items()
                                 if contract['UNEXERCISED'].get(key) == reason}
