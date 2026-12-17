@@ -64,6 +64,58 @@ def prepare(profile, work, sha):
             raise ValueError('Expected consecutive consumer revisions')
 
 
+def apk_resolution(code, output):
+    """Classify retrieval first. A missing index can also cause solver errors."""
+    text = output.lower()
+    if code == 81 or 'exec format error' in text or 'no matching manifest' in text:
+        return 'architecture'
+    if re.search(r'untrusted signature|bad signature|signature verification|invalid (?:index|signature)|'
+                 r'checksum (?:error|mismatch|failed)|(?:invalid|bad|missing embedded) checksum|'
+                 r'file format|v2 index format error|integrity error|adb (?:header|block|schema|signature block) error', text):
+        return 'index-integrity'
+    if re.search(r'timed? out|timeout|temporary (?:error|failure)|dns: transient error|'
+                 r'connection reset|too many requests|\b(?:408|429|500|502|503|504)\b', text):
+        return 'transport'
+    if code == 82 or re.search(r'warning: (?:fetching|opening)|certificate|permission denied|network unreachable', text):
+        return 'repository'
+    if code == 0:
+        return 'resolved'
+    if any('breaks: world[' + name + '=' + version + ']' in text
+           for name, version in contract['NODE_APK'].items()):
+        return 'pin-unavailable'
+    if 'unable to select packages' in text:
+        return 'dependency-conflict'
+    return 'unattributed'
+
+
+def check_apk():
+    # APK 3 reads fresh signed indexes in memory with --no-cache, even in simulation.
+    # The real build still downloads and authenticates the payloads.
+    versions = (ENGINE / 'implementation/versions.env').read_text()
+    base, = re.findall(r'^SERVICE_NODE_IMAGE=(node:[0-9.]+-alpine3\.23@sha256:[a-f0-9]{64})$', versions, re.M)
+    script = '''[ "$(apk --print-arch)" = x86_64 ] || exit 81
+repo=https://dl-cdn.alpinelinux.org/alpine/v3.23
+[ "$(cat /etc/apk/repositories)" = "$repo/main
+$repo/community" ] || exit 82
+exec apk add --timeout 20 --no-cache --simulate --upgrade "$@"'''
+    args = ['docker', 'run', '--rm', '--quiet', '--platform', 'linux/amd64', '--read-only', '--cap-drop=ALL',
+            '--security-opt=no-new-privileges', '--cpus=1', '--memory=256m', '--entrypoint', '/bin/sh',
+            base, '-ec', script, 'apk-check', *(f'{name}={v}' for name, v in contract['NODE_APK'].items())]
+    try:
+        proc = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, errors='replace', timeout=150)
+        cause = apk_resolution(proc.returncode, proc.stdout)
+        detail = f' exit={proc.returncode}'
+    except subprocess.TimeoutExpired:
+        cause, detail = 'timeout', ''
+    except OSError:
+        cause, detail = 'launcher', ''
+    # No raw Docker or APK messages, paths or environment values in logs.
+    level = 'notice' if cause == 'resolved' else 'error'
+    print(f'::{level} title=Node APK resolution::Alpine 3.23 x86_64 result={cause}{detail}')
+    return int(cause != 'resolved')
+
+
 def java_snapshot(material):
     if material not in JAVA_SNAPSHOTS:
         raise ValueError('Unknown Java material')
@@ -425,6 +477,7 @@ def project(group, name, line):
         group['candidate'] = doc['candidate']
         if name in ('fixed', 'node') and doc.get('installedApk') == contract['NODE_APK']:
             group['installedApk'] = doc['installedApk']
+            group['nodeDatabaseSha256'] = contract['token']('[a-f0-9]{64}', doc.get('nodeDatabaseSha256'), 'Trivy database')
         if name == 'java' and doc.get('javaRuntime') == contract['JAVA_RUNTIME']:
             group.setdefault('javaSecurity', {})['runtime'] = contract['JAVA_RUNTIME']
         group['matrixStatus'] = doc['integrationStatus']
@@ -614,6 +667,8 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--check-apk']:
+        sys.exit(check_apk())
     if len(sys.argv) >= 3 and sys.argv[1] == '--report-ci':
         sys.exit(report_ci(Path(sys.argv[2]), sys.argv[3:]))
     else:

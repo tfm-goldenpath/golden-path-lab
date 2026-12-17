@@ -9,7 +9,7 @@ DIGEST = r'sha256:[0-9a-f]{64}'
 RUN_ID = r'delivery-[0-9a-f]{32}'
 
 # Only the explicitly upgraded Alpine packages in the two Node build contexts.
-NODE_APK = {'busybox': '1.37.0-r33', 'busybox-binsh': '1.37.0-r33', 'ssl_client': '1.37.0-r33',
+NODE_APK = {'busybox': '1.37.0-r34', 'busybox-binsh': '1.37.0-r34', 'ssl_client': '1.37.0-r34',
             'libcrypto3': '3.5.10-r0', 'libssl3': '3.5.10-r0'}
 
 JAVA_DEB = {'apt': '2.8.4ubuntu0.1', 'libapt-pkg6.0t64': '2.8.4ubuntu0.1',
@@ -191,6 +191,7 @@ def validate_matrix(profile, rows, summary, revision, run_id, digest):
             integrationStatus='PARTIAL' if pending else 'OBSERVED')
     if profile in ('fixed', 'node'):
         require(summary, 'matrix summary', installedApk=NODE_APK)
+        token('[a-f0-9]{64}', summary.get('nodeDatabaseSha256'), 'Trivy database')
     if profile == 'java':
         require(summary, 'matrix summary', javaRuntime=JAVA_RUNTIME)
     observed = {}

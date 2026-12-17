@@ -112,6 +112,9 @@ jobs:
           persist-credentials: false
       - name: Measure capacity before producer
         run: python3 implementation/tests/integration/experimental-envelope-capacity.py producer before
+      - name: Resolve signed Alpine pins before creating the delivery environment
+        timeout-minutes: 3
+        run: python3 implementation/tests/integration/experimental-envelope-profile.py --check-apk
       - &host-version
         name: Read pinned Node version
         id: versions

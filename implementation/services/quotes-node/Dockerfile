@@ -1,8 +1,8 @@
 ARG NODE_IMAGE=node:24.22.1-alpine3.23@sha256:47019ffab12a48f49795a8279603f87e91a64de017fb9aa874e64f489b686079
 FROM ${NODE_IMAGE}
-# Signed Alpine 3.23 fixes include CVE-2026-140044, -107494, -124709, -38754 and -38753.
+# Signed Alpine 3.23 fixes include CVE-2026-140044, -107494, -124709, -38754, -38753, -124747, -38755 and CVE-2025-60876.
 RUN apk add --no-cache --upgrade \
-      busybox=1.37.0-r33 busybox-binsh=1.37.0-r33 ssl_client=1.37.0-r33 \
+      busybox=1.37.0-r34 busybox-binsh=1.37.0-r34 ssl_client=1.37.0-r34 \
       libcrypto3=3.5.10-r0 libssl3=3.5.10-r0
 # This dependency-free service only needs Node at runtime, not package managers.
 RUN rm -rf /usr/local/lib/node_modules /opt/yarn-* \

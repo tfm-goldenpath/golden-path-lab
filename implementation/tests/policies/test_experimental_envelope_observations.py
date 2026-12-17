@@ -44,6 +44,9 @@ def sample(profile):
             probe.record(name, expected, observed, control, details.get(name,''))
 
     probe.baseline = simulate
+    probe.image = 'fixture@' + DIGEST
+    probe.file = {'analysis.json': dict(image=probe.image, status='PASS',
+                                        database={'sha256': {'trivy.db': 'c'*64}})}.__getitem__
     probe.node_packages = lambda: dict(contract.NODE_APK)
     probe.java_runtime = lambda: dict(contract.JAVA_RUNTIME)
     probe.runtime_negative = probe.defensive = probe.evidence = lambda *args: None
@@ -72,6 +75,8 @@ class ObservationTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'javaRuntime'):
                     self.validate(profile, rows, dict(summary, javaRuntime={}))
             if profile != 'java':
+                with self.assertRaisesRegex(ValueError, 'Trivy database'):
+                    self.validate(profile, rows, dict(summary, nodeDatabaseSha256='c'*64 + '\nPRIVATE'))
                 with self.assertRaisesRegex(ValueError, 'installedApk'):
                     self.validate(profile, rows, dict(summary, installedApk={}))
             self.assertEqual('controller-all-pods-stopped' in summary['observed'], profile == 'fixed')
@@ -295,6 +300,7 @@ class ProfileIntegrityTests(unittest.TestCase):
                 self.assertEqual((code, errors), (0, ''))
                 self.assertIn('"integrity":"PASS"', output)
                 self.assertEqual('"installedApk"' in output, profile in ('fixed', 'node'))
+                self.assertEqual('"nodeDatabaseSha256":"'+'c'*64+'"' in output, profile in ('fixed', 'node'))
                 if profile == 'fixed':
                     self.assertIn('"matrixStatus":"PARTIAL"', output)
                     self.assertIn('"admission-client-interrupted":"' + INTERRUPTION + '"', output)
@@ -332,6 +338,43 @@ class ProfileIntegrityTests(unittest.TestCase):
             code, output, _ = self.report('java', rows)
             self.assertNotEqual(code, 0)
             self.assertNotIn('PRIVATE', output)
+
+    def test_node_preflight_uses_the_declared_base_and_direct_arguments_without_disclosing_output(self):
+        import subprocess
+        image, = [line.split('=', 1)[1] for line in (matrix.ROOT/'implementation/versions.env').read_text().splitlines()
+                  if line.startswith('SERVICE_NODE_IMAGE=')]
+        for code, text, expected in (
+                (0, 'e45bcfae: Verifying Checksum\nOK: 14 MiB in 21 packages', 'resolved'),
+                (4, 'e45bcfae: Verifying Checksum\nWARNING: fetching main: checksum mismatch', 'index-integrity'),
+                (0, 'OK', 'resolved'), (81, '', 'architecture'), (82, '', 'repository'),
+                (4, 'ERROR: unable to select packages:\n  busybox-1.37.0-r35:\n'
+                    '    breaks: world[busybox=1.37.0-r34]', 'pin-unavailable'),
+                (4, 'ERROR: unable to select packages: conflicting constraints', 'dependency-conflict'),
+                (4, 'WARNING: fetching main: UNTRUSTED signature\nunable to select packages', 'index-integrity'),
+                (4, 'WARNING: fetching main: temporary error\nbreaks: world[ssl_client=1.37.0-r34]', 'transport'),
+                (4, 'WARNING: fetching main: v2 index format error', 'index-integrity'),
+                (4, 'WARNING: fetching main: ADB signature block error', 'index-integrity'),
+                (4, 'WARNING: fetching main: file format is invalid or inconsistent', 'index-integrity'),
+                (4, 'WARNING: fetching main: DNS: transient error (try again later)', 'transport'),
+                (4, 'WARNING: fetching main: HTTP 500: Internal Server Error', 'transport'),
+                (4, 'WARNING: fetching main: Permission denied', 'repository'),
+                (125, 'docker run failed', 'unattributed')):
+            result = subprocess.CompletedProcess([], code, text + '\n::notice::PRIVATE')
+            with self.subTest(expected=expected), redirect_stdout(io.StringIO()) as output, \
+                    patch.object(self.module.subprocess, 'run', return_value=result) as run:
+                self.assertEqual(self.module.check_apk(), int(code != 0))
+                self.assertIn(f'result={expected} exit={code}', output.getvalue())
+                self.assertNotIn('PRIVATE', output.getvalue())
+        args, = run.call_args.args
+        self.assertIn(image, args)
+        self.assertIn('--rm', args)
+        self.assertIn('--quiet', args)
+        self.assertIn('--read-only', args)
+        self.assertEqual(args[args.index('--platform') + 1], 'linux/amd64')
+        self.assertIn('--no-cache --simulate --upgrade "$@"', args[args.index('-ec') + 1])
+        self.assertNotIn('--allow-untrusted', ' '.join(args))
+        self.assertCountEqual(args[args.index('apk-check')+1:], ['busybox=1.37.0-r34', 'busybox-binsh=1.37.0-r34',
+                              'ssl_client=1.37.0-r34', 'libcrypto3=3.5.10-r0', 'libssl3=3.5.10-r0'])
 
     def test_shadow_probe_uses_exact_reviewed_https_snapshot(self):
         import subprocess

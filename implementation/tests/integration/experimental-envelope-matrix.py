@@ -652,6 +652,7 @@ def main():
     cases = observations.expectations(args.profile)
     matrix = None
     installed = None
+    node_db = None
     java_runtime = None
     failed = True
     try:
@@ -660,6 +661,9 @@ def main():
         matrix = Matrix(args.profile)
         matrix.baseline()
         if args.profile in ('fixed', 'node'):
+            analysis = matrix.file('analysis.json')
+            observations.require(analysis, 'Node scan', image=matrix.image, status='PASS')
+            node_db = observations.token('[a-f0-9]{64}', analysis['database']['sha256']['trivy.db'], 'Trivy database')
             installed = matrix.node_packages()
         if args.profile == 'java':
             java_runtime = matrix.java_runtime()
@@ -692,6 +696,7 @@ def main():
                    'cleanup':'see enclosing evidence-lifecycle-summary/v1'}
         if installed is not None:
             summary['installedApk'] = installed
+            summary['nodeDatabaseSha256'] = node_db
         if java_runtime is not None:
             summary['javaRuntime'] = java_runtime
         print(json.dumps(summary,separators=(',',':')),flush=True)

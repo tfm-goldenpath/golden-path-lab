@@ -45,27 +45,41 @@ class WorkloadIdentityTests(unittest.TestCase):
         return deployment, rs, pods
 
     def test_node_packages_match_the_deployed_image_and_its_sbom(self):
-        packages = [dict(name=name, version=v) for name,v in m.observations.NODE_APK.items()]
+        # A change in the observation contract must not silently update the fixture.
+        expected = {'busybox': '1.37.0-r34', 'busybox-binsh': '1.37.0-r34', 'ssl_client': '1.37.0-r34',
+                    'libcrypto3': '3.5.10-r0', 'libssl3': '3.5.10-r0'}
+        packages = [dict(name=name, version=v) for name,v in expected.items()]
         components = [dict(p, purl=f"pkg:apk/alpine/{p['name']}@{p['version']}?arch=x86_64") for p in packages]
         sbom = dict(metadata=dict(component=dict(name=self.matrix.image)), components=components)
         self.matrix.file = Mock(return_value=sbom)
         self.matrix.generated_pod = 'owned-pod'
         self.matrix.k = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(packages), ''))
-        self.assertEqual(self.matrix.node_packages(), m.observations.NODE_APK)
+        self.assertEqual(self.matrix.node_packages(), expected)
         self.assertIn('--no-network', self.matrix.k.call_args.args)
-        stale = dict(components[0], version='0', purl='pkg:apk/alpine/busybox@0')
-        for bad in (components[1:], components + [stale], [stale] + components[1:]):
+        self.assertIn('--installed', self.matrix.k.call_args.args)
+        self.assertCountEqual(self.matrix.k.call_args.args[-5:], expected)
+        stale = dict(components[0], version='1.37.0-r33', purl='pkg:apk/alpine/busybox@1.37.0-r33?arch=x86_64')
+        for reason, bad in (
+                ('missing', components[1:]),
+                ('duplicate', components + [components[0]]),
+                ('conflicting duplicate', components + [stale]),
+                ('old release', [stale, *components[1:]]),
+                ('wrong version', [dict(components[0], version=stale['version']), *components[1:]]),
+                ('wrong PURL', [dict(components[0], purl=stale['purl']), *components[1:]])):
             self.matrix.file.return_value = dict(sbom, components=bad)
-            with self.assertRaisesRegex(ValueError, 'SBOM'):
+            with self.subTest(sbom=reason), self.assertRaisesRegex(ValueError, 'SBOM'):
                 self.matrix.node_packages()
         self.matrix.file.return_value = sbom
         self.assertEqual(len(packages), 5)
-        self.matrix.k.return_value.stdout = json.dumps([dict(packages[0], version='0'), *packages[1:]])
-        with self.assertRaisesRegex(ValueError, 'installed'):
-            self.matrix.node_packages()
+        for name in ('busybox', 'busybox-binsh', 'ssl_client'):
+            installed = [dict(p, version='1.37.0-r33') if p['name'] == name else p for p in packages]
+            self.matrix.k.return_value.stdout = json.dumps(installed)
+            with self.subTest(installed=name), self.assertRaisesRegex(ValueError, 'installed'):
+                self.matrix.node_packages()
         self.matrix.k.return_value.stdout = json.dumps(packages[1:])
         with self.assertRaisesRegex(ValueError, 'installed'):
             self.matrix.node_packages()
+        self.matrix.k.return_value.stdout = json.dumps(packages)
         sbom['metadata']['component']['name'] = self.replacement
         with self.assertRaisesRegex(ValueError, 'image'):
             self.matrix.node_packages()

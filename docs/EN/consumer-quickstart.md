@@ -59,6 +59,13 @@ including Alpine security pins. The engine rejects even a committed older
 Dockerfile. Keep your application sources, review and commit the configuration
 and template changes together, then run the checks below.
 
+The experimental producer first simulates APK resolution on the pinned Node
+image using fresh signed indexes. In a full lab checkout with Docker, run
+`python3 "$ENGINE/implementation/tests/integration/experimental-envelope-profile.py" --check-apk`
+to repeat this check. A `pin-unavailable` result calls for checking the exact
+versions in Alpine before retrying. Successful resolution still requires a real
+build, installed package and SBOM checks, scanning and admission.
+
 ## Check and deliver
 
 These commands work from the consumer root or an unrelated working directory:
