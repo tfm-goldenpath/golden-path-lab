@@ -45,13 +45,16 @@ Se excluyen espera y mantenimiento independiente. Sin calendario fiable hasta co
 <a id="independent-maintenance"></a>
 ### Trabajo independiente mientras la admisión esté bloqueada
 
-Las cuatro ramas pueden avanzar sin M2.8 tras su asignación. Estas propuestas no autorizan ejecución ni publicación. Coordinar cambios coincidentes y ejecutar en serie las integraciones pesadas.
+Estas ramas pueden avanzar sin M2.8 tras su asignación. Estas propuestas no autorizan ejecución ni publicación. Coordinar cambios coincidentes y ejecutar en serie las integraciones pesadas.
+
+El digest de la imagen base fija su contenido. Los paquetes instalados después desde un repositorio mutable pueden desaparecer. Priorizar una comprobación preventiva junto con la revisión ordinaria de parches.
 
 | Rama y entregable | Entradas y aceptación | Decisión del propietario |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · condiciones de uso y política de seguridad | Revisar derechos y dependencias, verificar recepción privada y versiones con soporte junto al mantenedor designado. | D5 antes de conceder derechos, publicar contactos o cambiar ajustes. |
 | `fix/ci-container-preparation-diagnostics` · categorías acotadas de fallo | Usar el adaptador de CI y casos deterministas. Distinguir adquisición, autenticación Docker, límites de peticiones, creación, inspección, capacidad, ejecución y limpieza. Conservar primer fallo y resultado de limpieza. Probar que no se exponen credenciales ni salida cruda del daemon. | Revisión ordinaria para diagnóstico. Aprobación separada para cambios de acceso o controles. |
 | `chore/dependency-maintenance-refresh` · evaluación aislada de parches | Revisar avisos, compatibilidad y sumas oficiales. Exigir pruebas focalizadas y compartidas, reversión y exposición residual documentada. | Aprobar aparte cambios de soporte o confianza. |
+| `feat/container-dependency-maintenance` · detección automática de cambios | Verificar periódicamente índices firmados, identificar por paquete versiones fijadas ausentes y revisiones de seguridad y abrir PR de mantenimiento coordinadas para servicios fijos y plantillas de consumidores. Exigir CI acotada y efímera con construcciones reales, validación de SBOM y análisis de vulnerabilidades. | Aprobar aparte los permisos de automatización. Evaluar imágenes base internas mantenidas o instantáneas inmutables de dependencias. |
 | `design/release-evidence-custody` · plan de recuperación y presupuesto de tamaño | Usar D3 y entradas sintéticas. Demostrar deduplicación, restauración, rechazo de alteraciones y caducidad sin datos reales del candidato. | Puede avanzar el diseño. D3 y autorización de finalización aparte antes del almacenamiento real. |
 
 Las recomendaciones y estimaciones de M2.6 que siguen corresponden a su fecha.

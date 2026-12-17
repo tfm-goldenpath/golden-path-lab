@@ -45,13 +45,16 @@ Estimates exclude waiting and independent maintenance. No reliable schedule befo
 <a id="independent-maintenance"></a>
 ### Independent work while admission is blocked
 
-All four branches can proceed independently of M2.8 after assignment. These proposals grant no execution or publication authority. Coordinate overlapping edits and run heavy integrations sequentially.
+These branches can proceed independently of M2.8 after assignment. These proposals grant no execution or publication authority. Coordinate overlapping edits and run heavy integrations sequentially.
+
+A base image digest fixes its contents. Packages installed later from a mutable repository can disappear. Prioritize a preventive check alongside routine patch reviews.
 
 | Branch and deliverable | Inputs and acceptance | Owner decision |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · reuse terms and security policy | Review rights and dependencies, verify private reporting and supported versions with a named maintainer. | D5 before granting rights, publishing contacts or changing settings. |
 | `fix/ci-container-preparation-diagnostics` · bounded failure categories | Use the CI wrapper and deterministic fixtures. Distinguish acquisition, Docker authentication, rate limiting, creation, inspection, capacity, execution and cleanup. Preserve the first failure and cleanup status. Test redaction of credentials and raw daemon output. | Routine review for diagnostics. Separate approval for access or control changes. |
 | `chore/dependency-maintenance-refresh` · isolated patch assessment | Review advisories, compatibility and upstream checksums. Require targeted and shared tests, rollback and documented residual exposure. | Approve changes to support or trust separately. |
+| `feat/container-dependency-maintenance` · automate drift detection | Periodically verify signed package indexes, flag unavailable pins and security revisions by package, and open coordinated maintenance PRs for fixed services and consumer templates. Require bounded ephemeral CI with real builds, SBOM validation and vulnerability scans. | Approve automation permissions separately. Evaluate maintained internal base images or immutable dependency snapshots. |
 | `design/release-evidence-custody` · recovery plan and size budget | Use D3 and synthetic inputs. Demonstrate deduplication, restoration, tamper rejection and expiry without real candidate data. | Design can proceed. D3 and separate finalization authority before real storage. |
 
 The following M2.6 recommendations and estimates are dated context.

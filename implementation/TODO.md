@@ -13,7 +13,7 @@ Technical M2, M3 and GP-RC1 need supported independent admission and exact selec
 ### NEXT
 
 1. Review the [D1–D5 proposal](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) (PENDING_OWNER_APPROVAL), the redeployment matrix, CI recovery and cleanup together. Prefer option 2 for GP-RC1 and option 4 while support is missing.
-2. [Independent maintenance](../docs/EN/maintainers/cloud-execution-plan.md#independent-maintenance) can start with `chore/security-and-distribution-governance` and `fix/ci-container-preparation-diagnostics` in parallel. Scope `chore/dependency-maintenance-refresh` and `design/release-evidence-custody` separately. Keep [#81](https://github.com/tfm-goldenpath/golden-path-lab/pull/81) independent.
+2. Prioritize `feat/container-dependency-maintenance` for early detection of missing pins and security updates across container builds. Follow the [independent maintenance plan](../docs/EN/maintainers/cloud-execution-plan.md#independent-maintenance) for automated PRs and validation. Keep individual patch reviews in `chore/dependency-maintenance-refresh`. Governance, CI diagnostics, custody design and [#81](https://github.com/tfm-goldenpath/golden-path-lab/pull/81) can proceed independently.
 3. Reopen M2.8 on `spike/supported-admission-revalidation` only for a maintained release with a supported patched Kubernetes combination and a credible path to exact selection. Follow the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27) through M2 closure, M3, GP-RC1 and distribution.
 
 ### POST_RC1
