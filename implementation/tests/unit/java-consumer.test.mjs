@@ -44,6 +44,22 @@ for(const staged of [true,false]) test(`Java immutable inventory rejects ${stage
  assert.equal(run('git',['rev-parse','HEAD'],c),before);
  assert.throws(()=>captureConsumer(e,c),/missing/);
 });
+test('Java consumer must commit the refreshed Dockerfile with the engine pin', t => {
+  const {e,c,sha} = fixture(t);
+  const current = fs.readFileSync(join(e,'templates/java-http/service/Dockerfile'),'utf8');
+  const file = join(c,'service/Dockerfile');
+  const old = current.replace(/^shadow_snapshot=.*\n/m,'')
+    .replace(/^update_pinned_packages shadow [\s\S]*?(?=^UBUNTU_SNAPSHOT$)/m,'');
+  assert.notEqual(old,current);
+  fs.writeFileSync(file,old);
+  commit(c);
+  assert.throws(() => captureConsumer(e,c), /Unsupported build context Dockerfile/);
+  fs.writeFileSync(file,current);
+  const refreshed = commit(c);
+  const receipt = captureConsumer(e,c);
+  assert.equal(receipt.binding.engineCommit,sha);
+  assert.equal(receipt.commit,refreshed);
+});
 test('Java fixed configuration rejects mutable POMs, added Maven settings and generated input contamination',t=>{
  const {e,c}=fixture(t),pom=join(c,'service/pom.xml'),bytes=fs.readFileSync(pom,'utf8');
  for(const version of ['1.0-SNAPSHOT','LATEST','[1,2)']) {
@@ -181,55 +197,111 @@ test('Java runtime bootstrap retries only transient snapshot acquisition with fr
   }
 });
 
-test('Java runtime installs only the pinned APT and glibc groups from separate dated indices', t => {
+test('Java runtime installs only the pinned APT, glibc and shadow groups from separate dated indices', t => {
   const temp = fs.mkdtempSync(join(tmpdir(), 'java-pinned-groups-'));
   t.after(() => fs.rmSync(temp, {recursive:true, force:true}));
   const dockerfile = fs.readFileSync(join(engine, 'templates/java-http/service/Dockerfile'), 'utf8');
   const script = dockerfile.match(/^RUN <<'UBUNTU_SNAPSHOT'\n([\s\S]+?)^UBUNTU_SNAPSHOT$/m)[1];
+  // The downloaded APT cache path encodes the epoch. The install argument keeps the colon.
+  assert.deepEqual(script.split('\n').filter(line => /  (login|passwd)_/.test(line)), [
+    '6b746d6b5a1181d3b966edcaa7c7fa7cdeda5049153ba6f41cfeedae973616b0  login_1%3a4.13+dfsg1-4ubuntu3.4_amd64.deb',
+    '58a25490f051a4e0d40407d908d619c60c0dfecf23fa6bc1fb8af3c93227a892  passwd_1%3a4.13+dfsg1-4ubuntu3.4_amd64.deb',
+  ]);
   // The fake payloads exercise the complete shell flow. Their hashes stay local to this fixture.
   const fixtureScript = script.replace(/^([0-9a-f]{64})  (\S+\.deb)$/gm, (_, hash, filename) =>
     createHash('sha256').update(filename).digest('hex') + '  ' + filename);
   fs.writeFileSync(join(temp, 'apt-get'), [
     '#!/bin/sh', 'set -eu',
-    'for arg do case "$arg" in Dir::Cache::archives=*) cache=${arg#*=} ;; esac; done',
-    'printf "%s\\n" "$*" >> "$CALLS"',
+    'for arg do case "$arg" in',
+    '  Dir::Cache::archives=*) cache=${arg#*=} ;;',
+    '  Dir::Etc::sourcelist=*) source=${arg#*=} ;;',
+    'esac; done',
+    'mirrors=${source%/*}/mirrors',
+    'grep -Fxq "deb [arch=amd64 target=Packages signed-by=/usr/share/keyrings/ubuntu-archive-keyring.gpg] mirror+file:$mirrors noble-security main" "$source"',
+    'read -r mirror _ < "$mirrors"',
+    'printf "%s %s\\n" "$mirror" "$*" >> "$CALLS"',
+    'case "$MODE:$cache:$*" in',
+    '  signature:*/shadow/*:*update) echo "BADSIG PRIVATE_CANARY"; exit 100 ;;',
+    '  unavailable:*/shadow/*:*--download-only*) echo "E: Unable to locate package login"; exit 100 ;;',
+    '  retry:*/shadow/attempt-1/*:*--download-only*)',
+    '    touch "$cache/partial-download.deb"; echo "E: 503 Service Unavailable"; exit 100 ;;',
+    'esac',
     'case "$*" in *--download-only*) ;; *) exit 0 ;; esac',
-    'for arg do case "$arg" in apt=*|libapt-pkg6.0t64=*|libc6=*|libc-bin=*|locales=*)',
+    'for arg do case "$arg" in apt=*|libapt-pkg6.0t64=*|libc6=*|libc-bin=*|locales=*|login=*|passwd=*)',
     '  pkg=${arg%%=*}; arch=amd64; [ "$pkg" != locales ] || arch=all',
-    '  file="${pkg}_${arg#*=}_${arch}.deb"; printf %s "$file" > "$cache/$file"',
-    '  case "$MODE:$pkg" in extra:libc6) touch "$cache/extra.deb" ;; tampered:libc6) echo bad > "$cache/$file" ;; esac',
+    '  version=${arg#*=}; case "$version" in 1:*) version=1%3a${version#1:} ;; esac',
+    '  case "$MODE:$pkg" in',
+    '    missing-login:login|missing-passwd:passwd) continue ;;',
+    '    stale:login) version=1%3a4.13+dfsg1-4ubuntu3.2 ;;',
+    '    extra:libc6|dependency:passwd) touch "$cache/extra.deb" ;;',
+    '  esac',
+    '  file="${pkg}_${version}_${arch}.deb"; printf %s "$file" > "$cache/$file"',
+    '  case "$MODE:$pkg" in tampered:libc6|corrupt:login) echo bad >> "$cache/$file" ;; esac',
     'esac; done',
   ].join('\n'), {mode:0o700});
   fs.writeFileSync(join(temp, 'dpkg-query'), [
     '#!/bin/sh', 'case "$3" in apt|libapt-pkg6.0t64) version=2.8.4ubuntu0.1 ;;',
-    'libc6|libc-bin|locales) version=2.39-0ubuntu8.13 ;; *) exit 2 ;; esac',
-    '[ "$MODE:$3" != wrong:locales ] || version=2.39-0ubuntu8.9',
+    'libc6|libc-bin|locales) version=2.39-0ubuntu8.13 ;;',
+    'login|passwd) version=1:4.13+dfsg1-4ubuntu3.4 ;; *) exit 2 ;; esac',
+    'case "$MODE:$3" in',
+    '  wrong:locales) version=2.39-0ubuntu8.9 ;;',
+    '  installed-login:login|installed-passwd:passwd) version=1:4.13+dfsg1-4ubuntu3.2 ;;',
+    'esac',
     'echo "install ok installed $version"',
   ].join('\n'), {mode:0o700});
   const calls = join(temp, 'apt-calls');
-  for (const [mode, expectedStatus, reason] of [
-    ['success', 0, ''], ['extra', 67, 'unexpected-deb'], ['tampered', 1, 'checksum'],
-    ['wrong', 65, 'wrong-installed-version'],
+  const groups = [
+    ['apt','20261109T000000Z','apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2.8.4ubuntu0.1'],
+    ['glibc','20261210T150000Z','libc-bin=2.39-0ubuntu8.13 libc6=2.39-0ubuntu8.13 locales=2.39-0ubuntu8.13'],
+    ['shadow','20261217T100000Z','login=1:4.13+dfsg1-4ubuntu3.4 passwd=1:4.13+dfsg1-4ubuntu3.4'],
+  ];
+  for (const [mode, expectedStatus, reason, failedGroup='shadow'] of [
+    ['success', 0], ['retry', 0],
+    ['extra', 67, 'unexpected-deb', 'glibc'], ['tampered', 1, 'checksum', 'glibc'],
+    ['wrong', 65, 'wrong-installed-version', 'glibc'],
+    ['missing-login', 66, 'missing-deb'], ['missing-passwd', 66, 'missing-deb'],
+    ['stale', 66, 'missing-deb'], ['dependency', 67, 'unexpected-deb'],
+    ['corrupt', 1, 'checksum'], ['bad-hash', 1, 'checksum'],
+    ['signature', 100, 'signature'], ['unavailable', 100, 'version-unavailable'],
+    ['installed-login', 65, 'wrong-installed-version'], ['installed-passwd', 65, 'wrong-installed-version'],
   ]) {
     fs.writeFileSync(calls, '');
-    const proc = spawnSync('sh', ['-s'], {input:fixtureScript, encoding:'utf8', env:{
+    const input = mode === 'bad-hash' ? fixtureScript.replace(/^[a-f0-9]{64}(?=  passwd_)/m, '0'.repeat(64)) : fixtureScript;
+    const proc = spawnSync('sh', ['-s'], {input, encoding:'utf8', env:{
       ...process.env, PATH:temp + ':' + process.env.PATH, TMPDIR:temp, CALLS:calls, MODE:mode,
     }});
-    assert.equal(proc.status, expectedStatus, proc.stderr);
-    assert.match(proc.stdout, /snapshot 20261109T000000Z[\s\S]+verified material=apt/);
-    assert.match(proc.stdout, /snapshot 20261210T150000Z/);
+    assert.equal(proc.status, expectedStatus, mode + ' ' + proc.stderr);
+    assert.doesNotMatch(proc.stdout + proc.stderr, /PRIVATE_CANARY/);
     const commands = fs.readFileSync(calls, 'utf8').trim().split('\n');
-    const glibc = commands.filter(command => command.includes('/glibc/attempt-1/'));
-    assert.equal(glibc.length, ['extra', 'tampered'].includes(mode) ? 2 : 3);
-    assert.ok(glibc[1].includes('--no-remove') && glibc[1].endsWith(
-      'install libc-bin=2.39-0ubuntu8.13 libc6=2.39-0ubuntu8.13 locales=2.39-0ubuntu8.13'));
-    if (expectedStatus === 0) {
-      assert.match(glibc[2], /--no-download --no-remove/);
-      assert.match(proc.stdout, /Java APT verified material=glibc/);
-    } else {
-      assert.match(proc.stderr, new RegExp('cause=' + reason + ' attempt=1/2 material=glibc'));
-      assert.doesNotMatch(proc.stdout, /verified material=glibc/);
+    for (const [material, snapshot, pins] of groups) {
+      const failed = expectedStatus !== 0 && material === failedGroup;
+      const attempts = mode === 'retry' && material === 'shadow' ? 2 : 1;
+      for (let attempt=1; attempt<=attempts; attempt++) {
+        const next = () => {
+          const command = commands.shift();
+          assert.ok(command?.startsWith('https://snapshot.ubuntu.com/ubuntu/' + snapshot + '/ '), command);
+          assert.ok(command.includes('/' + material + '/attempt-' + attempt + '/lists'), command);
+          return command;
+        };
+        assert.ok(proc.stdout.includes('snapshot ' + snapshot + ' noble-security/main amd64 acquisition ' + attempt + '/2'));
+        assert.match(next(), /--error-on=any update$/);
+        if (failed && reason === 'signature') break;
+        const download = next();
+        assert.match(download, /--no-remove --download-only --reinstall --only-upgrade/);
+        assert.ok(download.endsWith('install ' + pins));
+        if (attempt < attempts || (failed && reason !== 'wrong-installed-version')) continue;
+        const install = next();
+        assert.match(install, /--no-download --no-remove --only-upgrade/);
+        assert.ok(install.endsWith('install ' + pins));
+      }
+      assert.equal(proc.stdout.includes('Java APT verified material=' + material), !failed);
+      if (failed) {
+        assert.ok(proc.stderr.trim().endsWith('cause=' + reason + ' attempt=1/2 material=' + material));
+        break;
+      }
     }
+    if (mode === 'retry') assert.equal(proc.stderr.trim(), 'Java APT diagnostic phase=packages exit=100 cause=http-503 attempt=1/2 material=shadow');
+    assert.deepEqual(commands, []);
     assert.deepEqual(fs.readdirSync(temp).sort(), ['apt-calls', 'apt-get', 'dpkg-query']);
   }
 });

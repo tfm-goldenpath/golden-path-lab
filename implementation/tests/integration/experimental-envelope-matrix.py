@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from urllib.parse import quote
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
@@ -356,6 +357,75 @@ class Matrix:
             raise ValueError('Unexpected installed APK versions')
         return versions
 
+    def java_runtime(self):
+        """Check the deployed JVM and installed Debian packages without starting a second JVM."""
+        pod = self.get('pod', self.generated_pod, '-n', NAMESPACE)
+        container, = pod['spec']['containers']
+        template, = self.template['spec']['template']['spec']['containers']
+        uid = container['securityContext']['runAsUser']
+        limit = container['resources']['limits']['memory']
+        if (container['name'] != 'quotes-node' or container['image'] != self.image
+                or container['securityContext']['runAsNonRoot'] is not True
+                or uid != 10001 or uid != template['securityContext']['runAsUser']
+                or limit != '192Mi' or limit != template['resources']['limits']['memory']):
+            raise ValueError('Unexpected Java Pod image, UID or memory limit')
+
+        def probe(*args):
+            result = self.k('exec', '-n', NAMESPACE, self.generated_pod, '-c', 'quotes-node', '--', *args)
+            return fault.checked(result, 'read Java runtime')
+
+        expected = observations.JAVA_DEB
+        rows = probe('/usr/bin/dpkg-query', '-W', r'-f=${Package}\t${Version}\t${Status}\n', *expected).splitlines()
+        versions = {}
+        for row in rows:
+            fields = row.split('\t')
+            if len(fields) != 3 or fields[2] != 'install ok installed':
+                raise ValueError('Unexpected installed Debian package status')
+            versions[fields[0]] = fields[1]
+        if len(rows) != len(expected) or versions != expected:
+            raise ValueError('Unexpected installed Debian versions')
+        sbom = self.file('sbom.cdx.json')
+        if sbom['metadata']['component']['name'] != self.image:
+            raise ValueError('SBOM belongs to a different image')
+        for name, version in versions.items():
+            # Trivy emits the full version in CycloneDX and encodes the epoch separately in the PURL.
+            epoch, _, release = version.rpartition(':')
+            arch = 'all' if name == 'locales' else 'amd64'
+            prefix = f'pkg:deb/ubuntu/{name}@'
+            purl = f'{prefix}{quote(release)}?arch={arch}&distro=ubuntu-24.04'
+            if epoch:
+                purl += '&epoch=' + epoch
+            matches = [c for c in sbom['components'] if c.get('purl', '').startswith(prefix)]
+            if (len(matches) != 1 or matches[0]['name'] != name or matches[0]['version'] != version
+                    or matches[0]['purl'] != purl):
+                raise ValueError('Unexpected SBOM package: ' + name)
+
+        # Inspect the unfiltered report too, in case the advisory changes severity.
+        report = self.file('vulnerabilities.json')
+        if (report['Metadata']['Reference'] != self.image
+                or not any(r.get('Type') == 'ubuntu' for r in report['Results'])):
+            raise ValueError('Missing Ubuntu scan for deployed image')
+        if any(v['VulnerabilityID'] == 'CVE-2026-150246' for r in report['Results'] for v in r.get('Vulnerabilities', [])):
+            raise ValueError('CVE-2026-150246 still present')
+
+        if probe('/usr/bin/readlink', '/proc/1/exe').strip() != '/opt/java/openjdk/bin/java':
+            raise ValueError('Unexpected Java process executable')
+        release = probe('/usr/bin/cat', '/opt/java/openjdk/release')
+        java = observations.JAVA_RUNTIME['javaVersion']
+        if not re.search(r'^JAVA_RUNTIME_VERSION="' + re.escape(java) + r'(?:-LTS)?"$', release, re.M):
+            raise ValueError('Unexpected Java runtime version')
+        status = probe('/usr/bin/cat', '/proc/1/status')
+        if not re.search(r'^Uid:(?:[ \t]+' + str(uid) + r'){4}$', status, re.M):
+            raise ValueError('Unexpected Java process UID')
+        argv = probe('/usr/bin/cat', '/proc/1/cmdline').removesuffix('\0').split('\0')
+        dockerfile = (ROOT / 'templates/java-http/service/Dockerfile').read_text()
+        entrypoint, = re.findall(r'^ENTRYPOINT (.+)$', dockerfile, re.M)
+        heap = [arg[4:] for arg in argv if arg.startswith('-Xmx')]
+        if argv != json.loads(entrypoint) or heap != ['64m']:
+            raise ValueError('Unexpected Java entrypoint or memory constraints')
+        return dict(installedDeb=versions, javaVersion=java, uid=uid, memoryLimit=limit, maxHeap=heap[0],
+                    advisories={'CVE-2026-150246':'ABSENT'})
+
     def runtime_negative(self, case):
         # A dry-run on the prepared image changes only the protected read-only
         # root filesystem field. The next baseline request uses the original.
@@ -582,6 +652,7 @@ def main():
     cases = observations.expectations(args.profile)
     matrix = None
     installed = None
+    java_runtime = None
     failed = True
     try:
         if args.operation == 'unreached':
@@ -591,6 +662,7 @@ def main():
         if args.profile in ('fixed', 'node'):
             installed = matrix.node_packages()
         if args.profile == 'java':
+            java_runtime = matrix.java_runtime()
             matrix.runtime_negative('java-runtime-rejected')
             fault.after_restore(matrix, 'java-runtime-restored')
         if args.profile == 'fixed':
@@ -620,6 +692,8 @@ def main():
                    'cleanup':'see enclosing evidence-lifecycle-summary/v1'}
         if installed is not None:
             summary['installedApk'] = installed
+        if java_runtime is not None:
+            summary['javaRuntime'] = java_runtime
         print(json.dumps(summary,separators=(',',':')),flush=True)
 
 

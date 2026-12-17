@@ -141,18 +141,39 @@ inputs in a new committed attempt.
 Hosted OIDC, public image publication, production and full catalogue execution
 remain **NOT_EXECUTED**. License, custody and human review decisions stay separate.
 
-The runtime stage upgrades only `apt` and `libapt-pkg6.0t64` to
-`2.8.4ubuntu0.1` from the signed Ubuntu snapshot `20261109T000000Z`, fixing
-[CVE-2026-109518](https://ubuntu.com/security/CVE-2026-109518). APT retries are
-disabled during this bootstrap. The base-image digest and 192 MiB limit remain fixed.
+## Java runtime updates and consumer migration
+
+The runtime stage keeps the base image digest and 192 MiB limit. It applies
+three Ubuntu `noble-security/main` transactions in order.
+
+| Family | Snapshot (UTC) | Packages | Installed version |
+| --- | --- | --- | --- |
+| apt | `20261109T000000Z` | `apt`, `libapt-pkg6.0t64` | `2.8.4ubuntu0.1` |
+| glibc | `20261210T150000Z` | `libc-bin`, `libc6`, `locales` | `2.39-0ubuntu8.13` |
+| shadow | `20261217T100000Z` | `login`, `passwd` | `1:4.13+dfsg1-4ubuntu3.4` |
+
+The apt update addresses [CVE-2026-109518](https://ubuntu.com/security/CVE-2026-109518).
+Both shadow packages require the Debian epoch `1:` for the
+[USN-9867-1](https://ubuntu.com/security/notices/USN-9867-1) fix for CVE-2026-150246.
+APT authenticates each index against Ubuntu's signed `InRelease`. The build
+checks pinned SHA-256 hashes of the official `.deb` files before installation
+and verifies installed versions. Only transient download failures allow a
+second attempt with a fresh cache. Signature and hash failures stop the build.
+
+For an existing consumer, set `engine.commit` in `golden-path.json` to the
+reviewed engine SHA. In the same commit, copy `.github/workflows/ci.yml` and
+`service/Dockerfile` from that revision's `templates/java-http/` into the
+corresponding consumer paths. Preserve your sources, tests and resources.
+`check` rejects a Dockerfile that differs from the pinned template, even if
+only the engine pin changed. Run `check` and the development delivery above
+from the committed revision to repeat tests and build the updated image.
 
 ## Optional Java test and coverage gate
 
 The validated Java profile now supports `quality`. Without a committed
 `service/quality-gate.json`, it returns **NOT_EXECUTED / 0**, not coverage acceptance
 (previous engines reported NOT_APPLICABLE). Ordinary delivery tests remain unchanged.
-Use the same `ENGINE`, `CONSUMER` and exact engine pin defined above. Update an
-existing consumer's pinned engine and starter workflow together in a reviewed commit.
+Use the same `ENGINE`, `CONSUMER` and exact engine pin defined above.
 
 ```bash
 cat > "$CONSUMER/service/quality-gate.json" <<'JSON'

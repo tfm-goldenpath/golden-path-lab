@@ -1,5 +1,6 @@
 """Validate complete successful experimental runs. Failures are rendered separately."""
 from datetime import datetime
+from pathlib import Path
 import re
 import json
 
@@ -10,6 +11,12 @@ RUN_ID = r'delivery-[0-9a-f]{32}'
 # Only the explicitly upgraded Alpine packages in the two Node build contexts.
 NODE_APK = {'busybox': '1.37.0-r33', 'busybox-binsh': '1.37.0-r33', 'ssl_client': '1.37.0-r33',
             'libcrypto3': '3.5.10-r0', 'libssl3': '3.5.10-r0'}
+
+JAVA_DEB = {'apt': '2.8.4ubuntu0.1', 'libapt-pkg6.0t64': '2.8.4ubuntu0.1',
+            'libc-bin': '2.39-0ubuntu8.13', 'libc6': '2.39-0ubuntu8.13', 'locales': '2.39-0ubuntu8.13',
+            'login': '1:4.13+dfsg1-4ubuntu3.4', 'passwd': '1:4.13+dfsg1-4ubuntu3.4'}
+JAVA_RUNTIME = dict(installedDeb=JAVA_DEB, uid=10001, memoryLimit='192Mi', maxHeap='64m', advisories={'CVE-2026-150246':'ABSENT'},
+                    javaVersion=json.loads((Path(__file__).resolve().parents[3] / 'src/java-toolchain.json').read_bytes())['java'])
 
 TYPES = {'signature':'https://sigstore.dev/cosign/sign/v1', 'sbom':'https://cyclonedx.org/bom',
          'provenance':'https://slsa.dev/provenance/v1', 'results':'https://tfm-goldenpath.dev/attestations/verification-results/v1'}
@@ -184,6 +191,8 @@ def validate_matrix(profile, rows, summary, revision, run_id, digest):
             integrationStatus='PARTIAL' if pending else 'OBSERVED')
     if profile in ('fixed', 'node'):
         require(summary, 'matrix summary', installedApk=NODE_APK)
+    if profile == 'java':
+        require(summary, 'matrix summary', javaRuntime=JAVA_RUNTIME)
     observed = {}
     if not isinstance(rows, list):
         raise ValueError('Missing admission cases')
