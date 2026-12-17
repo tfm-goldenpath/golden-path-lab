@@ -24,8 +24,20 @@ Los tres modelos requieren digest, cuatro originales autenticados, política vig
 | Modelo | Reutilización y auditoría | Confianza y revocación | Operación, disponibilidad y recuperación |
 | --- | --- | --- | --- |
 | artifact-based | Reutilizar pruebas por digest con comprobaciones independientes en cada solicitud. Traza débil del vínculo al contexto. | Verificar claves y origen vigentes. Un permiso de artefacto demasiado amplio puede cruzar contextos admitidos. | Coste bajo. GitOps sencillo y poca configuración por equipo. Recuperar registro, claves y política. |
-| context-bound | Vincular además consumidor, motor, configuración, entorno, clúster, namespace, carga, cuenta, revisión de política e ID de entrega. Registrar cada intento. Vigencia acotada si lo exige el riesgo. | El administrador fija el ámbito y el verificador exige estado actual. Renovar ante cambios. Proteger las revisiones y controlar la caché. | Coste medio. GitOps puede reconciliar estado aprobado. Cada equipo define destinos. Recuperar contexto confiable y reconciliar UID antes de escribir. |
+| context-bound | Proteger el ámbito indicado abajo y registrar cada entrega e intento por separado. | El administrador fija el ámbito y el verificador exige estado actual. Renovar ante cambios. Proteger las revisiones y controlar la caché. | Coste medio. GitOps puede reconciliar estado aprobado. Cada equipo define destinos. Recuperar contexto confiable y reconciliar UID antes de escribir. |
 | single-installation | Cada instalación necesita una decisión única y registro duradero de consumo. Distinguir persistencia de reintento. | Separar emisión, revocación y coordinación. Proteger claves y cerrar escrituras ya admitidas. | Coste alto. Afecta reintentos de GitOps. Sin coordinación disponible se bloquea. Restaurar historial consistente. [M2.6](#delivery-authorization-v1) sigue en NO_GO para las configuraciones revisadas. |
+
+### ¿Qué identidad cambia?
+
+| Registro protegido | Significado |
+| --- | --- |
+| `authorizationId` | Identifica el permiso. Vincular consumidor, repositorio y commit de origen, motor de confianza y configuración, repositorio y digest de imagen, identidades de las cuatro declaraciones autenticadas seleccionadas, entorno, clúster, identidades de namespace y carga, cuenta de servicio, actor o controlador, revisiones de política y confianza, operaciones permitidas, permiso expreso de reutilización, vigencia y revocación. |
+| `deliveryId` | Identifica un despliegue o redespliegue explícito bajo un permiso. Un reintento técnico conserva entrega e intención. |
+| `attemptId` | Identifica una ejecución. Asignar un valor nuevo en cada intento, incluidos los reintentos. |
+
+Solo una autoridad de confianza puede permitir reutilizar el permiso entre entregas. Consultar el registro protegido de forma independiente y contrastar todo su ámbito con la solicitud real y la carga prevista. Aportar identificadores coincidentes no concede derechos. Cambiar el ámbito o recrear el objeto exige otra decisión protegida. Renovar las pruebas firmadas afectadas si cambian sus vínculos, incluso para el mismo digest. El [estudio histórico de instalación única](#delivery-authorization-v1) conserva su NO_GO original.
+
+Por ejemplo, tras un timeout reconciliar la entrega D7 con permiso A1 antes de reintentar como T2. El redespliegue intencionado D8 puede usar A1 con REVERIFY solo si A1 autoriza expresamente reutilizarlo. Un cambio de configuración D9 y una reversión D10 exigen cada uno REAUTHORIZE según la política actual. Si se revoca A1 tras el éxito de D7, denegar cualquier uso posterior de A1.
 
 ### Decisiones por operación
 
@@ -33,7 +45,7 @@ Los tres modelos requieren digest, cuatro originales autenticados, política vig
 
 Sin datos fiables, OPERATIONAL_ERROR bloquea la escritura. Un incumplimiento confirmado exige DENY. OWNER_DECISION_REQUIRED bloquea cuando falta una regla aprobada. REAUTHORIZE incluye REVERIFY y una nueva decisión de contexto. REVERIFY exige releer las pruebas exactas, política, confianza, vigencia de análisis y permisos efectivos. Solo ALLOW tras superar todos los controles aplicables. NOT_APPLICABLE indica que el reinicio no genera otra admisión. Un timeout nunca demuestra denegación.
 
-Un reintento conserva ID de entrega e intención y recibe otro ID de intento. Un redespliegue explícito conserva las pruebas que sigan siendo válidas y registra una entrega nueva. Puede reutilizar el ámbito autorizado solo si sigue vigente y cubre esa operación. Un cambio de contexto o recreación exige otra decisión. Si cambia un vínculo firmado, como commit, motor, configuración o política, exigir nuevas evidencias afectadas aunque coincida el digest.
+Los 28 casos incluyen tres subcasos adicionales (8a, 18a y 24a). Una revocación o infracción confirmada prevalece sobre la renovación. Contrastar el contexto previsto en cada REVERIFY.
 
 | # | Caso | Autoridad | Propuesta | Estado | Condición y límite actual |
 | --- | --- | --- | --- | --- | --- |
@@ -44,8 +56,9 @@ Un reintento conserva ID de entrega e intención y recibe otro ID de intento. Un
 | 5 | Reinicio del contenedor | K8s | NOT_APPLICABLE | IMPLEMENTED | Mismo Pod e imagen fijada. Reiniciar proceso no genera admisión |
 | 6 | Sustitución de Pod fallido | K8s | ALLOW | PARTIAL | Exigir padre vigente y plantilla autorizada. Hay admisión del Pod sin decisión protegida de linaje |
 | 7 | Escalado horizontal | K8s | REAUTHORIZE | PARTIAL | Exigir actor y límites aprobados. Sin permiso scale del desplegador, UPDATE del Deployment puede cambiar réplicas |
-| 8 | Mismo digest y configuración | API | REVERIFY | NOT_IMPLEMENTED | Revalidar pruebas y contexto. Solo entrega nueva. Sin cambio no se demuestra rollout |
-| 9 | Configuración nueva | Policy | REAUTHORIZE | PARTIAL | Vincular commit y plantilla nuevos. Hash del consumidor comprobado en entrega nueva |
+| 8 | Mismo digest y contexto, permiso reutilizable | API | REVERIFY | NOT_IMPLEMENTED | Otro deliveryId y mismo authorizationId válido. Sin comando de redespliegue ni prueba de rollout sin cambios |
+| 8a | Sin permiso reutilizable | Policy | REAUTHORIZE | NOT_IMPLEMENTED | Otro deliveryId exige otro permiso incluso para el mismo digest |
+| 9 | Cambio de configuración o fuente del consumidor | Policy | REAUTHORIZE | PARTIAL | Vincular commit y plantilla nuevos. Hash del consumidor comprobado en entrega nueva |
 | 10 | Otro namespace | Policy | REAUTHORIZE | PARTIAL | Exigir destino protegido y UID vivo. Las reglas usan nombre |
 | 11 | Otro clúster | Policy | REAUTHORIZE | NOT_IMPLEMENTED | Verificar identidad aprovisionada y confianza propias. Kind local desechable |
 | 12 | Otra cuenta de servicio | Policy | REAUTHORIZE | PARTIAL | Comprobar UID y permisos efectivos. Restringir montaje de token no vincula identidad |
@@ -55,14 +68,16 @@ Un reintento conserva ID de entrega e intención y recibe otro ID de intento. Un
 | 16 | Recrear namespace | Policy | REAUTHORIZE | NOT_IMPLEMENTED | El UID nuevo invalida el contexto. Sin control continuo de identidad |
 | 17 | Reversión | Policy | REAUTHORIZE | NOT_IMPLEMENTED | Aplicar reglas vigentes a digest, origen, configuración y confianza previos. Sin comando de reversión |
 | 18 | Clave de firma revocada | Trust | DENY | PARTIAL | Denegar pruebas afectadas y obtener otras fiables. Se comprueban claves fijadas sin revocación en vivo |
+| 18a | Autorización revocada | Trust | DENY | NOT_IMPLEMENTED | Un éxito anterior no concede excepciones |
 | 19 | Política modificada | Policy | REAUTHORIZE | PARTIAL | Reevaluar contra la revisión nueva. La puerta exige su propia versión |
 | 20 | Nuevo hallazgo CRITICAL | Security | REVERIFY | NOT_IMPLEMENTED | Reanalizar antes de reutilizar. Si se confirma, bloquea según regla actual. Sin monitor de Pods vivos |
-| 21 | BD Trivy caducada | Security | REVERIFY | PROPOSED | Actualizar antes de analizar o detener. Se registra identidad, sin límite acordado |
+| 21 | BD Trivy o análisis caducados | Security | REVERIFY | PROPOSED | Actualizar y volver a analizar antes de continuar. Si cambia la selección, exigir REAUTHORIZE |
 | 22 | Evidencia ausente o corrupta | Verifier | DENY | PARTIAL | Probar ausencia con inventario completo o discrepancia verificada. Existen comprobaciones en entrega nueva |
 | 23 | Registro inaccesible | Verifier | OPERATIONAL_ERROR | PARTIAL | No inferir ausencia. Reintentar tras recuperar acceso autenticado. E ensaya caída |
 | 24 | Caché de autorización antigua | Trust | REVERIFY | PARTIAL | Descartar entradas antiguas y exigir datos vigentes. Caché histórica de verificación de imagen desactivada |
+| 24a | Estado de autorización desconocido | Trust | OPERATIONAL_ERROR | NOT_IMPLEMENTED | Bloquear hasta conocer el ámbito y estado de revocación actuales |
 | 25 | Verificador de admisión caído | K8s | OPERATIONAL_ERROR | PARTIAL | Detener escrituras hasta recuperar. Webhook cerrado ante fallos sin garantía de disponibilidad |
-| 26 | Permisos del desplegador modificados | API | REAUTHORIZE | PARTIAL | Comprobar RBAC efectivo por operación. Denegar permisos perdidos. Sin vínculo a revisión de permisos |
+| 26 | Cambio de actor o permisos | API | REAUTHORIZE | PARTIAL | Comprobar RBAC efectivo en cada operación. DENY si pierde permisos. Sin vinculación a la revisión de permisos |
 | 27 | Mutación de plantilla por webhook | Policy | DENY | PARTIAL | Denegar cambios sin aprobar tras valores predeterminados. Reglas parciales sobre campos |
 | 28 | Imagen init o sidecar adicional | Verifier | DENY | PARTIAL | Denegar hasta aprobar su vínculo, pruebas y ejecución. Falta igualdad completa de plantilla |
 
