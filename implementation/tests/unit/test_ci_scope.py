@@ -57,6 +57,26 @@ class ScopeTests(unittest.TestCase):
             self.assertEqual(scope.envelope_jobs(paths), list(scope.ENVELOPE_JOBS))
         self.assertEqual(scope.envelope_jobs(['docs/EN/maintainers/immutable-envelope-authorization.md']), [])
 
+    def test_unknown_experimental_inputs_always_select_all_jobs(self):
+        for suffix in ('alt-crypto.py', 'alt-delivery.sh', 'new.py', 'extra.mjs',
+                       'admission.sh.bak', 'nested/experimental-envelope-crypto.py'):
+            path = 'implementation/tests/integration/experimental-envelope-' + suffix
+            for paths in ([path], ['README.md', path], [path, 'implementation/tests/scenarios/l01.sh'],
+                          ['src/envelope-controller.py', path]):
+                with self.subTest(paths=paths):
+                    self.assertEqual(scope.envelope_jobs(paths), list(scope.ENVELOPE_JOBS))
+
+    def test_known_experimental_inputs_keep_their_scopes(self):
+        for name, jobs in [
+            ('experimental-envelope-crypto.py', ['selection', 'producer']),
+            ('experimental-envelope-delivery.sh', ['producer']),
+            ('experimental-controller-trial.sh', ['controller', 'admission']),
+            ('experimental-envelope-admission.sh', ['admission']),
+            ('experimental-envelope-capacity.py', list(scope.ENVELOPE_JOBS)),
+        ]:
+            with self.subTest(name=name):
+                self.assertEqual(scope.envelope_jobs(['implementation/tests/integration/' + name]), jobs)
+
     def test_stack_uses_real_merge_parents_and_trunk_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             orig = os.getcwd()
@@ -229,6 +249,7 @@ class StackHistoryTests(unittest.TestCase):
 
     def test_inherited_inputs(self):
         for path, jobs in [
+            ('implementation/tests/integration/experimental-envelope-alt-crypto.py', self.all_jobs),
             ('src/other.mjs', ['producer', 'admission']),
             (self.controller, ['controller', 'admission']),
             ('src/contracts.mjs', ['selection', 'producer', 'admission']),
@@ -272,6 +293,31 @@ class StackHistoryTests(unittest.TestCase):
                 Path(self.controller).unlink()
             paths = [self.controller, self.guide] + (['README.es.md'] if rename else [])
             self.assert_scope(self.stack(self.guide, self.guide), paths, ['controller', 'admission'])
+
+    def test_unknown_experimental_change_reverted_before_documentation(self):
+        path = 'implementation/tests/integration/experimental-envelope-alt-delivery.sh'
+        lower = self.edit(self.trunk, path)
+        self.git('read-tree', '--reset', '-u', self.trunk)
+        base = self.commit(self.git('write-tree'), lower)
+        head = self.edit(base, self.guide)
+        first = self.merge(self.merge(self.trunk, lower), base)
+        tested = self.merge(first, head)
+        self.assertEqual(scope.changed(self.trunk, tested), [self.guide])
+        self.assert_scope((base, tested, head), [path, self.guide], self.all_jobs)
+
+    def test_unknown_experimental_deletion_and_rename_to_known_input(self):
+        path = 'implementation/tests/integration/experimental-envelope-alt-crypto.py'
+        self.trunk = self.edit(self.trunk, path)
+        self.git('update-ref', self.main, self.trunk)
+        for target in (None, 'implementation/tests/integration/experimental-envelope-crypto.py'):
+            with self.subTest(target=target):
+                self.git('read-tree', '--reset', '-u', self.trunk)
+                if target:
+                    Path(path).rename(target)
+                else:
+                    Path(path).unlink()
+                paths = [path, self.guide] + ([target] if target else [])
+                self.assert_scope(self.stack(self.guide, self.guide), paths, self.all_jobs)
 
     def test_unrelated_equal_tree_wrong_tree_and_wrong_lower_head(self):
         base, _, head = self.stack('README.es.md', self.guide)

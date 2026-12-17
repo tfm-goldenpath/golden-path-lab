@@ -150,6 +150,25 @@ def profile(paths):
 
 ENVELOPE_JOBS = ('selection', 'producer', 'controller', 'admission')
 
+# Only reviewed helpers have a narrow scope. An unfamiliar name falls through
+# to full validation even if it shares a prefix or suffix with one of these.
+ADMISSION_ONLY = {
+    'implementation/scripts/check-inventory-consistency.mjs',
+    'implementation/tests/scenarios/l01.sh',
+    'implementation/tests/integration/experimental-envelope-admission.sh',
+    'implementation/tests/integration/experimental-envelope-authentication.mjs',
+    'implementation/tests/integration/experimental-envelope-evidence.mjs',
+    'implementation/tests/integration/experimental-envelope-f13.mjs',
+    'implementation/tests/integration/experimental-envelope-f13.sh',
+    'implementation/tests/integration/experimental-envelope-matrix.py',
+    'implementation/tests/integration/experimental-envelope-observations.py',
+    'implementation/tests/integration/experimental-envelope-profile.py',
+    'implementation/tests/integration/experimental-envelope-resilience.py',
+    'implementation/tests/integration/experimental-envelope-retirement.py',
+    'implementation/tests/integration/experimental-envelope-rotation.mjs',
+    'implementation/tests/integration/experimental-envelope-rotation.py',
+}
+
 
 def envelope_jobs(paths, requested='auto'):
     """Select by tested inputs. Branch labels carry no validation semantics."""
@@ -163,22 +182,19 @@ def envelope_jobs(paths, requested='auto'):
     for path in paths:
         if guide(path):
             continue
-        if path == 'implementation/scripts/check-inventory-consistency.mjs':
+        if path in ADMISSION_ONLY:
             selected.add('admission')
             continue
         if path.startswith(('src/', 'bin/', 'templates/', 'implementation/services/', 'implementation/policies/',
                             'implementation/schemas/')) or path in {
-                'implementation/tests/scenarios/l01.sh',
                 'implementation/tests/integration/experimental-controller-trial.sh',
                 'implementation/scripts/lane-a-validation.py', 'implementation/scripts/codespaces-network.py'}:
             selected.add('admission')
-        if (path.startswith('implementation/tests/integration/experimental-envelope-')
-                and not path.endswith(('-crypto.py', '-delivery.sh'))):
-            selected.add('admission')
         if path in {'.github/workflows/experimental-envelope.yml', 'implementation/scripts/ci-scope.py',
                     'implementation/scripts/install-security-tools.sh', 'implementation/versions.env',
-                    'implementation/tools.lock.json', 'src/evidence-lifecycle.py'} or path.startswith(
-                    ('implementation/tooling/', '.devcontainer/', 'implementation/tests/integration/experimental-envelope-capacity.')):
+                    'implementation/tools.lock.json', 'src/evidence-lifecycle.py',
+                    'implementation/tests/integration/experimental-envelope-capacity.py'} or path.startswith(
+                    ('implementation/tooling/', '.devcontainer/')):
             selected.update(ENVELOPE_JOBS)
         elif path in {'src/envelope-controller.py', 'implementation/tests/integration/experimental-controller-trial.sh'}:
             selected.add('controller')
@@ -197,8 +213,7 @@ def envelope_jobs(paths, requested='auto'):
                 'implementation/tests/integration/experimental-envelope-delivery.sh',
                 'implementation/scripts/lane-a-validation.py'}:
             selected.add('producer')
-        elif not (path.startswith('implementation/tests/integration/experimental-envelope-')
-                  or path == 'implementation/tests/scenarios/l01.sh'):
+        else:
             # No known isolated scope. An unfamiliar input must not shrink a mixed diff.
             return list(ENVELOPE_JOBS)
     return [job for job in ENVELOPE_JOBS if job in selected]

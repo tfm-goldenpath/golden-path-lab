@@ -1,5 +1,18 @@
 # Autorización experimental por envoltorio inmutable — 1 de noviembre de 2026
 
+<a id="platform-review"></a>
+### M2.7 · Revisión de plataformas · 17 de diciembre de 2026
+
+**D4 sigue bloqueada.** Ningún verificador nuevo publicado satisface D1 en una combinación soportada. Las observaciones fechadas conservan su alcance original.
+
+| Componente publicado | Mantenimiento, compatibilidad y decisión |
+| --- | --- |
+| [Kubernetes 1.38.0](https://github.com/kubernetes/kubernetes/releases/tag/v1.38.0) · 16 de diciembre | Las [ramas de publicación](https://kubernetes.io/releases/) enumeran ahora 1.36–1.38. El [calendario de 1.35](https://github.com/kubernetes/website/blob/02afdd646ba6ed0ea74fcc304c434bd74be10f78/data/releases/schedule.yaml#L69-L80) fija mantenimiento restringido desde el 28 de diciembre de 2026 y fin de soporte el 28 de febrero de 2027. Se ha publicado [1.35.12](https://github.com/kubernetes/kubernetes/releases/tag/v1.35.12). Revisar aparte parches e imágenes kind compatibles para la versión 1.35.8 del laboratorio. |
+| [Kyverno 1.20.0](https://github.com/kyverno/kyverno/releases/tag/v1.20.0) · última estable | El [soporte comunitario](https://kyverno.io/docs/installation/releases/) cubre Kubernetes 1.34–1.37 con parches limitados para fallos críticos y vulnerabilidades altas o críticas hasta 1.21 (estimada en febrero de 2027). [#18049](https://github.com/kyverno/kyverno/pull/18049) sigue [eligiendo por fecha](https://github.com/kyverno/kyverno/blob/v1.20.0/pkg/image/verifiers/ivpol/cosign/verifier.go#L483). La selección del original sigue pendiente. Reservar 1.19.2, sin parches comunitarios, al laboratorio histórico aislado. |
+| [Sigstore Policy Controller 0.15.1](https://github.com/sigstore/policy-controller/releases/tag/v0.15.1) · última estable | La [política publicada](https://github.com/sigstore/policy-controller/blob/v0.15.1/README.md#support-policy) enumera 1.27–1.29 con reservas sobre las pruebas. La [CI de la versión](https://github.com/sigstore/policy-controller/blob/v0.15.1/.github/workflows/kind-e2e-cosigned.yaml) cubre 1.31–1.34. La [CI de desarrollo en 1.35–1.37](https://github.com/sigstore/policy-controller/actions/runs/49347584184) y E local en 1.35.8 no amplían soporte ni acreditan compatibilidad del producto. E selecciona bytes del envoltorio. |
+
+Ningún verificador acredita soporte para 1.38. Reabrir [M2.8](cloud-execution-plan.md#m27) solo con una versión mantenida, una combinación compatible parcheada y una vía creíble de selección exacta de declaraciones autenticadas. Probar primero ese contraejemplo.
+
 <a id="local-envelope"></a>
 ## Autorización local experimental por envoltorio — diciembre de 2026
 
@@ -55,7 +68,7 @@ Antes de crear la ClusterImagePolicy seleccionada, el instalador envía el mismo
 
 El ciclo de desarrollo retira clúster, registro y materiales privados. Tras una interrupción usa `bash bin/deliver cleanup "$estado_absoluto"` con el recibo de recuperación impreso. Omitir el selector devuelve la siguiente entrega a Kyverno. El coste añadido comprende una réplica del controlador, CRD, webhooks, políticas nativas, un manifiesto clásico y cuatro blobs privados por imagen y una verificación adicional de los cuatro bundles canónicos locales. La identidad hosted, la publicación y el cambio predeterminado siguen pendientes.
 
-El workflow experimental comprueba los padres ordenados del merge evaluado y combina el diff inmediato con los cambios desde el ancestro común único con `origin/main`. En un stack nativo recorre hasta ocho merges (incluido el evaluado), verificando cada head inferior, árbol y ascendencia hasta ese ancestro. Incluye los diffs intermedios incluso tras reversiones. Bastan los SHA del evento y los objetos Git locales. La pertenencia al stack por sí sola no acredita el árbol evaluado. Una entrada desconocida o una comparación incierta activan los cuatro trabajos. Solo se admite omitir una dependencia si queda fuera de la selección. Los fallos bloquean los ensayos posteriores.
+El workflow experimental comprueba los padres ordenados del merge evaluado y combina el diff inmediato con los cambios desde el ancestro común único con `origin/main`. En un stack nativo recorre hasta ocho merges (incluido el evaluado), verificando cada head inferior, árbol y ascendencia hasta ese ancestro. Incluye los diffs intermedios incluso tras reversiones. Bastan los SHA del evento y los objetos Git locales. La pertenencia al stack por sí sola no acredita el árbol evaluado. Solo se reduce la selección para los auxiliares experimentales enumerados explícitamente. Una entrada desconocida o una comparación incierta activan los cuatro trabajos. Solo se admite omitir una dependencia si queda fuera de la selección. Los fallos bloquean los ensayos posteriores.
 
 El resumen de scope identifica la comparación, revisiones y trabajos seleccionados. El perfil de CI compartida es independiente. Por ejemplo, la decisión de mantenimiento de [#109](https://github.com/tfm-goldenpath/golden-path-lab/pull/109) sigue requiriendo CI compartida completa, pero un stack documental verificado solo necesita scope en este workflow. Modificar el propio selector exige selection, producer, controller y admission.
 

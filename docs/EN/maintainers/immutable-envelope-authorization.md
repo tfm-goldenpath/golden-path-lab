@@ -1,5 +1,18 @@
 # Experimental immutable-envelope authorization — 1 November 2026
 
+<a id="platform-review"></a>
+### M2.7 · Platform review · 17 December 2026
+
+**D4 remains blocked.** No newly published verifier satisfies D1 on a supported combination. The dated observations below retain their original scope.
+
+| Published component | Maintenance, compatibility and decision |
+| --- | --- |
+| [Kubernetes 1.38.0](https://github.com/kubernetes/kubernetes/releases/tag/v1.38.0) · 16 December | [Release branches](https://kubernetes.io/releases/) now list 1.36–1.38. The [1.35 schedule](https://github.com/kubernetes/website/blob/02afdd646ba6ed0ea74fcc304c434bd74be10f78/data/releases/schedule.yaml#L69-L80) starts maintenance mode on 28 December 2026 and ends support on 28 February 2027. [1.35.12](https://github.com/kubernetes/kubernetes/releases/tag/v1.35.12) is published. Review the lab pin 1.35.8 separately for patches and compatible kind images. |
+| [Kyverno 1.20.0](https://github.com/kyverno/kyverno/releases/tag/v1.20.0) · latest stable | [Community support](https://kyverno.io/docs/installation/releases/) covers Kubernetes 1.34–1.37 with limited patches for critical bugs and high/critical vulnerabilities until 1.21 (estimated February 2027). [#18049](https://github.com/kyverno/kyverno/pull/18049) still [selects the newest](https://github.com/kyverno/kyverno/blob/v1.20.0/pkg/image/verifiers/ivpol/cosign/verifier.go#L483), leaving original statement selection unresolved. Keep 1.19.2 outside community patch support in isolated historical labs only. |
+| [Sigstore Policy Controller 0.15.1](https://github.com/sigstore/policy-controller/releases/tag/v0.15.1) · latest stable | [Release policy](https://github.com/sigstore/policy-controller/blob/v0.15.1/README.md#support-policy) lists 1.27–1.29 with a testing caveat. [Tagged CI](https://github.com/sigstore/policy-controller/blob/v0.15.1/.github/workflows/kind-e2e-cosigned.yaml) covers 1.31–1.34. [Development CI on 1.35–1.37](https://github.com/sigstore/policy-controller/actions/runs/49347584184) and local E on 1.35.8 extend neither release support nor product compatibility. E selects envelope bytes. |
+
+Neither verifier establishes support for 1.38. Reopen [M2.8](cloud-execution-plan.md#m27) only when a maintained release and a patched compatible pair can plausibly enforce exact authenticated statement selection. Test that counterexample first.
+
 <a id="local-envelope"></a>
 ## Local experimental envelope authorization — December 2026
 
@@ -55,7 +68,7 @@ Before creating the selected ClusterImagePolicy, the installer submits the same 
 
 The ordinary development lifecycle retires the whole owned cluster, registry and private materials. After an interrupted delivery, use `bash bin/deliver cleanup "$absolute_state"` with the printed recovery receipt. Subsequent ordinary deliveries select Kyverno by omitting the backend option. The experiment adds one controller replica, CRDs, webhooks, native policies, one private classic manifest plus four envelope blobs per image, and one additional verification pass over the four local canonical bundles. Hosted identity, project release and cutover remain pending.
 
-The experimental workflow checks the tested merge's ordered parents and combines its immediate diff with changes since the unique common ancestor with `origin/main`. For a native stack it follows up to eight merges (including the tested one), checking each lower tip, tree and ancestry back to that ancestor. It includes intermediate diffs even after reverts. The event SHAs and local Git objects suffice. Stack membership alone cannot prove which tree ran. An unknown input or uncertain comparison selects all four jobs. Only intentional omissions can bypass a dependency. A failed prerequisite blocks later trials.
+The experimental workflow checks the tested merge's ordered parents and combines its immediate diff with changes since the unique common ancestor with `origin/main`. For a native stack it follows up to eight merges (including the tested one), checking each lower tip, tree and ancestry back to that ancestor. It includes intermediate diffs even after reverts. The event SHAs and local Git objects suffice. Stack membership alone cannot prove which tree ran. Only explicitly listed experimental helpers get a narrower selection. An unknown input or uncertain comparison selects all four jobs. Only intentional omissions can bypass a dependency. A failed prerequisite blocks later trials.
 
 Read the scope summary for the comparison, revisions and selected jobs. The shared CI profile is independent. For example, the maintainer decision in [#109](https://github.com/tfm-goldenpath/golden-path-lab/pull/109) still requires full shared CI, but a proven documentation-only stack needs just scope in this workflow. Changing the selector itself requires selection, producer, controller and admission.
 
