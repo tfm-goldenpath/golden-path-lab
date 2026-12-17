@@ -37,24 +37,41 @@ Se excluyen espera y mantenimiento independiente. Sin calendario fiable hasta co
 ### Condiciones de salida en orden
 
 1. **Cerrar M2.7** tras revisión conjunta del propietario de GP01–35, 28 casos y tres subcasos, D1–D5, alcance, regresiones del selector, CI recuperada en el stack exacto con los cuatro trabajos E en la capa superior y limpieza. Registrar opciones aplazadas o descartadas. Integrar no autoriza implementación.
-2. **Reabrir M2.8** en `spike/supported-admission-revalidation` solo con solución publicada y mantenida, combinación Kubernetes compatible y parcheada y vía creíble para aplicar el contrato de selección aprobado. Reproducir el contraejemplo en la API publicada y revisar bibliotecas y permisos.
-3. **Seleccionar candidato** solo con identidad, reutilización y alcance decididos y verificación oficial de los bytes seleccionados con conflictos, ausencias y reordenación. **Iniciar implementación** con plan aislado, destino de recuperación, presupuesto y matriz de aceptación aprobados.
-4. **Cerrar técnicamente M2** tras comprobar aplicación independiente en los tres perfiles, CREATE/UPDATE reales, negativos de ejecución, reconciliación autorizada, entradas actuales y antiguas, atribución de errores, RBAC efectivo, caché, recuperación, interrupción, limpieza y reversión protegida. Exigir mantenimiento soportado y revisión del propietario. Mantener protección histórica hasta probar sustitución y vuelta atrás. Bloquear escrituras si falta destino seguro.
-5. **Autorizar M3** aparte tras M2, decisión del propietario sobre D1–D5, candidato identificado, diseño de custodia y recuperación aprobado y autorización aparte para finalizar evidencias. **Preparar GP-RC1** tras matriz completa, restauración independiente y detección de alteración, finalización explícita y revisión de límites. **Publicar** solo con aceptación, licencia, canal privado, distribución autorizada y verificación de bytes en destino.
+2. Priorizar el [stack de mantenimiento M2.7.1](#m271) antes de la gobernanza y la revalidación upstream.
+3. **Reabrir M2.8** en `spike/supported-admission-revalidation` solo con solución publicada y mantenida, combinación Kubernetes compatible y parcheada y vía creíble para aplicar el contrato de selección aprobado. Reproducir el contraejemplo en la API publicada y revisar bibliotecas y permisos.
+4. **Seleccionar candidato** solo con identidad, reutilización y alcance decididos y verificación oficial de los bytes seleccionados con conflictos, ausencias y reordenación. **Iniciar implementación** con plan aislado, destino de recuperación, presupuesto y matriz de aceptación aprobados.
+5. **Cerrar técnicamente M2** tras comprobar aplicación independiente en los tres perfiles, CREATE/UPDATE reales, negativos de ejecución, reconciliación autorizada, entradas actuales y antiguas, atribución de errores, RBAC efectivo, caché, recuperación, interrupción, limpieza y reversión protegida. Exigir mantenimiento soportado y revisión del propietario. Mantener protección histórica hasta probar sustitución y vuelta atrás. Bloquear escrituras si falta destino seguro.
+6. **Autorizar M3** aparte tras M2, decisión del propietario sobre D1–D5, candidato identificado, diseño de custodia y recuperación aprobado y autorización aparte para finalizar evidencias. **Preparar GP-RC1** tras matriz completa, restauración independiente y detección de alteración, finalización explícita y revisión de límites. **Publicar** solo con aceptación, licencia, canal privado, distribución autorizada y verificación de bytes en destino.
 
 <a id="independent-maintenance"></a>
 ### Trabajo independiente mientras la admisión esté bloqueada
 
 Estas ramas pueden avanzar sin M2.8 tras su asignación. Estas propuestas no autorizan ejecución ni publicación. Coordinar cambios coincidentes y ejecutar en serie las integraciones pesadas.
 
-El digest de la imagen base fija su contenido. Los paquetes instalados después desde un repositorio mutable pueden desaparecer. Priorizar una comprobación preventiva junto con la revisión ordinaria de parches.
+<a id="m271"></a>
+#### M2.7.1 — Mantenimiento automatizado de dependencias
+
+Tras la aceptación de M2.7 por el propietario, implementar primero este hito independiente, antes de la gobernanza y la revalidación condicional de M2.8. El digest de la imagen base fija su contenido. Los paquetes instalados después desde un repositorio mutable pueden desaparecer.
+
+| Stack nativo de GitHub | Base | Entregable y comprobaciones |
+| --- | --- | --- |
+| 1 · `feat/container-dependency-maintenance` | `main` | Crear un inventario de solo lectura con modo de simulación a partir de los Dockerfiles, `implementation/versions.env`, `src/java-toolchain.json` y contratos existentes. Comparar las versiones coordinadas del servicio fijo `quotes-node` y las plantillas independientes de Node y Java. Comprobar digests de imágenes base OCI, paquetes de ejecución de Alpine y Ubuntu e instantáneas fechadas de Ubuntu. Verificar índices firmados y hashes esperados. Señalar versiones incoherentes o incompatibles. |
+| 2 · `ci/dependency-update-automation` | PR 1 | Ejecutar detección ligera de solo lectura a diario y mediante `workflow_dispatch`. Agrupar por origen y entorno de ejecución afectado. Comprobar las PR abiertas por aviso y versiones afectadas antes de crear o actualizar una única PR coordinada con referencias inmutables verificadas, Dockerfiles, pruebas y contratos. Sin integración automática. |
+| 3 · `ci/dependency-security-validation` | PR 2 | Seleccionar controles por familia de dependencias. Construir imágenes reales, verificar versiones instaladas, generar y asociar la SBOM a cada digest, analizar vulnerabilidades y comprobar políticas pertinentes, compatibilidad de plantillas, integración y admisión. Clasificar fallos por fase y retirar recursos efímeros en toda salida. |
+
+Distinguir versiones fijadas ausentes, nuevas versiones y correcciones oficiales de seguridad. Las fuentes desconocidas o inaccesibles dejan la verificación incompleta. Confirmar compatibilidad solo para combinaciones probadas. Evaluar instantáneas inmutables o imágenes base internas mantenidas ante desapariciones recurrentes.
+
+Aislar las escrituras en un trabajo de confianza con permisos mínimos. Nunca ejecutar código de PR sin confianza con credenciales de escritura. Evaluar un token de instalación de GitHub App de corta duración para evitar credenciales permanentes y aprobaciones manuales rutinarias. Informar de permisos ausentes y detenerse antes de escribir. Crear la App, conceder permisos o cambiar ajustes requiere aprobación aparte del propietario.
+
+**PR independiente `chore/dependabot-coverage-expansion`.** [Dependabot](../../../.github/dependabot.yml) solo revisa semanalmente npm en `implementation/tooling`. Comparar las actualizaciones nativas de npm, Maven, GitHub Actions, imágenes base Docker y funciones de Dev Container con la agrupación y los gestores personalizados de Renovate para versiones fijadas de herramientas de seguridad. Probar conservación de digests y cambios coordinados con casos de prueba. Asignar un solo actualizador por dependencia. Mantener la verificación de metadatos firmados de APK/APT, instantáneas y hashes en el adaptador del proyecto. Registrar como riesgos residuales las declaraciones omitidas, actualizaciones en conflicto y caídas de los proveedores.
+
+#### Otro mantenimiento independiente
 
 | Rama y entregable | Entradas y aceptación | Decisión del propietario |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · condiciones de uso y política de seguridad | Revisar derechos y dependencias, verificar recepción privada y versiones con soporte junto al mantenedor designado. | D5 antes de conceder derechos, publicar contactos o cambiar ajustes. |
 | `fix/ci-container-preparation-diagnostics` · categorías acotadas de fallo | Usar el adaptador de CI y casos deterministas. Distinguir adquisición, autenticación Docker, límites de peticiones, creación, inspección, capacidad, ejecución y limpieza. Conservar primer fallo y resultado de limpieza. Probar que no se exponen credenciales ni salida cruda del daemon. | Revisión ordinaria para diagnóstico. Aprobación separada para cambios de acceso o controles. |
 | `chore/dependency-maintenance-refresh` · evaluación aislada de parches | Revisar avisos, compatibilidad y sumas oficiales. Exigir pruebas focalizadas y compartidas, reversión y exposición residual documentada. | Aprobar aparte cambios de soporte o confianza. |
-| `feat/container-dependency-maintenance` · detección automática de cambios | Verificar periódicamente índices firmados, identificar por paquete versiones fijadas ausentes y revisiones de seguridad y abrir PR de mantenimiento coordinadas para servicios fijos y plantillas de consumidores. Exigir CI acotada y efímera con construcciones reales, validación de SBOM y análisis de vulnerabilidades. | Aprobar aparte los permisos de automatización. Evaluar imágenes base internas mantenidas o instantáneas inmutables de dependencias. |
 | `design/release-evidence-custody` · plan de recuperación y presupuesto de tamaño | Usar D3 y entradas sintéticas. Demostrar deduplicación, restauración, rechazo de alteraciones y caducidad sin datos reales del candidato. | Puede avanzar el diseño. D3 y autorización de finalización aparte antes del almacenamiento real. |
 
 Las recomendaciones y estimaciones de M2.6 que siguen corresponden a su fecha.

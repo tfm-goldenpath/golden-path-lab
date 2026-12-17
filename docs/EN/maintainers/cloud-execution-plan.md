@@ -37,24 +37,41 @@ Estimates exclude waiting and independent maintenance. No reliable schedule befo
 ### Exit conditions in order
 
 1. **Close M2.7** after consolidated owner review of GP01–35, 28 cases plus three subcases, D1–D5, scope, selector regressions, restored green CI on the exact stack including all four E jobs on the top layer, and cleanup. Record deferred or rejected choices. Integration grants no implementation authority.
-2. **Reopen M2.8** on `spike/supported-admission-revalidation` only with a published, maintained solution, a compatible patched Kubernetes combination and a credible way to enforce the approved selection contract. Reproduce the counterexample on the released API and review embedded libraries and privileges.
-3. **Select a candidate** only after the owner fixes identity, reuse and scope and the official verifier authenticates the selected bytes under conflicting, missing and reordered inputs. **Start implementation** only with an approved isolated plan, recovery target, budget and acceptance matrix.
-4. **Close technical M2** after independent enforcement for all scoped profiles, real CREATE/UPDATE, runtime negatives, authorized reconciliation, fresh and stale inputs, error attribution, effective RBAC, cache, outage recovery, interruption, cleanup and protected reversal. Require supported maintenance and owner review. Keep legacy enforcement until replacement and rollback are proven. Freeze writes if no safe target exists.
-5. **Authorize M3** separately after M2, owner disposition of D1–D5, one identified candidate, an approved custody and recovery design and separate authority to finalize evidence. **Prepare GP-RC1** only after the full candidate matrix, independent restoration and tamper checks, explicit finalization and review of limitations. **Publish** only after owner acceptance, licensing, private reporting, authorized distribution and verified destination bytes.
+2. Prioritize the [M2.7.1 maintenance stack](#m271) before governance and upstream revalidation.
+3. **Reopen M2.8** on `spike/supported-admission-revalidation` only with a published, maintained solution, a compatible patched Kubernetes combination and a credible way to enforce the approved selection contract. Reproduce the counterexample on the released API and review embedded libraries and privileges.
+4. **Select a candidate** only after the owner fixes identity, reuse and scope and the official verifier authenticates the selected bytes under conflicting, missing and reordered inputs. **Start implementation** only with an approved isolated plan, recovery target, budget and acceptance matrix.
+5. **Close technical M2** after independent enforcement for all scoped profiles, real CREATE/UPDATE, runtime negatives, authorized reconciliation, fresh and stale inputs, error attribution, effective RBAC, cache, outage recovery, interruption, cleanup and protected reversal. Require supported maintenance and owner review. Keep legacy enforcement until replacement and rollback are proven. Freeze writes if no safe target exists.
+6. **Authorize M3** separately after M2, owner disposition of D1–D5, one identified candidate, an approved custody and recovery design and separate authority to finalize evidence. **Prepare GP-RC1** only after the full candidate matrix, independent restoration and tamper checks, explicit finalization and review of limitations. **Publish** only after owner acceptance, licensing, private reporting, authorized distribution and verified destination bytes.
 
 <a id="independent-maintenance"></a>
 ### Independent work while admission is blocked
 
 These branches can proceed independently of M2.8 after assignment. These proposals grant no execution or publication authority. Coordinate overlapping edits and run heavy integrations sequentially.
 
-A base image digest fixes its contents. Packages installed later from a mutable repository can disappear. Prioritize a preventive check alongside routine patch reviews.
+<a id="m271"></a>
+#### M2.7.1 — Automated Dependency Maintenance
+
+After owner acceptance of M2.7, implement this independent milestone first, before governance and conditional M2.8 revalidation. A base image digest fixes its contents. Packages installed later from a mutable repository can disappear.
+
+| Native GitHub stack | Base | Deliverable and checks |
+| --- | --- | --- |
+| 1 · `feat/container-dependency-maintenance` | `main` | Build a read-only inventory with dry-run support from existing Dockerfiles, `implementation/versions.env`, `src/java-toolchain.json` and contracts. Compare coordinated pins across the fixed `quotes-node` service and independent Node and Java templates. Check OCI base digests, Alpine and Ubuntu runtime packages and dated Ubuntu snapshots. Verify signed indexes and expected hashes. Flag inconsistent or incompatible pins. |
+| 2 · `ci/dependency-update-automation` | PR 1 | Run lightweight read-only detection daily and via `workflow_dispatch`. Group by source and affected runtime. Check open PRs by advisory and affected pins before creating or updating one coordinated PR with verified immutable references, Dockerfiles, tests and contracts. Never auto-merge. |
+| 3 · `ci/dependency-security-validation` | PR 2 | Select checks by dependency family. Build real images, verify installed versions, generate and associate the SBOM with each digest, scan vulnerabilities and check relevant policies, template compatibility, integration and admission. Classify failures by stage and remove ephemeral resources on every exit. |
+
+Report missing pins, newer releases and official security fixes separately. Unknown or unavailable sources leave verification incomplete. Claim compatibility only for tested combinations. Evaluate immutable snapshots or maintained internal bases for recurring losses.
+
+Isolate writes in a trusted job with minimal permissions. Never execute untrusted PR code with write credentials. Evaluate a short-lived GitHub App installation token to avoid permanent credentials and routine manual approvals. Report missing permissions and stop before writing. App creation, permissions and settings require separate owner approval.
+
+**Independent PR `chore/dependabot-coverage-expansion`.** [Dependabot](../../../.github/dependabot.yml) currently checks only npm in `implementation/tooling` weekly. Evaluate native npm, Maven, GitHub Actions, Docker base and Dev Container feature updates against Renovate grouping and custom managers for security tool pins. Test digest preservation and coordinated edits on fixtures. Assign one updater per dependency. Keep signed APK/APT metadata, snapshot and hash verification in the project adapter. Track missed declarations, conflicting updates and upstream outages as residual risks.
+
+#### Other independent maintenance
 
 | Branch and deliverable | Inputs and acceptance | Owner decision |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · reuse terms and security policy | Review rights and dependencies, verify private reporting and supported versions with a named maintainer. | D5 before granting rights, publishing contacts or changing settings. |
 | `fix/ci-container-preparation-diagnostics` · bounded failure categories | Use the CI wrapper and deterministic fixtures. Distinguish acquisition, Docker authentication, rate limiting, creation, inspection, capacity, execution and cleanup. Preserve the first failure and cleanup status. Test redaction of credentials and raw daemon output. | Routine review for diagnostics. Separate approval for access or control changes. |
 | `chore/dependency-maintenance-refresh` · isolated patch assessment | Review advisories, compatibility and upstream checksums. Require targeted and shared tests, rollback and documented residual exposure. | Approve changes to support or trust separately. |
-| `feat/container-dependency-maintenance` · automate drift detection | Periodically verify signed package indexes, flag unavailable pins and security revisions by package, and open coordinated maintenance PRs for fixed services and consumer templates. Require bounded ephemeral CI with real builds, SBOM validation and vulnerability scans. | Approve automation permissions separately. Evaluate maintained internal base images or immutable dependency snapshots. |
 | `design/release-evidence-custody` · recovery plan and size budget | Use D3 and synthetic inputs. Demonstrate deduplication, restoration, tamper rejection and expiry without real candidate data. | Design can proceed. D3 and separate finalization authority before real storage. |
 
 The following M2.6 recommendations and estimates are dated context.
