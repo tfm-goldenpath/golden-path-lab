@@ -47,6 +47,10 @@ class ScopeTests(unittest.TestCase):
                      'steps.plan.outputs.migrations', 'consumer-template.test.mjs', 'java-consumer.test.mjs',
                      'if: always()', 'label=gp.dependency-check'):
             self.assertIn(item, plan)
+        tooling = 'npm ci --prefix implementation/tooling --ignore-scripts --no-audit --no-fund'
+        self.assertIn(tooling, plan)
+        self.assertLess(plan.index('maintenance.py verify'), plan.index(tooling))
+        self.assertLess(plan.index(tooling), plan.index('node --test'))
 
     def test_envelope_selection_is_independent_of_future_branch_names(self):
         from unittest.mock import patch
