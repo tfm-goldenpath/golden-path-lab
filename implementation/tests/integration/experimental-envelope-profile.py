@@ -74,7 +74,8 @@ def apk_resolution(code, output):
                  r'file format|v2 index format error|integrity error|adb (?:header|block|schema|signature block) error', text):
         return 'index-integrity'
     if re.search(r'timed? out|timeout|temporary (?:error|failure)|dns: transient error|'
-                 r'connection reset|too many requests|\b(?:408|429|500|502|503|504)\b', text):
+                 r'connection reset|too many requests|\bhttp(?:/\d(?:\.\d)?)?[\s:]+'
+                 r'(?:408|429|500|502|503|504)\b', text):
         return 'transport'
     if code == 82 or re.search(r'warning: (?:fetching|opening)|certificate|permission denied|network unreachable', text):
         return 'repository'

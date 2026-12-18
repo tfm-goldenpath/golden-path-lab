@@ -53,6 +53,24 @@ Estas ramas pueden avanzar sin M2.8 tras su asignación. Estas propuestas no aut
 
 Tras la aceptación de M2.7 por el propietario, implementar primero este hito independiente, antes de la gobernanza y la revalidación condicional de M2.8. El digest fija el contenido de la imagen base. Las instalaciones posteriores siguen dependiendo del repositorio de paquetes. El 17 de diciembre de 2026 a las 16:37 UTC, [el productor de #112](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50091579865/job/154478641475) se detuvo antes de generar un digest. Alpine 3.23 ofrecía [BusyBox r34](https://github.com/alpinelinux/aports/commit/f6af83adcb64af9bf1f0cdb7f6955f17775e38d1) y ambos Dockerfiles de Node fijaban `busybox`, `busybox-binsh` y `ssl_client` en r33. APK terminó con código 4. Las construcciones anteriores con esos mismos Dockerfiles habían pasado.
 
+El [propietario aceptó M2.7](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710). El stack #115 se integró en `f22a64d` con el árbol revisado de #114. La [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) pasó. D1–D5 siguen propuestas. La matriz fija conserva PARTIAL y la admisión F13 previa a emisión conserva NOT_EXECUTED.
+
+**Comprobaciones de solo lectura desde la raíz del motor.** Usa Python 3.11 o posterior y define `CONSUMER` con la ruta del consumidor independiente para el segundo comando opcional.
+
+```bash
+tool=implementation/scripts/dependencies/maintenance.py
+python3 -B "$tool" inventory
+python3 -B "$tool" inventory --consumer "$CONSUMER"
+python3 -B "$tool" verify --family apk
+python3 -B "$tool" simulate --family shadow
+```
+
+El inventario lee las declaraciones como datos. Informa de tres referencias OCI, cinco familias de paquetes de ejecución, sus orígenes y versiones repetidas. Un consumidor obsoleto devuelve 1. Revisa la versión del motor y los archivos de plantilla que cambiaron, confírmalos juntos y repite las comprobaciones de [Node](../consumer-quickstart.md) o [Java](../java-consumer-quickstart.md). La compatibilidad del contexto por sí sola no autoriza la entrega.
+
+Los modos en línea requieren Docker y acceso HTTPS. Selecciona `apk`, `deb`, una familia de origen o el valor predeterminado `all`. La verificación comprueba los bytes y plataforma OCI, consulta índices firmados en las bases fijadas y contrasta los hashes de paquetes de las instantáneas de Noble. La simulación también consulta la instantánea del día UTC anterior y cruza versiones exactas con secdb de Alpine o avisos recientes de Noble. Una retirada tiene prioridad y conserva los avisos. Una actualización de Alpine sin coincidencias se clasifica provisionalmente como funcional. Las revisiones de seguridad de Ubuntu sin aviso requieren revisión manual. Fuentes sin verificar, versiones contradictorias o avisos inaccesibles devuelven 2. La cobertura del escáner se evalúa por separado. Los resultados salen por consola. Los contenedores temporales usan memoria y limpieza propia. Docker puede conservar imágenes base en caché.
+
+Ante retiradas recurrentes, priorizar imágenes mantenidas que incorporen las correcciones. Una instantánea inmutable firmada también permitiría reproducir la instalación, con garantías de retención, revisión de caducidad y un proceso de actualización. Conservar las fuentes aprobadas mientras se evalúan las alternativas.
+
 | Stack nativo de GitHub | Base | Alcance y criterios de aceptación |
 | --- | --- | --- |
 | 1 · `feat/container-dependency-maintenance` | `main` | Generar un inventario local único de solo lectura a partir del servicio fijo y las plantillas independientes, los Dockerfiles, `implementation/versions.env`, `src/java-toolchain.json` y los contratos. Agrupar paquetes por origen y entorno de ejecución. Localizar declaraciones repetidas y señalar versiones contradictorias. Verificar digests OCI, índices APK/APT firmados, instantáneas fechadas de Ubuntu y hashes esperados para la arquitectura de destino. La simulación debe distinguir versiones retiradas, actualizaciones funcionales y correcciones oficiales de seguridad, identificar consumidores obsoletos y proponer una migración coordinada sin modificar archivos. |

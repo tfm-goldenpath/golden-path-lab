@@ -4,7 +4,7 @@
 
 ### CURRENT
 
-[Stack #110](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/110) merged at `9fbeca3`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49832957659) passed. M2.7 proposes the [security baseline](docs/EN/delivery-contracts.md#product-baseline) and [28 redeployment cases and three subcases](../docs/EN/maintainers/attestation-selection-contract.md#redeployment). Review the four PRs together. Integration does not approve any new trust model.
+[M2.7 owner acceptance](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710) covers stack #115 at `f22a64d`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) passed on the reviewed #114 tree. M2.7.1 starts with a read-only dependency inventory, signed package checks and migration guidance.
 
 ### BLOCKED
 
@@ -12,8 +12,8 @@ Technical M2, M3 and GP-RC1 need supported independent admission and exact selec
 
 ### NEXT
 
-1. Review the [D1–D5 proposal](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) (PENDING_OWNER_APPROVAL), the redeployment matrix, CI recovery and cleanup together. Prefer option 2 for GP-RC1 and option 4 while support is missing.
-2. After owner acceptance of M2.7, give [M2.7.1 — Automated Dependency Maintenance](../docs/EN/maintainers/cloud-execution-plan.md#m271) first implementation priority before governance and M2.8. Use the Alpine r33 withdrawal in #112 to test authenticated resolution before builds, coordinated consumer migration and one reviewable PR per affected family. Plan a native GitHub stack `feat/container-dependency-maintenance` → `ci/dependency-update-automation` → `ci/dependency-security-validation` and assess `chore/dependabot-coverage-expansion` independently. Keep individual patch reviews in `chore/dependency-maintenance-refresh`. CI diagnostics, custody design and [#81](https://github.com/tfm-goldenpath/golden-path-lab/pull/81) remain independent.
+1. Review the [M2.7.1 maintenance stack](../docs/EN/maintainers/cloud-execution-plan.md#m271) together before merging. Keep publication simulated until a separate owner decision on GitHub App access. Evaluate `chore/dependabot-coverage-expansion` independently with one updater per input.
+2. Keep [D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) PROPOSED / PENDING_OWNER_APPROVAL. The fixed matrix remains PARTIAL. F13 pre-issuance admission remains NOT_EXECUTED. Prefer option 2 for GP-RC1 and option 4 while support is missing.
 3. Reopen M2.8 on `spike/supported-admission-revalidation` only for a maintained release with a supported patched Kubernetes combination and a credible path to exact selection. Follow the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27) through M2 closure, M3, GP-RC1 and distribution.
 
 ### POST_RC1
