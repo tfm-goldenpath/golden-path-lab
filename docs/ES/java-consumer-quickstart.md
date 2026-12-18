@@ -125,19 +125,40 @@ realizadas; errores de red/escáner no demuestran detección.
 OIDC alojado, publicación pública, producción y catálogo completo: **NOT_EXECUTED**.
 Licencia, custodia y revisión humana permanecen como decisiones separadas.
 
-La etapa de ejecución actualiza solo `apt` y `libapt-pkg6.0t64` a
-`2.8.4ubuntu0.1` desde la instantánea firmada de Ubuntu `20261109T000000Z`,
-corrigiendo [CVE-2026-109518](https://ubuntu.com/security/CVE-2026-109518).
-Se desactivan reintentos de APT durante esta actualización. Se conservan el digest
-de la imagen base y el límite de 192 MiB.
+## Actualizaciones del entorno Java y migración del consumidor
+
+La etapa de ejecución conserva el digest de la imagen base y el límite de
+192 MiB. Aplica en orden tres transacciones de Ubuntu `noble-security/main`.
+
+| Familia | Instantánea (UTC) | Paquetes | Versión instalada |
+| --- | --- | --- | --- |
+| apt | `20261109T000000Z` | `apt`, `libapt-pkg6.0t64` | `2.8.4ubuntu0.1` |
+| glibc | `20261210T150000Z` | `libc-bin`, `libc6`, `locales` | `2.39-0ubuntu8.13` |
+| shadow | `20261217T100000Z` | `login`, `passwd` | `1:4.13+dfsg1-4ubuntu3.4` |
+
+La actualización de apt corrige [CVE-2026-109518](https://ubuntu.com/security/CVE-2026-109518).
+Ambos paquetes de shadow requieren la época Debian `1:` en la versión que
+corrige CVE-2026-150246 según [USN-9867-1](https://ubuntu.com/security/notices/USN-9867-1).
+APT autentica cada índice mediante el `InRelease` firmado por Ubuntu. La
+construcción comprueba los hashes SHA-256 fijados de los `.deb` oficiales antes
+de instalarlos y verifica las versiones instaladas. Solo los fallos transitorios
+de descarga admiten un segundo intento con caché nueva. Los errores de firma o
+de hash detienen la construcción.
+
+Para migrar un consumidor, fije `engine.commit` en `golden-path.json` al SHA
+revisado del motor. En el mismo commit, copie `.github/workflows/ci.yml` y
+`service/Dockerfile` desde `templates/java-http/` de esa revisión a las rutas
+correspondientes del consumidor. Conserve sus fuentes, pruebas y recursos.
+`check` rechaza un Dockerfile distinto del de la plantilla fijada, incluso si
+solo cambió el SHA del motor. Tras el commit, ejecute `check` y la entrega de
+desarrollo indicados arriba para repetir las pruebas y construir la imagen actualizada.
 
 ## Puerta optativa de calidad Java
 
 El perfil Java validado admite ahora `quality`. Sin
 `service/quality-gate.json` comprometido devuelve **NOT_EXECUTED / 0** (antes
 NOT_APPLICABLE); no acepta cobertura ni altera las pruebas de entrega.
-Use `ENGINE`, `CONSUMER` y el commit completo definidos arriba. Actualice juntos
-el pin del motor y el workflow del starter mediante revisión.
+Use `ENGINE`, `CONSUMER` y el commit completo definidos arriba.
 
 ```bash
 cat > "$CONSUMER/service/quality-gate.json" <<'JSON'

@@ -44,6 +44,46 @@ class WorkloadIdentityTests(unittest.TestCase):
                      spec=self.valid.copy()) for name in ('p1','p2','p3')]
         return deployment, rs, pods
 
+    def test_node_packages_match_the_deployed_image_and_its_sbom(self):
+        # A change in the observation contract must not silently update the fixture.
+        expected = {'busybox': '1.37.0-r34', 'busybox-binsh': '1.37.0-r34', 'ssl_client': '1.37.0-r34',
+                    'libcrypto3': '3.5.10-r0', 'libssl3': '3.5.10-r0'}
+        packages = [dict(name=name, version=v) for name,v in expected.items()]
+        components = [dict(p, purl=f"pkg:apk/alpine/{p['name']}@{p['version']}?arch=x86_64") for p in packages]
+        sbom = dict(metadata=dict(component=dict(name=self.matrix.image)), components=components)
+        self.matrix.file = Mock(return_value=sbom)
+        self.matrix.generated_pod = 'owned-pod'
+        self.matrix.k = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(packages), ''))
+        self.assertEqual(self.matrix.node_packages(), expected)
+        self.assertIn('--no-network', self.matrix.k.call_args.args)
+        self.assertIn('--installed', self.matrix.k.call_args.args)
+        self.assertCountEqual(self.matrix.k.call_args.args[-5:], expected)
+        stale = dict(components[0], version='1.37.0-r33', purl='pkg:apk/alpine/busybox@1.37.0-r33?arch=x86_64')
+        for reason, bad in (
+                ('missing', components[1:]),
+                ('duplicate', components + [components[0]]),
+                ('conflicting duplicate', components + [stale]),
+                ('old release', [stale, *components[1:]]),
+                ('wrong version', [dict(components[0], version=stale['version']), *components[1:]]),
+                ('wrong PURL', [dict(components[0], purl=stale['purl']), *components[1:]])):
+            self.matrix.file.return_value = dict(sbom, components=bad)
+            with self.subTest(sbom=reason), self.assertRaisesRegex(ValueError, 'SBOM'):
+                self.matrix.node_packages()
+        self.matrix.file.return_value = sbom
+        self.assertEqual(len(packages), 5)
+        for name in ('busybox', 'busybox-binsh', 'ssl_client'):
+            installed = [dict(p, version='1.37.0-r33') if p['name'] == name else p for p in packages]
+            self.matrix.k.return_value.stdout = json.dumps(installed)
+            with self.subTest(installed=name), self.assertRaisesRegex(ValueError, 'installed'):
+                self.matrix.node_packages()
+        self.matrix.k.return_value.stdout = json.dumps(packages[1:])
+        with self.assertRaisesRegex(ValueError, 'installed'):
+            self.matrix.node_packages()
+        self.matrix.k.return_value.stdout = json.dumps(packages)
+        sbom['metadata']['component']['name'] = self.replacement
+        with self.assertRaisesRegex(ValueError, 'image'):
+            self.matrix.node_packages()
+
     def test_baseline_requires_default_account_and_explicit_boolean_false(self):
         deployment, rs, pods = self.revision(self.matrix.image)
         receipt = dict(toImage=self.matrix.image, status='PASS', pods=[p['metadata'] for p in pods])
@@ -168,6 +208,99 @@ class WorkloadIdentityTests(unittest.TestCase):
                     self.observe('replacement', 2, mutate)
                 self.assertIn('l01-replacement-i3-pod-dry-run', self.matrix.rows)
                 self.assertNotIn('l01-replacement-intact', self.matrix.rows)
+
+
+class JavaRuntimeTests(unittest.TestCase):
+    def setUp(self):
+        self.matrix = object.__new__(m.Matrix)
+        self.matrix.image = 'fixture@sha256:' + '1'*64
+        self.matrix.generated_pod = 'owned-pod'
+        self.container = dict(name='quotes-node', image=self.matrix.image,
+                              securityContext=dict(runAsUser=10001, runAsNonRoot=True),
+                              resources=dict(limits=dict(memory='192Mi')))
+        spec = dict(containers=[self.container])
+        self.matrix.template = dict(spec=dict(template=dict(spec=copy.deepcopy(spec))))
+        self.matrix.get = Mock(return_value=dict(spec=spec))
+        self.packages = {'apt':'2.8.4ubuntu0.1', 'libapt-pkg6.0t64':'2.8.4ubuntu0.1',
+                         'libc6':'2.39-0ubuntu8.13', 'libc-bin':'2.39-0ubuntu8.13', 'locales':'2.39-0ubuntu8.13',
+                         'login':'1:4.13+dfsg1-4ubuntu3.4', 'passwd':'1:4.13+dfsg1-4ubuntu3.4'}
+        self.components = []
+        for name, version in self.packages.items():
+            arch = 'all' if name == 'locales' else 'amd64'
+            # Trivy keeps the epoch on the component and moves it to a PURL qualifier.
+            release = '4.13%2Bdfsg1-4ubuntu3.4' if name in ('login', 'passwd') else version
+            purl = f'pkg:deb/ubuntu/{name}@{release}?arch={arch}&distro=ubuntu-24.04'
+            self.components.append(dict(name=name, version=version, purl=purl + ('&epoch=1' if release != version else '')))
+        self.sbom = dict(metadata=dict(component=dict(name=self.matrix.image)), components=self.components)
+        self.report = dict(Metadata=dict(Reference=self.matrix.image), Results=[dict(Type='ubuntu')])
+        self.matrix.file = Mock(side_effect={'sbom.cdx.json':self.sbom, 'vulnerabilities.json':self.report}.__getitem__)
+        self.outputs = {
+            '/usr/bin/dpkg-query': ''.join(f'{name}\t{version}\tinstall ok installed\n' for name,version in self.packages.items()),
+            '/usr/bin/readlink': '/opt/java/openjdk/bin/java\n',
+            '/opt/java/openjdk/release': 'JAVA_RUNTIME_VERSION="25.0.5+8-LTS"\n',
+            '/proc/1/status': 'Name:\tjava\nUid:\t10001\t10001\t10001\t10001\n',
+            '/proc/1/cmdline': ('java\0-Xms16m\0-Xmx64m\0-Xss256k\0-XX:MaxMetaspaceSize=48m\0'
+                                '-XX:ReservedCodeCacheSize=24m\0-XX:+UseSerialGC\0-XX:ActiveProcessorCount=2\0'
+                                '-XX:-UsePerfData\0-jar\0/app/application.jar\0'),
+        }
+        self.matrix.k = Mock(side_effect=self.execute)
+
+    def execute(self, *args):
+        self.assertEqual(args[:7], ('exec', '-n', m.NAMESPACE, 'owned-pod', '-c', 'quotes-node', '--'))
+        command = args[7]
+        if command == '/usr/bin/dpkg-query':
+            self.assertCountEqual(args[-7:], self.packages)
+        if command == '/usr/bin/readlink':
+            self.assertEqual(args[8:], ('/proc/1/exe',))
+        output = self.outputs[args[8] if command == '/usr/bin/cat' else command]
+        return subprocess.CompletedProcess([], 0, output, '')
+
+    def test_java_runtime_matches_installed_packages_sbom_and_live_process(self):
+        self.assertEqual(self.matrix.java_runtime(), dict(installedDeb=self.packages, javaVersion='25.0.5+8',
+                                                         uid=10001, memoryLimit='192Mi', maxHeap='64m',
+                                                         advisories={'CVE-2026-150246':'ABSENT'}))
+        self.matrix.get.assert_called_once_with('pod', 'owned-pod', '-n', m.NAMESPACE)
+
+    def test_java_requires_ubuntu_scan_for_same_digest_and_no_shadow_finding_at_any_severity(self):
+        affected = dict(VulnerabilityID='CVE-2026-150246', Severity='LOW')
+        for change in (dict(Metadata=dict(Reference='other')), dict(Results=[dict(Type='jar')]),
+                       dict(Results=[dict(Type='ubuntu', Vulnerabilities=[affected])])):
+            with patch.dict(self.report, change), self.assertRaisesRegex(ValueError, 'Ubuntu scan|CVE-2026-150246'):
+                self.matrix.java_runtime()
+
+    def test_java_runtime_rejects_missing_duplicate_wrong_or_unconfigured_packages(self):
+        dpkg = '/usr/bin/dpkg-query'
+        rows = self.outputs[dpkg].splitlines(keepends=True)
+        for row in rows:
+            for bad in ('', row+row, row.replace('\t', '\t0', 1), row.replace('installed', 'unpacked')):
+                with patch.dict(self.outputs, {dpkg:self.outputs[dpkg].replace(row,bad)}), self.assertRaisesRegex(ValueError, 'installed'):
+                    self.matrix.java_runtime()
+
+    def test_java_runtime_rejects_inconsistent_sbom_or_other_digest(self):
+        passwd = self.components[-1]
+        for bad in ([], [passwd, passwd], [dict(passwd, version='0')],
+                    [dict(passwd, purl=passwd['purl'].replace('&epoch=1', ''))],
+                    [dict(passwd, purl=passwd['purl'].replace('3.4', '3.2'))]):
+            self.sbom['components'] = self.components[:-1] + bad
+            with self.assertRaisesRegex(ValueError, 'SBOM'):
+                self.matrix.java_runtime()
+        self.sbom['components'] = self.components
+        self.sbom['metadata']['component']['name'] = 'another-image'
+        with self.assertRaisesRegex(ValueError, 'image'):
+            self.matrix.java_runtime()
+
+    def test_java_runtime_rejects_wrong_pod_or_process_without_echoing_input(self):
+        for change in (dict(image='another'), dict(securityContext=dict(runAsUser=0, runAsNonRoot=False)),
+                       dict(resources=dict(limits=dict(memory='256Mi')))):
+            with patch.dict(self.container, change), self.assertRaises(ValueError):
+                self.matrix.java_runtime()
+        for path, text in (('/proc/1/status', 'Uid:\t10001\t0\t10001\t10001'),
+                           ('/proc/1/cmdline', self.outputs['/proc/1/cmdline'].replace('-Xmx64m','-Xmx96m')),
+                           ('/opt/java/openjdk/release', 'JAVA_RUNTIME_VERSION="25.0.5+7-LTS"'),
+                           ('/usr/bin/readlink', '/tmp/java'), ('/usr/bin/dpkg-query', '::notice::untrusted')):
+            with patch.dict(self.outputs, {path:text}), self.assertRaises(ValueError) as error:
+                self.matrix.java_runtime()
+            self.assertNotIn('untrusted', str(error.exception))
 
 
 class MatrixTests(unittest.TestCase):

@@ -11,6 +11,79 @@ signatures and fails statement-identity equivalence. No new admission or hosted
 execution; design/adoption approval and the implementation gate remain pending.
 The dated observations below retain their original provenance.
 
+<a id="redeployment"></a>
+## M2.7 · Proposed redeployment semantics
+
+**Recommend context-bound reuse, pending D1 and D4.** Permit repeat installation while the exact selection is still authentic and sufficient and the context remains authorized. Selecting the proofs, authorizing who can use them where, and limiting installation count are independent properties. Legitimate reuse leaves the selection problem and supported admission gate open. Accepting repeat writes within the current scope would expose teams to disruptive restarts or resource consumption by a compromised actor. Limit privileges and replicas, audit operations and require renewed authority on change.
+
+All three models require the immutable digest, four authenticated originals, current policy, allowed caller and destination and a safe template. See [GP01–35](../../../implementation/docs/EN/delivery-contracts.md#product-baseline). Retain direct verification and separate the producer, verifier and deployer. No evaluated combination has established all guarantees on supported admission.
+
+| Model | Reuse and audit | Trust and revocation | Operation, availability and recovery |
+| --- | --- | --- | --- |
+| artifact-based | Reuse digest proofs with independent checks per request. Weak record of the exact authorized context. | Check current keys and origin. An overbroad artifact permission can span eligible contexts. | Low cost. Simple GitOps and little team configuration. Restore registry, keys and policy. |
+| context-bound | Protect the scope below and record each delivery and attempt separately. | Administrator fixes scope and verifier requires current status. Renew after changes. Protect revisions and control cache freshness. | Medium cost. GitOps can reconcile approved state. Teams declare targets. Restore trusted context and reconcile UIDs before writes. |
+| single-installation | Every installation needs a unique decision and durable consumption history. Distinguish retries from persistence. | Separate issuance, revocation and coordination. Protect keys and fence previously admitted writes. | High cost. Complicates GitOps retries. Block without coordination. Restore consistent history. [M2.6](#delivery-authorization-v1) remains NO_GO for the reviewed paths. |
+
+### Which identity changes?
+
+| Protected record | Meaning |
+| --- | --- |
+| `authorizationId` | Identifies the grant. Bind consumer and source repository/commit, trusted engine and configuration, image repository and digest, four selected authenticated statement identities, environment, cluster, namespace and workload identities, service account, actor or controller, policy and trust revisions, permitted operations, explicit reuse permission, validity and revocation. |
+| `deliveryId` | Identifies one explicit deployment or redeployment under a grant. A technical retry preserves the delivery and intent. |
+| `attemptId` | Identifies one execution. Allocate a fresh value on every attempt, including retries. |
+
+Only a trusted authority may grant reuse across deliveries. Resolve the protected record independently and compare the entire scope with the live request and intended workload. Matching caller-supplied IDs confer no rights. Changes to scope or recreation require a fresh protected decision. Renew affected signed proofs when their bindings change, even for the same digest. The historical [single-installation study](#delivery-authorization-v1) retains its original NO_GO.
+
+For example, after a timeout reconcile delivery D7 under grant A1 before retrying as attempt T2. A deliberate redeployment D8 can use A1 with REVERIFY only if A1 explicitly covers reuse. A configuration change D9 and a rollback D10 each require REAUTHORIZE under current policy. If A1 was revoked after D7 succeeded, deny further use of A1.
+
+### Decisions by operation
+
+`bin/deliver local` prepares a fresh delivery. The table proposes future behavior. Status describes current coverage of the property, including partial checks on other paths. API means API server and coordinator, K8s means controllers and admission, Policy means policy administrator, Verifier means independent verifier, Trust means trust administrator and Security means security operations.
+
+Without trustworthy inputs, OPERATIONAL_ERROR blocks the write. A confirmed violation requires DENY. OWNER_DECISION_REQUIRED blocks where a rule is missing. REAUTHORIZE includes REVERIFY and a fresh context decision. REVERIFY requires fresh checks of the exact proofs, policy, trust, scan freshness and effective rights. ALLOW only after every applicable check passes. NOT_APPLICABLE means the restart triggers no new admission. A timeout never proves denial.
+
+The 28 cases include three additional subcases (8a, 18a and 24a). A confirmed revocation or violation takes precedence over renewal. Recheck the intended context at every REVERIFY.
+
+| # | Case | Authority | Proposal | Status | Condition and current limit |
+| --- | --- | --- | --- | --- | --- |
+| 1 | Timeout retry | API | REVERIFY | PARTIAL | Read live state and match intent before retry. No resume command |
+| 2 | Lost API response | API | REVERIFY | PARTIAL | Compare intent, template, UID, generation and digest. Observe a match without reapplying. No durable intent record |
+| 3 | Deployment reconciliation | K8s | ALLOW | PARTIAL | Require unchanged approved revision and controller. Ordinary reconciliation exists without a revision ledger |
+| 4 | New ReplicaSet and Pods | K8s | ALLOW | PARTIAL | Authenticate controller and live owner chain, check final Pod. E observes ancestry separately |
+| 5 | Container restart | K8s | NOT_APPLICABLE | IMPLEMENTED | Same Pod and pinned image, no new API admission on process restart |
+| 6 | Failed Pod replacement | K8s | ALLOW | PARTIAL | Require current parent and authorized template. Pod admission exists, no protected lineage decision |
+| 7 | Horizontal scaling | K8s | REAUTHORIZE | PARTIAL | Require approved actor and bounds. No scale grant to deployer, ordinary Deployment updates can change replicas |
+| 8 | Same digest and context, reusable grant | API | REVERIFY | NOT_IMPLEMENTED | New deliveryId, same valid authorizationId. No redeploy command or rollout proof from a no-op |
+| 8a | No reusable grant | Policy | REAUTHORIZE | NOT_IMPLEMENTED | New deliveryId needs a new grant even for the same digest |
+| 9 | Changed configuration or consumer source | Policy | REAUTHORIZE | PARTIAL | Bind new commit and template. Consumer hash checked only in fresh delivery |
+| 10 | New namespace | Policy | REAUTHORIZE | PARTIAL | Require protected destination and live UID. Current rules scope by name |
+| 11 | New cluster | Policy | REAUTHORIZE | NOT_IMPLEMENTED | Verify distinct provisioned identity and trust. Local kind is disposable |
+| 12 | New service account | Policy | REAUTHORIZE | PARTIAL | Recheck UID and effective privileges. Token mount restrictions alone cannot bind identity |
+| 13 | New image repository | Policy | REAUTHORIZE | PARTIAL | Require approved repository and its evidence. Existing repository rule rejects out-of-scope images |
+| 14 | New digest | Verifier | REAUTHORIZE | PARTIAL | Require own scan and four proofs. Fresh builds do this. Live replacement tested separately in L01 |
+| 15 | Recreate Deployment by name | API | REAUTHORIZE | NOT_IMPLEMENTED | Treat as new incarnation even when bytes match. No prior UID authorization |
+| 16 | Recreate namespace | Policy | REAUTHORIZE | NOT_IMPLEMENTED | New UID invalidates old context. No continuous namespace identity check |
+| 17 | Rollback | Policy | REAUTHORIZE | NOT_IMPLEMENTED | Apply current rules to prior digest, source, configuration and trust. No rollback command |
+| 18 | Revoked signing key | Trust | DENY | PARTIAL | Reject affected proofs, obtain trustworthy replacements. Lab checks pinned keys, no live revocation feed |
+| 18a | Revoked authorization | Trust | DENY | NOT_IMPLEMENTED | Prior success grants no exception |
+| 19 | Changed security policy | Policy | REAUTHORIZE | PARTIAL | Re-evaluate against new revision. Current gate enforces its own policy version only |
+| 20 | New CRITICAL finding | Security | REVERIFY | NOT_IMPLEMENTED | Rescan before reuse. Confirmed finding blocks under current rule. No monitor for running Pods |
+| 21 | Stale Trivy database or analysis | Security | REVERIFY | PROPOSED | Refresh and rescan before proceeding. New selection requires REAUTHORIZE |
+| 22 | Missing or corrupt evidence | Verifier | DENY | PARTIAL | Prove absence with a complete inventory or verify mismatch. Fresh delivery checks exist |
+| 23 | Registry outage | Verifier | OPERATIONAL_ERROR | PARTIAL | No absence inference. Retry after authenticated retrieval recovers. E exercises outage |
+| 24 | Stale authorization cache | Trust | REVERIFY | PARTIAL | Bypass stale entries, require live inputs. Legacy image verification cache disabled |
+| 24a | Unknown authorization state | Trust | OPERATIONAL_ERROR | NOT_IMPLEMENTED | Block until current scope and revocation status are known |
+| 25 | Admission verifier unavailable | K8s | OPERATIONAL_ERROR | PARTIAL | Stop writes until ready. Fail-closed webhook, no availability guarantee |
+| 26 | Changed actor or rights | API | REAUTHORIZE | PARTIAL | Check effective RBAC on every operation. DENY lost rights. No rights epoch binding |
+| 27 | Mutating webhook changes template | Policy | DENY | PARTIAL | Deny unapproved changes after defaulting. Current rules check fields, not complete intent |
+| 28 | Additional init or sidecar image | Verifier | DENY | PARTIAL | Reject until explicitly bound with its own proofs and runtime review. Current checks lack full template equality |
+
+### Later vulnerabilities
+
+For reuse require the build decision, SBOM and DB revision under approved custody. Repeat delivery if verifiable originals are unavailable. Development stays ephemeral. Before reuse, compare both scan age and DB age with approved limits. On input changes, new advisories or stale data, rescan the exact digest against a current DB and verify the SBOM association. Obtain fresh authenticated results if the decision or its basis changes. Never overwrite prior observations or automatically substitute the latest PASS.
+
+For live workloads, [Trivy Operator](https://github.com/aquasecurity/trivy-operator) could provide continuous detection with in-cluster privileges, reports and resource costs. Scheduled external rescans reduce in-cluster privileges but need a reliable inventory of deployed digests. Check support and report exposure before choosing. Both are post-RC1 and NOT_EXECUTED here. Operations would triage impact, notify and prepare a fixed image. The trust owner would decide revocation and containment. No automatic workload deletion. D2 and D4 must define severity, freshness, availability, operators and review of scoped expiring exceptions. None granted.
+
 <a id="delivery-authorization-v1"></a>
 ## M2.6 proposal · delivery-authorization/v1 · 16 December 2026
 

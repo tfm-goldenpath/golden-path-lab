@@ -17,6 +17,32 @@ test('unrelated zero-success diagnostics remain operational errors and do not ec
   assert.throws(()=>decision(f.d,1),{message:'Unrelated or malformed denial'});
 });
 function shell(d,code,env={}) {return spawnSync('bash',['-c',`set -Eeuo pipefail\nsource scripts/lib/context.sh\nsource scripts/lib/delivery.sh\nsource tests/scenarios/vulnerabilities.sh\nengine_root="$PWD/../src"; state_dir="$GP_STATE"; image="$GP_IMAGE"; mode=local; root="$PWD"; port_pid=''\n${code}`],{cwd:root,encoding:'utf8',env:{...process.env,BASH_ENV:'',GP_STATE:d,GP_IMAGE:image,...env},timeout:20000});}
+test('development analysis projects only Java database hashes and UTC dates and preserves denials', t => {
+  const sha256='a'.repeat(64), javaSha256='b'.repeat(64);
+  const updatedAt='2026-12-17T00:01:02.123456789Z', downloadedAt='2026-12-17T00:03:04+00:00';
+  const javaUpdatedAt='2026-12-16T03:04:05Z';
+  const identity={sha256:{'trivy.db':sha256}, metadata:{UpdatedAt:updatedAt,DownloadedAt:downloadedAt},
+    java:{sha256:{'trivy-java.db':javaSha256}, metadata:{UpdatedAt:javaUpdatedAt}},
+    retrieval:{directory:'/private/cache'}};
+  function project(database,blocked=false) {
+    const f=setup(t,blocked?'F04':'F03-repaired');
+    f.put('database-identity.json',database);
+    const r=shell(f.d,'delivery_scan() { :; }\nevidence_mode=development\ndelivery_analyze');
+    assert.equal(r.status,blocked?1:0,r.stderr);
+    assert.match(r.stdout,/^Development analysis /);
+    assert.doesNotMatch(r.stdout,/private/);
+    return JSON.parse(r.stdout.slice('Development analysis '.length));
+  }
+  assert.deepEqual(project(identity).database,{sha256,updatedAt,downloadedAt,javaSha256,javaUpdatedAt});
+  const denied=project({sha256:identity.sha256},true);
+  assert.equal(denied.status,'BLOCKED');
+  assert.equal(denied.findings[0].id,'CVE-2024-29415');
+  assert.ok(!('database' in denied));
+  const invalid=project({sha256:{'trivy.db':sha256+'\n'},metadata:{UpdatedAt:'private\n'+updatedAt},
+    java:{sha256:{'trivy-java.db':javaSha256.toUpperCase()},metadata:{UpdatedAt:['private']}}},true);
+  assert.deepEqual(invalid,{...denied,database:{
+    sha256:null,updatedAt:null,downloadedAt:null,javaSha256:null,javaUpdatedAt:null}});
+});
 test('pinned Conftest attributes all blocking messages even with zero successful rules', t => {
   const f=setup(t);
   const report=read(join(f.d,'vulnerabilities.json'));

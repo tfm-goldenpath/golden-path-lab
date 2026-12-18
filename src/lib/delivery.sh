@@ -197,14 +197,17 @@ delivery_analyze() {
   delivery_scan
   delivery_evaluate_vulnerabilities
   if [[ ${evidence_mode:-} == development ]]; then
-    # Native check output survives ephemeral retirement. Only print bounded,
-    # public package identifiers from the original, validated blocking report.
+    # Native check output survives ephemeral retirement. Keep only bounded
+    # public findings and Java database hashes and dates, never retrieval paths.
     jq -cn --slurpfile analysis "$state_dir/analysis.json" --slurpfile raw "$state_dir/vulnerabilities.json" '
       def field($pattern): if type=="string" and test($pattern) then . else null end;
       def id: field("^(CVE-[0-9]{4}-[0-9]{4,12}|GHSA-[a-z0-9]{4}-[a-z0-9]{4}-[a-z0-9]{4})\\z");
       def package: field("^[A-Za-z0-9][A-Za-z0-9_.+-]{0,62}(:[A-Za-z0-9][A-Za-z0-9_.+-]{0,62})?\\z");
       def version: field("^[0-9][A-Za-z0-9._+~:-]{0,39}(, ?[0-9][A-Za-z0-9._+~:-]{0,39})?\\z");
       def source: field("^[a-z][a-z0-9.-]{0,31}\\z");
+      def digest(value): (try value catch null) | field("\\A[a-f0-9]{64}\\z");
+      def utc(value): (try value catch null) |
+        field("\\A[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,9})?(Z|\\+00:00)\\z");
       [limit(7; $raw[0].Results[]? as $result | $result.Vulnerabilities[]? |
         select(.Severity=="HIGH" or .Severity=="CRITICAL") |
         {id:(.VulnerabilityID|id), package:(.PkgName|package), severity:.Severity,
@@ -213,6 +216,12 @@ delivery_analyze() {
          severitySource:(.SeveritySource|source)})] as $rows |
       $analysis[0] as $a | {scanner:"trivy", status:$a.status, count:($a.diagnostics|length),
         truncated:($rows|length>6), findings:$rows[:6]} |
+      if ($a.database.java? // null | type=="object") then
+        .database = ($a.database | {
+          sha256:digest(.sha256["trivy.db"]), updatedAt:utc(.metadata.UpdatedAt),
+          downloadedAt:utc(.metadata.DownloadedAt), javaSha256:digest(.java.sha256["trivy-java.db"]),
+          javaUpdatedAt:utc(.java.metadata.UpdatedAt)})
+      else . end |
       "Development analysis " + tojson' -r
   fi
   node "${engine_root:-${root:-$PWD}/../src}/vulnerability-evidence.mjs" authorize "$state_dir" "$image" > "$state_dir/analysis-authorization.json"

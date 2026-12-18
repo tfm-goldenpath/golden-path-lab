@@ -19,6 +19,7 @@ chmod 0755 "$work"
 mkdir "$work/empty-sources"
 apt_snapshot=20261109T000000Z
 glibc_snapshot=20261210T150000Z
+shadow_snapshot=20261217T100000Z
 snapshot_apt() {
     timeout -k 5s 60s apt-get -o Acquire::Retries=0 -o Acquire::https::Timeout=15 \
         -o Acquire::Languages=none -o Dir::Etc::sourcelist="$work/snapshot.list" \
@@ -119,6 +120,11 @@ update_pinned_packages glibc "$glibc_snapshot" libc-bin=2.39-0ubuntu8.13 libc6=2
 e6fe66bfd5bbb40043020611458689937464965f928832128bb952deb6c4e37f  libc6_2.39-0ubuntu8.13_amd64.deb
 235236bc5c63de7e79a1ae940a808b3e3418ea631fb9ecbe8dab7358965e64aa  locales_2.39-0ubuntu8.13_all.deb
 GLIBC_HASHES
+# APT percent-encodes the epoch in cache names. Ubuntu pool paths omit it.
+update_pinned_packages shadow "$shadow_snapshot" login=1:4.13+dfsg1-4ubuntu3.4 passwd=1:4.13+dfsg1-4ubuntu3.4 <<'SHADOW_HASHES'
+6b746d6b5a1181d3b966edcaa7c7fa7cdeda5049153ba6f41cfeedae973616b0  login_1%3a4.13+dfsg1-4ubuntu3.4_amd64.deb
+58a25490f051a4e0d40407d908d619c60c0dfecf23fa6bc1fb8af3c93227a892  passwd_1%3a4.13+dfsg1-4ubuntu3.4_amd64.deb
+SHADOW_HASHES
 UBUNTU_SNAPSHOT
 ARG BUILD_COMMIT=unknown
 LABEL org.opencontainers.image.title="independent-java" \

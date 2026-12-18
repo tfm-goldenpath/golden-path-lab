@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Own one independent consumer fixture and report the M1 supervisor's actual outcome."""
 import argparse
+from datetime import datetime
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,8 @@ contract = runpy.run_path(str(HERE / 'experimental-envelope-observations.py'))
 project_resolution = runpy.run_path(str(ENGINE / 'src/java-test-reports.py'))['project_resolution']
 Observations = contract['Observations']
 PROFILES = ('fixed', 'node', 'java', 'pair', 'f13', 'retirement', 'kyverno')
+JAVA_SNAPSHOTS = {'apt': 'runnerSnapshotRequest', 'glibc': 'runnerGlibcSnapshotRequest',
+                  'shadow': 'runnerShadowSnapshotRequest'}
 
 
 def git(root, *args):
@@ -61,19 +64,100 @@ def prepare(profile, work, sha):
             raise ValueError('Expected consecutive consumer revisions')
 
 
-def java_snapshot_status(material):
-    # Distinguish runner HTTP reachability from the build's authenticated APT transaction.
+def apk_resolution(code, output):
+    """Classify retrieval first. A missing index can also cause solver errors."""
+    text = output.lower()
+    if code == 81 or 'exec format error' in text or 'no matching manifest' in text:
+        return 'architecture'
+    if re.search(r'untrusted signature|bad signature|signature verification|invalid (?:index|signature)|'
+                 r'checksum (?:error|mismatch|failed)|(?:invalid|bad|missing embedded) checksum|'
+                 r'file format|v2 index format error|integrity error|adb (?:header|block|schema|signature block) error', text):
+        return 'index-integrity'
+    if re.search(r'timed? out|timeout|temporary (?:error|failure)|dns: transient error|'
+                 r'connection reset|too many requests|\b(?:408|429|500|502|503|504)\b', text):
+        return 'transport'
+    if code == 82 or re.search(r'warning: (?:fetching|opening)|certificate|permission denied|network unreachable', text):
+        return 'repository'
+    if code == 0:
+        return 'resolved'
+    if any('breaks: world[' + name + '=' + version + ']' in text
+           for name, version in contract['NODE_APK'].items()):
+        return 'pin-unavailable'
+    if 'unable to select packages' in text:
+        return 'dependency-conflict'
+    return 'unattributed'
+
+
+def check_apk():
+    # APK 3 reads fresh signed indexes in memory with --no-cache, even in simulation.
+    # The real build still downloads and authenticates the payloads.
+    versions = (ENGINE / 'implementation/versions.env').read_text()
+    base, = re.findall(r'^SERVICE_NODE_IMAGE=(node:[0-9.]+-alpine3\.23@sha256:[a-f0-9]{64})$', versions, re.M)
+    script = '''[ "$(apk --print-arch)" = x86_64 ] || exit 81
+repo=https://dl-cdn.alpinelinux.org/alpine/v3.23
+[ "$(cat /etc/apk/repositories)" = "$repo/main
+$repo/community" ] || exit 82
+exec apk add --timeout 20 --no-cache --simulate --upgrade "$@"'''
+    args = ['docker', 'run', '--rm', '--quiet', '--platform', 'linux/amd64', '--read-only', '--cap-drop=ALL',
+            '--security-opt=no-new-privileges', '--cpus=1', '--memory=256m', '--entrypoint', '/bin/sh',
+            base, '-ec', script, 'apk-check', *(f'{name}={v}' for name, v in contract['NODE_APK'].items())]
+    try:
+        proc = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, errors='replace', timeout=150)
+        cause = apk_resolution(proc.returncode, proc.stdout)
+        detail = f' exit={proc.returncode}'
+    except subprocess.TimeoutExpired:
+        cause, detail = 'timeout', ''
+    except OSError:
+        cause, detail = 'launcher', ''
+    # No raw Docker or APK messages, paths or environment values in logs.
+    level = 'notice' if cause == 'resolved' else 'error'
+    print(f'::{level} title=Node APK resolution::Alpine 3.23 x86_64 result={cause}{detail}')
+    return int(cause != 'resolved')
+
+
+def java_snapshot(material):
+    if material not in JAVA_SNAPSHOTS:
+        raise ValueError('Unknown Java material')
     dockerfile = (ENGINE / 'templates/java-http/service/Dockerfile').read_text()
     dates = re.findall(r'^' + re.escape(material) + r'_snapshot=([0-9]{8}T[0-9]{6}Z)$', dockerfile, re.M)
     if len(dates) != 1:
         raise ValueError('Expected one dated Java snapshot per material in the reviewed template')
-    url = f'https://snapshot.ubuntu.com/ubuntu/{dates[0]}/dists/noble-security/InRelease'
+    return dates[0]
+
+
+def java_snapshot_status(material):
+    # Distinguish runner HTTP reachability from the build's authenticated APT transaction.
+    snapshot = java_snapshot(material)
+    url = f'https://snapshot.ubuntu.com/ubuntu/{snapshot}/dists/noble-security/InRelease'
     proc = subprocess.run(['curl', '-q', '--silent', '--proto', '=https', '--proto-redir', '=https',
                            '--location', '--max-redirs', '2', '--connect-timeout', '5', '--max-time', '15',
                            '--output', '/dev/null', '--write-out', '%{http_code}', url],
                           capture_output=True, text=True, timeout=20)
-    return {'snapshot': dates[0], 'resource': 'noble-security/InRelease', 'curlExit': proc.returncode,
+    return {'snapshot': snapshot, 'resource': 'noble-security/InRelease', 'curlExit': proc.returncode,
             'httpStatus': proc.stdout if re.fullmatch(r'[0-9]{3}', proc.stdout) else 'unknown'}
+
+
+def snapshot_projection(material, record):
+    if isinstance(record, dict):
+        if record.get('diagnostic') in ('OSError', 'TimeoutExpired', 'ValueError', 'SubprocessError'):
+            return {'diagnostic': record['diagnostic']}
+        if (record.get('snapshot') == java_snapshot(material) and record.get('resource') == 'noble-security/InRelease'
+                and type(record.get('curlExit')) is int and 0 <= record['curlExit'] <= 255
+                and re.fullmatch('[0-9]{3}|unknown', record.get('httpStatus') or '')):
+            return {k:record[k] for k in ('snapshot', 'resource', 'curlExit', 'httpStatus')}
+    raise ValueError('Missing or invalid Java snapshot probe')
+
+
+def java_database(data):
+    fields = {}
+    for key in ('sha256', 'javaSha256'):
+        fields[key] = contract['token']('[a-f0-9]{64}', data.get(key), 'database checksum')
+    for key in ('updatedAt', 'downloadedAt', 'javaUpdatedAt'):
+        fields[key] = contract['token'](r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|\+00:00)',
+                                        data.get(key), 'database time')
+        datetime.fromisoformat(fields[key].replace('Z', '+00:00'))
+    return fields
 
 
 def supervise(profile, work, report):
@@ -141,7 +225,7 @@ apt_diagnostic = re.compile(
     r'exit=(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]) cause=(?:signature|checksum|tls|'
     r'http-(?:401|403|404|410|408|429|500|502|503|504)|version-unavailable|dependency|missing-method|'
     r'transport|repository-metadata|unattributed|timeout|missing-tool|missing-deb|unexpected-deb|wrong-installed-version) '
-    r'attempt=[12]/2(?: material=(?:apt|glibc))?|phase=preflight exit=127 cause=missing-tool tool=(?:apt-get|timeout|dpkg-query|sha256sum|awk))')
+    r'attempt=[12]/2(?: material=(?:apt|glibc|shadow))?|phase=preflight exit=127 cause=missing-tool tool=(?:apt-get|timeout|dpkg-query|sha256sum|awk))')
 install_operation = re.compile(
     r'prepare-envelopes|render-(?:selected|native)-policy|install-(?:native-policies|selected-policy)|'
     r'selected-policy-dry-run-[1-4]|wait-selected-policy-ready|opt-in-namespace|native-readiness-negative|authorized-readiness-positive|'
@@ -255,7 +339,7 @@ def blocking_analysis(line):
 def public_diagnostic(line):
     """Publish transport status and controlled harness messages, never arbitrary tool output."""
     plain = re.sub(r'^#[0-9]+ [0-9.]+ ', '', line)
-    if apt_diagnostic.fullmatch(plain) or re.fullmatch(r'Java APT verified material=(?:apt|glibc)', plain):
+    if apt_diagnostic.fullmatch(plain) or re.fullmatch(r'Java APT verified material=(?:apt|glibc|shadow)', plain):
         return plain
     command = re.fullmatch(r'INTEGRATION_ERROR: ((?:docker|kubectl|kind|helm|cosign|curl)-[a-z]{2,12}) exit=(-?[0-9]{1,3}) (.*)', line)
     if command:
@@ -335,6 +419,17 @@ def project(group, name, line):
         projection = blocking_analysis(line)
         if projection is not None:
             group['blockingAnalysis'] = projection
+        if name == 'java':
+            analysis = json.loads(line.removeprefix('Development analysis '))
+            if analysis.get('scanner') == 'trivy' and 'database' in analysis:
+                security = group.setdefault('javaSecurity', {})
+                if 'database' in security:
+                    raise ValueError('Duplicate scanner database')
+                security['database'] = java_database(analysis['database'])
+                if (analysis.get('status') == 'PASS' and type(analysis.get('count')) is int
+                        and analysis['count'] == 0 and analysis.get('findings') == [] and analysis.get('truncated') is False):
+                    security['blockingFindings'] = 0
+        if projection is not None:
             return
     if not line.startswith('{'):
         safe = public_diagnostic(line)
@@ -380,6 +475,11 @@ def project(group, name, line):
             group['diagnostics'].append(doc['case'] + ' ' + doc.get('detail','')[:360])
     elif schema == 'experimental-envelope-admission-summary/v1':
         group['candidate'] = doc['candidate']
+        if name in ('fixed', 'node') and doc.get('installedApk') == contract['NODE_APK']:
+            group['installedApk'] = doc['installedApk']
+            group['nodeDatabaseSha256'] = contract['token']('[a-f0-9]{64}', doc.get('nodeDatabaseSha256'), 'Trivy database')
+        if name == 'java' and doc.get('javaRuntime') == contract['JAVA_RUNTIME']:
+            group.setdefault('javaSecurity', {})['runtime'] = contract['JAVA_RUNTIME']
         group['matrixStatus'] = doc['integrationStatus']
         group['notExecuted'] = {key:reason for key,reason in doc['notExecuted'].items()
                                 if contract['UNEXERCISED'].get(key) == reason}
@@ -390,8 +490,14 @@ def project(group, name, line):
             if doc.get('operation') == 'recovery':
                 key = 'recoveredLifecycle'
         elif schema == contract['PROFILE']:
-            doc = {k:v for k,v in doc.items() if k in ('profile','fixture','engineSha','matrixStarted','matrixComplete',
-                   'producerExit','exitStatus','integrity','admissionMatrix','runnerSnapshotRequest','runnerGlibcSnapshotRequest')}
+            fields = ('profile','fixture','engineSha','matrixStarted','matrixComplete',
+                      'producerExit','exitStatus','integrity','admissionMatrix')
+            report = {k:v for k,v in doc.items() if k in fields}
+            if name == 'java':
+                for material, field in JAVA_SNAPSHOTS.items():
+                    if field in doc:
+                        report[field] = snapshot_projection(material, doc[field])
+            doc = report
         group.setdefault(key, doc)
 
 
@@ -470,6 +576,13 @@ def report_ci(note, selected=None):
                 if os.environ.get('GITHUB_ACTIONS') == 'true' and revision != os.environ.get('GITHUB_SHA'):
                     raise ValueError('Checkout differs from the Actions revision')
                 rows.validate(revision, supervisor=True)
+                if name == 'java':
+                    report = group.get('experimental-envelope-profile', {})
+                    for material, field in JAVA_SNAPSHOTS.items():
+                        if field not in report or 'Java APT verified material=' + material not in group.get('apt', []):
+                            raise ValueError('Missing Java APT observation for ' + material)
+                    if group.get('javaSecurity', {}).get('blockingFindings') != 0:
+                        raise ValueError('Missing Java scanner observation')
                 if group.get('producerExit') != 0:
                     raise ValueError('Missing successful producer exit')
                 group.update(integrity='PASS', engineSha=revision)
@@ -488,7 +601,7 @@ def report_ci(note, selected=None):
             notice(name, 'capacity', {'measurements':group.pop('capacity')})
         if 'blockingAnalysis' in group:
             notice(name, 'blockingAnalysis', group.pop('blockingAnalysis'))
-        for section in ('f13', 'installation', 'javaTests', 'apt', 'attempts', 'downloads', 'availability'):
+        for section in ('f13', 'installation', 'javaTests', 'apt', 'javaSecurity', 'attempts', 'downloads', 'availability'):
             if section in group:
                 notice(name, section, {'observations': group.pop(section)})
         notice(name, 'outcome', group)
@@ -529,11 +642,11 @@ def main():
             prepare(profile, work, sha)
             report['fixture'] = profile
             if profile == 'java':
-                for material, key in (('apt', 'runnerSnapshotRequest'), ('glibc', 'runnerGlibcSnapshotRequest')):
+                for material, key in JAVA_SNAPSHOTS.items():
                     try:
                         report[key] = java_snapshot_status(material)
                     except (OSError, ValueError, subprocess.SubprocessError) as error:
-                        report[key] = {'diagnostic': type(error).__name__}
+                        report[key] = {'diagnostic': 'OSError' if isinstance(error, OSError) else type(error).__name__}
             status = supervise(profile, work, report)
             report['matrixStarted'] = (work / 'matrix-started').is_file()
             if not report['matrixStarted'] or not report['matrixComplete'] or git(ENGINE, 'rev-parse', 'HEAD') != sha:
@@ -554,6 +667,8 @@ def main():
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['--check-apk']:
+        sys.exit(check_apk())
     if len(sys.argv) >= 3 and sys.argv[1] == '--report-ci':
         sys.exit(report_ci(Path(sys.argv[2]), sys.argv[3:]))
     else:

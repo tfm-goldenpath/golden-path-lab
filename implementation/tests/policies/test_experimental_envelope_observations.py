@@ -44,6 +44,11 @@ def sample(profile):
             probe.record(name, expected, observed, control, details.get(name,''))
 
     probe.baseline = simulate
+    probe.image = 'fixture@' + DIGEST
+    probe.file = {'analysis.json': dict(image=probe.image, status='PASS',
+                                        database={'sha256': {'trivy.db': 'c'*64}})}.__getitem__
+    probe.node_packages = lambda: dict(contract.NODE_APK)
+    probe.java_runtime = lambda: dict(contract.JAVA_RUNTIME)
     probe.runtime_negative = probe.defensive = probe.evidence = lambda *args: None
     with patch.object(matrix, 'Matrix', return_value=probe), patch.object(matrix, 'module'), \
             patch.object(matrix, 'fault'), patch.object(matrix.subprocess, 'check_output', return_value=SHA), \
@@ -64,6 +69,16 @@ class ObservationTests(unittest.TestCase):
             self.validate(profile, rows, summary)
             self.assertEqual('PARTIAL' if profile == 'fixed' else 'OBSERVED', summary['integrationStatus'])
             self.assertEqual('java-runtime-rejected' in summary['observed'], profile == 'java')
+            self.assertEqual('installedApk' in summary, profile != 'java')
+            self.assertEqual('javaRuntime' in summary, profile == 'java')
+            if profile == 'java':
+                with self.assertRaisesRegex(ValueError, 'javaRuntime'):
+                    self.validate(profile, rows, dict(summary, javaRuntime={}))
+            if profile != 'java':
+                with self.assertRaisesRegex(ValueError, 'Trivy database'):
+                    self.validate(profile, rows, dict(summary, nodeDatabaseSha256='c'*64 + '\nPRIVATE'))
+                with self.assertRaisesRegex(ValueError, 'installedApk'):
+                    self.validate(profile, rows, dict(summary, installedApk={}))
             self.assertEqual('controller-all-pods-stopped' in summary['observed'], profile == 'fixed')
         rows, summary = sample('fixed')
         self.assertEqual(set(summary['notExecuted']), {'F13-pre-issuance', 'L01-second-image',
@@ -225,6 +240,16 @@ def success(profile):
     else:
         cases, summary = sample(profile)
         rows = cases + [summary]
+        if profile == 'java':
+            for material, key, date in (('apt','runnerSnapshotRequest','20261109T000000Z'),
+                                         ('glibc','runnerGlibcSnapshotRequest','20261210T150000Z'),
+                                         ('shadow','runnerShadowSnapshotRequest','20261217T100000Z')):
+                report[key] = dict(snapshot=date, resource='noble-security/InRelease', curlExit=0, httpStatus='200')
+                rows.append('#7 0.6 Java APT verified material=' + material)
+            database = dict(sha256='a'*64, javaSha256='b'*64, updatedAt='2026-12-17T10:00:00.123456789Z',
+                            downloadedAt='2026-12-17T10:04:08Z', javaUpdatedAt='2026-12-17T09:00:00+00:00')
+            rows.append('Development analysis ' + json.dumps(dict(scanner='trivy', status='PASS', count=0,
+                        database=database, findings=[], truncated=False)))
     return [*rows, checks, lifecycle, report]
 
 
@@ -274,6 +299,8 @@ class ProfileIntegrityTests(unittest.TestCase):
                 code, output, errors = self.report(profile, success(profile))
                 self.assertEqual((code, errors), (0, ''))
                 self.assertIn('"integrity":"PASS"', output)
+                self.assertEqual('"installedApk"' in output, profile in ('fixed', 'node'))
+                self.assertEqual('"nodeDatabaseSha256":"'+'c'*64+'"' in output, profile in ('fixed', 'node'))
                 if profile == 'fixed':
                     self.assertIn('"matrixStatus":"PARTIAL"', output)
                     self.assertIn('"admission-client-interrupted":"' + INTERRUPTION + '"', output)
@@ -282,6 +309,82 @@ class ProfileIntegrityTests(unittest.TestCase):
                 self.assertNotEqual(self.report(profile, [], status=None)[0], 0)
                 self.assertNotEqual(self.report(profile, [])[0], 0)
                 self.assertNotEqual(self.report(profile, success(profile)[1:])[0], 0)
+
+    def test_java_shadow_diagnostics_are_required_and_bounded(self):
+        message = 'Java APT diagnostic phase=index exit=100 cause=http-503 attempt=1/2 material=shadow'
+        self.assertEqual(self.module.public_diagnostic('#9 0.1 ' + message), message)
+        rows = success('java')
+        rows[-1]['runnerShadowSnapshotRequest']['extra'] = 'PRIVATE'
+        rows.insert(0, message + ' PRIVATE')
+        code, output, _ = self.report('java', rows)
+        self.assertEqual(code, 0)
+        for token in ('runnerShadowSnapshotRequest', 'Java APT verified material=shadow', 'javaSecurity',
+                      'installedDeb', 'javaSha256', 'downloadedAt'):
+            self.assertIn(token, output)
+        self.assertNotIn('PRIVATE', output)
+        for token in ('verified material=shadow', 'Development analysis '):
+            self.assertNotEqual(self.report('java', [r for r in rows if token not in str(r)])[0], 0)
+        for valid, invalid in (('material=shadow', 'material=shadow PRIVATE'), ('"a'+'a'*63+'"', '"PRIVATE"'),
+                               ('2026-12-17T10:04:08Z', '2026-12-17T10:04:08Z PRIVATE')):
+            bad = [r.replace(valid, invalid) if isinstance(r, str) else r for r in rows]
+            code, output, _ = self.report('java', bad)
+            self.assertNotEqual(code, 0)
+            self.assertNotIn('PRIVATE', output)
+        request = rows[-1].pop('runnerShadowSnapshotRequest')
+        self.assertNotEqual(self.report('java', rows)[0], 0)
+        for change in (dict(snapshot='20261210T150000Z'), dict(curlExit=False),
+                       dict(httpStatus='200 PRIVATE'), dict(resource='PRIVATE')):
+            rows[-1]['runnerShadowSnapshotRequest'] = dict(request, **change)
+            code, output, _ = self.report('java', rows)
+            self.assertNotEqual(code, 0)
+            self.assertNotIn('PRIVATE', output)
+
+    def test_node_preflight_uses_the_declared_base_and_direct_arguments_without_disclosing_output(self):
+        import subprocess
+        image, = [line.split('=', 1)[1] for line in (matrix.ROOT/'implementation/versions.env').read_text().splitlines()
+                  if line.startswith('SERVICE_NODE_IMAGE=')]
+        for code, text, expected in (
+                (0, 'e45bcfae: Verifying Checksum\nOK: 14 MiB in 21 packages', 'resolved'),
+                (4, 'e45bcfae: Verifying Checksum\nWARNING: fetching main: checksum mismatch', 'index-integrity'),
+                (0, 'OK', 'resolved'), (81, '', 'architecture'), (82, '', 'repository'),
+                (4, 'ERROR: unable to select packages:\n  busybox-1.37.0-r35:\n'
+                    '    breaks: world[busybox=1.37.0-r34]', 'pin-unavailable'),
+                (4, 'ERROR: unable to select packages: conflicting constraints', 'dependency-conflict'),
+                (4, 'WARNING: fetching main: UNTRUSTED signature\nunable to select packages', 'index-integrity'),
+                (4, 'WARNING: fetching main: temporary error\nbreaks: world[ssl_client=1.37.0-r34]', 'transport'),
+                (4, 'WARNING: fetching main: v2 index format error', 'index-integrity'),
+                (4, 'WARNING: fetching main: ADB signature block error', 'index-integrity'),
+                (4, 'WARNING: fetching main: file format is invalid or inconsistent', 'index-integrity'),
+                (4, 'WARNING: fetching main: DNS: transient error (try again later)', 'transport'),
+                (4, 'WARNING: fetching main: HTTP 500: Internal Server Error', 'transport'),
+                (4, 'WARNING: fetching main: Permission denied', 'repository'),
+                (125, 'docker run failed', 'unattributed')):
+            result = subprocess.CompletedProcess([], code, text + '\n::notice::PRIVATE')
+            with self.subTest(expected=expected), redirect_stdout(io.StringIO()) as output, \
+                    patch.object(self.module.subprocess, 'run', return_value=result) as run:
+                self.assertEqual(self.module.check_apk(), int(code != 0))
+                self.assertIn(f'result={expected} exit={code}', output.getvalue())
+                self.assertNotIn('PRIVATE', output.getvalue())
+        args, = run.call_args.args
+        self.assertIn(image, args)
+        self.assertIn('--rm', args)
+        self.assertIn('--quiet', args)
+        self.assertIn('--read-only', args)
+        self.assertEqual(args[args.index('--platform') + 1], 'linux/amd64')
+        self.assertIn('--no-cache --simulate --upgrade "$@"', args[args.index('-ec') + 1])
+        self.assertNotIn('--allow-untrusted', ' '.join(args))
+        self.assertCountEqual(args[args.index('apk-check')+1:], ['busybox=1.37.0-r34', 'busybox-binsh=1.37.0-r34',
+                              'ssl_client=1.37.0-r34', 'libcrypto3=3.5.10-r0', 'libssl3=3.5.10-r0'])
+
+    def test_shadow_probe_uses_exact_reviewed_https_snapshot(self):
+        import subprocess
+        with patch.object(self.module.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, '200', 'PRIVATE')) as run:
+            result = self.module.java_snapshot_status('shadow')
+        self.assertEqual(run.call_args.args[0][-1],
+                         'https://snapshot.ubuntu.com/ubuntu/20261217T100000Z/dists/noble-security/InRelease')
+        self.assertEqual(result, success('java')[-1]['runnerShadowSnapshotRequest'])
+        with self.assertRaises(ValueError):
+            self.module.java_snapshot_status('untrusted')
 
     def test_no_success_from_started_marker_or_repeated_cases(self):
         for profile in ('pair','f13'):
