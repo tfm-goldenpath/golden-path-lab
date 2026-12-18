@@ -101,6 +101,19 @@ class TestSources(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     sources.advisories(kind, ['busybox'])
 
+    def test_noble_notice_pagination_respects_twenty_record_limit(self):
+        def page(url):
+            self.assertIn('release=noble&limit=20&offset=', url)
+            offset = int(url.split('offset=')[1])
+            data = [dict(id=f'USN-{i}-1', release_packages={'noble': [
+                dict(name='apt', version=str(i), is_source=True)]}) for i in range(offset, offset+20)]
+            return json.dumps(dict(notices=data)).encode()
+        with patch.object(sources, 'get', side_effect=page) as get:
+            results = sources.advisories('deb', ['apt'])
+        self.assertIn(('apt', '99'), results)
+        self.assertEqual(len(results), 100)
+        self.assertEqual(get.call_count, 5)
+
 
 if __name__ == '__main__':
     unittest.main()

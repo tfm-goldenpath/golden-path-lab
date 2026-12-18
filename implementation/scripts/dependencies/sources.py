@@ -78,6 +78,24 @@ def manifest(pin):
     return targets[0]
 
 
+def _noble_notices():
+    # Canonical caps /notices.json at twenty notices per response.
+    seen = set()
+    for offset in range(0, 100, 20):
+        url = f'https://ubuntu.com/security/notices.json?release=noble&limit=20&offset={offset}'
+        notices = json.loads(get(url)).get('notices')
+        if (not isinstance(notices, list) or len(notices) > 20 or
+                not any('noble' in n.get('release_packages', {}) for n in notices)):
+            raise ValueError('unknown Ubuntu notices feed')
+        for notice in notices:
+            if notice['id'] in seen:
+                raise ValueError('inconsistent Ubuntu notices pages')
+            seen.add(notice['id'])
+            yield notice
+        if len(notices) < 20:
+            return
+
+
 def advisories(ecosystem, families):
     """Index exact vendor fixes separately from the scanner. No inference from counts."""
     result = {}
@@ -95,10 +113,7 @@ def advisories(ecosystem, families):
                     result[name, version] = [dict(id=c, url='https://security.alpinelinux.org/vuln/' + c)
                                              for c in ids]
     elif ecosystem == 'deb':
-        feed = json.loads(get('https://ubuntu.com/security/notices.json?release=noble&limit=100'))
-        if not feed.get('notices') or not any('noble' in n.get('release_packages', {}) for n in feed['notices']):
-            raise ValueError('unknown Ubuntu notices feed')
-        for notice in feed['notices']:
+        for notice in _noble_notices():
             usn = notice['id']
             if not re.fullmatch(r'USN-\d+-\d+', usn):
                 continue
