@@ -366,13 +366,15 @@ class ProfileIntegrityTests(unittest.TestCase):
                 (4, 'WARNING: fetching main: HTTP 500: Internal Server Error', 'transport'),
                 (4, 'WARNING: fetching main: Permission denied', 'repository'),
                 (125, 'docker run failed', 'unattributed')):
-            result = subprocess.CompletedProcess([], code, text + '\n::notice::PRIVATE')
+            result = subprocess.CompletedProcess([], code, '', text + '\n::notice::PRIVATE')
             with self.subTest(expected=expected), redirect_stdout(io.StringIO()) as output, \
-                    patch.object(self.module.subprocess, 'run', return_value=result) as run:
+                    patch.object(self.module.subprocess, 'run', side_effect=[
+                        result, subprocess.CompletedProcess([], 0, '', '')]) as run:
                 self.assertEqual(self.module.check_apk(), int(code != 0))
                 self.assertIn(f'result={expected} exit={code}', output.getvalue())
                 self.assertNotIn('PRIVATE', output.getvalue())
-        args, = run.call_args.args
+        args, listing = [call.args[0] for call in run.call_args_list]
+        self.assertIn('label=' + args[args.index('--label') + 1], listing)
         self.assertIn(image, args)
         self.assertIn('--rm', args)
         self.assertIn('--quiet', args)
@@ -380,8 +382,17 @@ class ProfileIntegrityTests(unittest.TestCase):
         self.assertEqual(args[args.index('--platform') + 1], 'linux/amd64')
         self.assertIn('--no-cache --simulate --upgrade "$@"', args[args.index('-ec') + 1])
         self.assertNotIn('--allow-untrusted', ' '.join(args))
-        self.assertCountEqual(args[args.index('apk-check')+1:], ['busybox=1.37.0-r34', 'busybox-binsh=1.37.0-r34',
+        self.assertCountEqual(args[args.index('package-check')+1:], ['busybox=1.37.0-r34', 'busybox-binsh=1.37.0-r34',
                               'ssl_client=1.37.0-r34', 'libcrypto3=3.5.10-r0', 'libssl3=3.5.10-r0'])
+
+    def test_node_preflight_blocks_on_unconfirmed_retirement(self):
+        import subprocess
+        for result in (subprocess.CompletedProcess([], 0, 'OK', ''), subprocess.TimeoutExpired('docker', 150)):
+            with patch.object(self.module.subprocess, 'run', side_effect=[result, OSError('PRIVATE')]), \
+                    redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(self.module.check_apk(), 1)
+                self.assertIn('cleanup', output.getvalue())
+                self.assertNotIn('PRIVATE', output.getvalue())
 
     def test_shadow_probe_uses_exact_reviewed_https_snapshot(self):
         import subprocess

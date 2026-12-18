@@ -95,6 +95,19 @@ class TestSources(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sources.assess('busybox', current, bad, notices)
 
+    def test_bad_security_data_cannot_turn_a_fix_into_a_functional_update(self):
+        release = '1.37.0-r34'
+        pkg = dict(name='busybox', secfixes={release: ['CVE-2026-12345']})
+        for rows in ([dict(pkg, secfixes={release: 'CVE-2026-12345'})],
+                     [pkg, dict(pkg, secfixes={release: []})]):
+            data = dict(distroversion='v3.23', reponame='main', packages=[dict(pkg=row) for row in rows])
+            with patch.object(sources, 'get', return_value=json.dumps(data).encode()), self.assertRaises(ValueError):
+                sources.advisories('apk', ['busybox'])
+        current = dict(version='1.37.0-r33', packages=['busybox'], ecosystem='apk')
+        observed = dict(version=release, available=True, packages=['busybox'])
+        self.assertEqual(sources.assess('busybox', current, observed, {('busybox', release): []})[
+            'classification'], 'unclassified')
+
     def test_noble_notice_must_match_source_and_version(self):
         item = {'name': 'shadow', 'is_source': True, 'version': '1:4.13+dfsg1-4ubuntu3.4'}
         data = {'notices': [{'id':'USN-9867-1','release_packages':{'noble':[item]}},

@@ -108,11 +108,17 @@ def advisories(ecosystem, families):
         if (feed.get('distroversion') != 'v3.23' or feed.get('reponame') != 'main'
                 or not feed.get('packages')):
             raise ValueError('unknown Alpine feed')
+        seen = set()
         for row in feed['packages']:
             pkg = row['pkg']
             name = pkg['name']
             if name in families:
+                if name in seen or not isinstance(pkg.get('secfixes'), dict):
+                    raise ValueError('inconsistent Alpine package notices')
+                seen.add(name)
                 for version, fixes in pkg['secfixes'].items():
+                    if not isinstance(fixes, list) or not all(isinstance(item, str) for item in fixes):
+                        raise ValueError('invalid Alpine advisory list')
                     ids = sorted(set(re.findall(r'\bCVE-\d{4}-\d{4,}\b', ' '.join(fixes))))
                     result[name, version] = [dict(id=c, url='https://security.alpinelinux.org/vuln/' + c)
                                              for c in ids]
@@ -148,8 +154,8 @@ def assess(family, current, observed, notices):
         kind = 'current'
     elif matches:
         kind = 'security'
-    elif current['ecosystem'] == 'deb':
-        # noble-security without a matching USN needs manual correlation.
+    elif current['ecosystem'] == 'deb' or (family, version) in notices:
+        # A security entry without an attributable advisory needs manual review.
         kind = 'unclassified'
     else:
         kind = 'functional'

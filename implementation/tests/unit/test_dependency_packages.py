@@ -41,6 +41,17 @@ def deb_rows(version=OLD, digest=HASH):
 
 
 class Packages(unittest.TestCase):
+    def test_only_upgrade_cannot_silently_skip_missing_base_packages(self):
+        guard = """[ "$(dpkg-query -W -f='${Status}' "$name")" = 'install ok installed' ] || exit 84"""
+        self.assertIn(guard, packages._APT)
+        self.assertLess(packages._APT.index(guard), packages._APT.index('--only-upgrade install'))
+        self.assertEqual(packages._failure(84, ''), 'missing-base-package')
+        # Exercise the actual shell guard, independently of package repositories.
+        for status, expected in [('install ok installed', 0), ('deinstall ok config-files', 84), ('', 84)]:
+            script = 'dpkg-query() { echo "$fixture"; }\n' + guard
+            result = subprocess.run(['bash', '-ec', script], env={'fixture': status, 'name': 'passwd'})
+            self.assertEqual(result.returncode, expected)
+
     def test_signed_native_binsh_and_portable_binsh_only(self):
         for arch in ['x86_64', 'noarch', 'aarch64']:
             rows = apk_rows()
