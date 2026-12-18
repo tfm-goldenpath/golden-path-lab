@@ -8,6 +8,59 @@ Para el contrato de supervisión, modos, resultados y recuperación, consulte [m
 
 La demostración comparte inicialmente una imagen `linux/amd64` de `quotes-node`, identificada por digest, entre la referencia R y el recorrido protegido G. Después, L01 sustituye la imagen de G por otro digest del mismo commit fuente y una etiqueta de construcción distinta, con sus propios análisis y evidencias firmadas. Comprueba la sustitución conservando el comportamiento funcional; **no constituye una pareja de medición temporal**. La [guía de ejecución](cases/L01-F13/runbook.md) contiene los comandos actuales y el [TODO](../../TODO.md) separa implementación y aceptación observada.
 
+<a id="product-baseline"></a>
+## M2.7 · Seguridad mínima propuesta para GP-RC1
+
+Una entrega local debe vincular la fuente revisada a una imagen inmutable, verificar sus cuatro evidencias y exigir admisión independiente, ejecución restringida y retirada segura. **GP-RC1 sigue bloqueada** por la selección exacta y la admisión con soporte y privilegios mínimos. La tabla describe una propuesta pendiente, sin cambiar el producto.
+
+[Contrato ejecutable](../../../src/contracts.mjs) · [Coordinador](../../../src/run-delivery.sh) · [Políticas](../../policies/) · [Decisiones D1–D5](../../../docs/ES/maintainers/cloud-execution-plan.md) · [Modos](../../../docs/ES/legitimate-delivery.md)
+
+Exigir `golden-path-v1` con PASS en `unitTests`, `manifestPolicy`, `workflowPolicy`, `vulnerabilityPolicy`, `signature`, `sbom` y `provenance`. Autenticar por separado `https://sigstore.dev/cosign/sign/v1`, SBOM CycloneDX, procedencia SLSA y `https://tfm-goldenpath.dev/attestations/verification-results/v1` para el mismo digest. La vía local usa una sola clave por ejecución para los cuatro tipos. Contrastar el hash con una referencia confiable protege la integridad. La firma autentica al firmante bajo la confianza configurada. Evaluar el contenido y autorizar el destino son decisiones adicionales.
+
+C = CORE_REQUIRED, T = CONDITIONAL al aplicar el perfil, O = OPTIONAL, P = POST_RC1, L = LAB_ONLY, D = OWNER_DECISION_REQUIRED. D1–D5 indican la decisión pendiente del propietario. Local = implementado en la vía local, Partial = cobertura parcial, Open = requisito futuro, Lab = solo ensayo. Exigir todas las filas C y las T aplicables. Incumplirlas bloquea la entrega. Si falla la infraestructura o falta información fiable, detenerse por error operativo. Una comprobación optativa configurada conserva su propio resultado fuera de las evidencias firmadas. Los datos indicados se necesitan durante la verificación y solo pasan a custodia con finalización explícita.
+
+| ID | Clase y decisión | Estado | Riesgo | Responsable, momento y comprobación | Evidencia y límite |
+| --- | --- | --- | --- | --- | --- |
+| GP01 | C · D1 | Local | Sustitución de origen | Contexto inicial → registrar repositorio declarado y HEAD local | Repositorio y commit. La URL local no autentica propiedad |
+| GP02 | C · D1 | Local | Deriva del código | Entrega antes de construir y firmar → revalidar entradas | Hashes de fuente. Exige host confiable |
+| GP03 | T · D2 | Local | Deriva de configuración | Consumidor → exigir configuración versionada admitida | Hash de configuración. El servicio fijo usa su árbol |
+| GP04 | T · D2 | Local | Consumidor incorrecto | Consumidor → cotejar repositorio, perfil y productor | Hash de fuente del consumidor. Puede faltar origin |
+| GP05 | C · D1 | Local | Motor incorrecto | Contexto → vincular revisión exacta y comprobar pin en perfiles independientes | Commit e identidad de fuente. Requiere pin revisado |
+| GP06 | C · D2 | Partial | Deriva de dependencias | Preparación y build → comprobar herramientas, plantillas y bases fijadas | Versiones y ficheros de bloqueo. Cobertura transitiva incompleta |
+| GP07 | C · D2 | Local | Automatización insegura | Conftest antes del build → exigir YAML y reglas superadas | Informe de workflows. Alcance estático |
+| GP08 | C · D2 | Local | Especificación insegura | Conftest antes de firmar → validar manifiesto generado | Manifiesto e informe. Las mutaciones requieren admisión |
+| GP09 | C · D2 | Local | Servicio defectuoso | Adaptador antes del build → exigir pruebas unitarias correctas | Resultados. Depende de la cobertura |
+| GP10 | O · D2 | Local | Lagunas de pruebas | Comando de calidad separado Node o Java → exigir umbrales configurados | Informe verificado o NOT_EXECUTED si falta configuración. Sin firma |
+| GP11 | C · D2 | Local | Build distinto | Buildx → construir contexto revisado Linux AMD64 | Metadatos. Se confía en el constructor |
+| GP12 | C · D1 | Local | Etiqueta mutable | Entrega → usar repositorio@sha256 en todas las fases | Digest de imagen. Índice y manifiesto de plataforma requieren vínculo verificado |
+| GP13 | C · D2 | Local | Inventario ausente | Trivy tras construir → inventariar esa imagen | CycloneDX y hash. Puede omitir paquetes |
+| GP14 | C · D2 | Local | SBOM malformado | Validador antes de firmar y tras autenticar → validar original | Resultado del esquema. Validación completa en CI y campos limitados en admisión |
+| GP15 | C · D2 | Local | Fallos graves conocidos | Trivy y Conftest → analizar SBOM original y bloquear HIGH y CRITICAL | Informe e identidad de BD. Pueden aparecer hallazgos posteriores |
+| GP16 | P · D2 | Open | Omisiones de inventario | Escáner independiente → cotejar paquetes antes de aceptar | Diferencias. #81 sigue como investigación aparte |
+| GP17 | C · D1 | Local | Imagen sin firmar | Cosign y CI → exigir sign/v1 independiente para el digest | Bundle verificado. Persiste el riesgo de clave comprometida |
+| GP18 | C · D1 | Local | SBOM sustituido | CI → verificar firmante, sujeto y contenido CycloneDX | Bundle de SBOM autenticado. Depende de GP13–14 |
+| GP19 | C · D1 | Local | Origen falso | CI → verificar predicado SLSA, fuente y constructor | Bundle de procedencia. Confianza local |
+| GP20 | C · D1 | Local | Éxito falso | Puerta de resultados → autenticar política, origen, digest y siete PASS | Bundle de resultados. El emisor puede equivocarse |
+| GP21 | C · D1 | Partial | Entrega no autorizada | Entrega antes de desplegar → verificar cuatro originales y vínculos aprobados | Decisión. Selección exacta en admisión sin resolver |
+| GP22 | C · D4 | Partial | Elusión de CI | Admisión → exigir aplicación independiente en CREATE y UPDATE | Decisión del API. Kyverno histórico carece de soporte de parches |
+| GP23 | C · D4 | Local | Ejecución privilegiada | tfm-runtime en admisión → restringir Pod y denegar depuración efímera | Decisión de política. Sin inspección continua |
+| GP24 | C · D4 | Partial | Exceso de permisos | RBAC antes de escribir → limitar actor y proteger políticas | Exigir permisos efectivos. Laboratorio comparte administración y permite escribir Pods |
+| GP25 | C · D2 | Local | Despliegue incorrecto | Comprobación de carga → exigir disponibilidad, digest efectivo y HTTP | Estado, imageID y respuesta puntuales |
+| GP26 | D · D1 | Open | Reutilización indebida | Antes de redesplegar → decidir si las evidencias siguen siendo válidas | Exige nueva decisión. Sin comando de redespliegue |
+| GP27 | D · D4 | Open | Confianza revocada | Responsable antes de escribir → exigir estado vigente de clave y política | Revisión exigida. Sin servicio de revocación en vivo |
+| GP28 | P · D2 | Open | CVEs nuevas en ejecución | Operaciones tras despliegue → reevaluar digest desplegado | Informe nuevo y decisión. El análisis inicial envejece |
+| GP29 | C · D3 | Local | Fuga de datos | Ciclo de vida → verificar resultados y retirar originales de desarrollo | Estado de salida y conservación. Originales irrecuperables |
+| GP30 | T · D3 | Partial | Lagunas de auditoría | Finalizador solo para candidato autorizado → verificar paquete y hashes | Exige comprobante de custodia. Destino pendiente |
+| GP31 | C · D3 | Local | Residuos | Supervisor al salir → comprobar propiedad, retirar o recuperar | Estado separado. Limpieza fallida impide el cierre |
+| GP32 | T · D1 | Partial | Emisor alojado incorrecto | Verificador alojado → exigir certificado, workflow y transparencia | Verificación alojada. Una clave local no la acredita |
+| GP33 | D · D1 | Open | Reuso en otro contexto | Admisión → exigir actor, destino y configuración vigentes | Exige comparación protegida. Sin permiso de entrega activo |
+| GP34 | D · D1 | Open | Segunda instalación | Autoridad de ciclo de vida → serializar permiso y persistencia | Exige historial duradero. M2.6 no superó la puerta |
+| GP35 | L · D4 | Lab | Falsa confianza | E aislado, Fxx/Lxx e inyección de fallos → comparar con oráculos fijos | Observaciones por caso. Sin autorización general |
+
+**Coste de aplazar capacidades avanzadas.** GP16 y GP28 dejarían posibles omisiones y hallazgos posteriores. Mantener esquema, análisis original y revisión previa a la reutilización. Seguridad y operaciones necesitarían escáneres mantenidos, actualización de BD, historial de hallazgos y gestión de falsas alarmas. Coste medio a alto y una dependencia de disponibilidad si bloquean entregas. Para GP27 y GP33 exigir confianza vigente y rechazar destinos no autorizados. Un estado de revocación en vivo añade distribución fiable y recuperación. GP34 solo se justifica ante una necesidad explícita de uso único. Requiere coordinación duradera y recuperación operada por plataforma, con coste alto y bloqueo ante pérdida de estado. Véase [M2.6](../../../docs/ES/maintainers/immutable-envelope-authorization.md#m26).
+
+Los criterios son decisiones del proyecto. Las [referencias de diseño](../EN/delivery-contracts.md#product-baseline) orientan la revisión. SSDF y DORA aportan contexto de desarrollo seguro y riesgo tecnológico. Aquí no se determina aplicabilidad normativa ni se certifica conformidad.
+
 ## Perfil bundle y estado de validación
 
 La [decisión de arquitectura CEL](../../../docs/ES/maintainers/kyverno-cel-migration.md)

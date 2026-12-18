@@ -8,6 +8,59 @@ For supervisor ownership, retention modes, outcomes and recovery, see [retention
 
 The demonstration initially shares one `linux/amd64` image of `quotes-node`, identified by digest, between reference path R and protected path G. L01 subsequently replaces G's image with a second digest from the same source commit and a distinct build label, with its own analysis and signed evidence. This tests image replacement while preserving application behavior; **it is not a timing-measurement pair**. The [execution guide](cases/L01-F13/runbook.md) provides current commands, and [TODO](../../TODO.md) separates implemented capabilities from observed acceptance.
 
+<a id="product-baseline"></a>
+## M2.7 · Proposed product security baseline for GP-RC1
+
+A local delivery must bind reviewed source to one immutable image, verify four proofs and require independent admission, restricted execution and safe retirement. **GP-RC1 remains blocked** on exact selection and supported least-privilege admission. The following classification awaits review and changes no active behavior.
+
+[Executable contract](../../../src/contracts.mjs) · [Coordinator](../../../src/run-delivery.sh) · [Policies](../../policies/) · [D1–D5](../../../docs/EN/maintainers/cloud-execution-plan.md) · [Modes](../../../docs/EN/legitimate-delivery.md)
+
+Require `golden-path-v1` with PASS for `unitTests`, `manifestPolicy`, `workflowPolicy`, `vulnerabilityPolicy`, `signature`, `sbom` and `provenance`. Authenticate `https://sigstore.dev/cosign/sign/v1`, CycloneDX SBOM, SLSA provenance and `https://tfm-goldenpath.dev/attestations/verification-results/v1` independently for the same digest. The local path uses one key per run for all four types. Check hashes against a trusted reference for integrity. Signatures authenticate signers under configured trust. Content evaluation and permission to deploy require separate decisions.
+
+C = CORE_REQUIRED, T = CONDITIONAL when that profile applies, O = OPTIONAL, P = POST_RC1, L = LAB_ONLY, D = OWNER_DECISION_REQUIRED. D1–D5 identify the pending owner choice. Local means implemented on the local path, Partial means limited coverage, Open means future requirement and Lab means experimental only. Require every C and applicable T row. A failed requirement blocks delivery. Missing trustworthy inputs or unavailable infrastructure stop progress as operational errors. A configured optional gate retains its own outcome outside signed results. Listed evidence is functional input to verification. Only explicit finalization enables custody.
+
+| ID | Class and decision | Status | Risk | Owner, checkpoint and test | Evidence and limit |
+| --- | --- | --- | --- | --- | --- |
+| GP01 | C · D1 | Local | Source substitution | Context at start → record declared repository and local Git HEAD | Repository and commit. Local remote URL cannot authenticate ownership |
+| GP02 | C · D1 | Local | Workspace drift | Delivery before build and signing → recheck captured inputs | Snapshot hashes. Requires trusted host |
+| GP03 | T · D2 | Local | Configuration drift | Consumer check → require committed supported config | Configuration hash. Fixed service uses its own tree |
+| GP04 | T · D2 | Local | Wrong consumer | Consumer check → compare repository, profile and producer | Consumer snapshot. Origin may be absent |
+| GP05 | C · D1 | Local | Wrong engine | Context → bind exact engine revision, check pin for independent profiles | Commit and source identity. Requires reviewed pin |
+| GP06 | C · D2 | Partial | Dependency drift | Bootstrap and build → check locked tools, templates and base digests | Tool versions and locks. No complete transitive guarantee |
+| GP07 | C · D2 | Local | Unsafe automation | Conftest before build → require workflow YAML and passing rules | Workflow report. Static scope |
+| GP08 | C · D2 | Local | Unsafe specification | Conftest before signing → validate generated manifest | Manifest and report. Later mutations need admission |
+| GP09 | C · D2 | Local | Broken service | Service adapter before build → require passing unit suite | Test results. Depends on test coverage |
+| GP10 | O · D2 | Local | Test gaps | Separate Node or Java quality command → enforce configured thresholds | Verified report or NOT_EXECUTED if absent. Unsigned |
+| GP11 | C · D2 | Local | Wrong build | Buildx → build reviewed context for Linux AMD64 | Build metadata. Builder remains trusted |
+| GP12 | C · D1 | Local | Tag drift | Delivery → use repository@sha256 throughout | Image digest. Index and platform manifest require a verified link |
+| GP13 | C · D2 | Local | Missing inventory | Trivy after build → inventory that image | CycloneDX and hash. Detection can miss packages |
+| GP14 | C · D2 | Local | Malformed SBOM | Schema validator before signing and after authentication → validate original | Schema result. Full validation in CI, limited fields at admission |
+| GP15 | C · D2 | Local | Known severe flaws | Trivy and Conftest → scan original SBOM, block HIGH and CRITICAL | Report and DB identity. New findings can appear later |
+| GP16 | P · D2 | Open | Inventory omissions | Independent scanner → reconcile image packages before acceptance | Difference report. #81 is separate research |
+| GP17 | C · D1 | Local | Unsigned image | Cosign and CI → require distinct sign/v1 for digest | Verified image bundle. Key compromise remains |
+| GP18 | C · D1 | Local | Substituted SBOM | CI → verify signer, subject and CycloneDX content | Authenticated SBOM bundle. Depends on GP13–14 |
+| GP19 | C · D1 | Local | False lineage | CI → verify SLSA predicate, source and builder | Provenance bundle. Local producer trust |
+| GP20 | C · D1 | Local | False success | Results gate → authenticate policy, source, digest and seven PASS values | Results bundle. Issuer can misreport |
+| GP21 | C · D1 | Partial | Unauthorized release | Delivery before deploy → verify four originals and approved bindings | Authorization outcome. Exact selection across admission unresolved |
+| GP22 | C · D4 | Partial | CI bypass | Cluster admission → require independent enforcement on CREATE and UPDATE | API decision. Legacy Kyverno lacks patch support |
+| GP23 | C · D4 | Local | Privileged execution | tfm-runtime at admission → enforce Pod constraints and deny ephemeral debug | Policy decision. No continuous runtime inspection |
+| GP24 | C · D4 | Partial | Excess authority | RBAC before writes → restrict actor and protect policy | Effective access reviews required. Lab shares admin and allows Pod writes |
+| GP25 | C · D2 | Local | Wrong or unhealthy rollout | Workload checks → require readiness, effective digest and HTTP | Status, imageID and response. Point in time |
+| GP26 | D · D1 | Open | Unintended reuse | Before redeploy → decide whether prior evidence still qualifies | Fresh decision needed. No consumer redeploy command |
+| GP27 | D · D4 | Open | Revoked trust | Trust owner before new writes → require current key and policy status | Revocation revision required. No live revocation service |
+| GP28 | P · D2 | Open | New CVEs in running images | Operations after rollout → reassess deployed digest | Fresh report and disposition. Build verdict ages |
+| GP29 | C · D3 | Local | Data leakage | Lifecycle → verify functional outputs, retire development originals | Exit and retention status. Originals become unavailable |
+| GP30 | T · D3 | Partial | Audit gaps | Finalizer for approved candidate only → verify package and hashes | Custody receipt required. Destination pending |
+| GP31 | C · D3 | Local | Stranded resources | Supervisor on exit → verify ownership, retire or recover | Separate cleanup status. Failed cleanup blocks completion |
+| GP32 | T · D1 | Partial | Wrong hosted issuer | Hosted verifier only → require certificate, workflow and transparency bindings | Hosted verification. Local keys prove no hosted claim |
+| GP33 | D · D1 | Open | Cross-context replay | Admission → require current actor, target and configuration | Protected comparison required. No delivery grant active |
+| GP34 | D · D1 | Open | Second installation | Lifecycle authority → serialize grant and storage transitions | Durable history required. M2.6 gate failed |
+| GP35 | L · D4 | Lab | False confidence | Isolated E, Fxx/Lxx and fault injection → compare to fixed oracles | Case observations. No general product authorization |
+
+**Cost of deferral.** GP16 and GP28 leave possible omissions and late findings. Retain schema checks, the initial scan and review before reuse. Security and operations would need maintained scanners, DB updates, finding history and triage. Cost is medium to high with an availability dependency if gating releases. For GP27 and GP33 require current trust and reject unapproved destinations. Live revocation adds reliable distribution and recovery. GP34 needs an explicit single-use business case. Platform teams would have to operate durable coordination and recovery at high cost and block writes on state loss. See [M2.6](../../../docs/EN/maintainers/immutable-envelope-authorization.md#m26).
+
+These are project choices. [SLSA provenance](https://slsa.dev/spec/v1.2/provenance), [OpenSSF checks](https://github.com/ossf/scorecard/blob/main/docs/checks.md), [OWASP SCVS](https://github.com/OWASP/Software-Component-Verification-Standard), [Cosign verification](https://github.com/sigstore/cosign/blob/v3.1.6/doc/cosign_verify.md) and [Kubernetes Pod Security Standards](https://kubernetes.io/docs/concepts/security/pod-security-standards/) inform the design. NIST SSDF and DORA provide secure development and technology risk context. This review establishes neither regulatory applicability nor certification.
+
 ## Bundle profile and validation status
 
 The [CEL architecture decision](../../../docs/EN/maintainers/kyverno-cel-migration.md)
