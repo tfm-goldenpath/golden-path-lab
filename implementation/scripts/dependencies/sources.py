@@ -34,7 +34,11 @@ def get(url, headers=None):
     except HTTPError as exc:
         if 300 <= exc.code < 400:
             category = 'registry' if url.startswith('https://registry-1.docker.io/') else 'source'
-            raise ValueError(f'{category} unexpected redirect HTTP {exc.code}') from None
+            host = urlsplit(exc.headers.get('Location', '')).hostname or ''
+            if category != 'registry' or not re.fullmatch(
+                    r'[a-z0-9.-]{1,48}\.(?:docker\.com|docker\.io|cloudfront\.net|cloudflarestorage\.com)', host):
+                host = 'other'
+            raise ValueError(f'{category} unexpected redirect HTTP {exc.code} {host}') from None
         raise ValueError(f'metadata HTTP {exc.code}') from None
     except (URLError, OSError):
         raise ValueError('metadata transport error') from None

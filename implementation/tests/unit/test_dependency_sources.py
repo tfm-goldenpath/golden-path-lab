@@ -11,6 +11,15 @@ import sources
 
 
 class TestSources(unittest.TestCase):
+    def test_denied_redirect_never_discloses_signed_urls(self):
+        blob = 'https://registry-1.docker.io/v2/library/maven/blobs/sha256:' + 'b'*64
+        denied = sources.HTTPError(blob, 307, '', {
+            'Location': 'https://example.docker.com/private?token=SECRET'}, None)
+        with patch.object(sources, 'build_opener') as opener, self.assertRaisesRegex(
+                ValueError, r'^registry unexpected redirect HTTP 307 example\.docker\.com$'):
+            opener.return_value.open.side_effect = denied
+            sources.get(blob)
+
     def test_only_docker_blob_redirects_to_known_https_origins_without_bearer(self):
         cdn = 'docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com'
         registry = 'https://registry-1.docker.io/v2/library/node/'
