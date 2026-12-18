@@ -2,6 +2,28 @@
 
 ## Current decisions and actions
 
+### CURRENT
+
+[Stack #110](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/110) merged at `9fbeca3`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49832957659) passed. M2.7 proposes the [security baseline](docs/EN/delivery-contracts.md#product-baseline) and [28 redeployment cases and three subcases](../docs/EN/maintainers/attestation-selection-contract.md#redeployment). Review the four PRs together. Integration does not approve any new trust model.
+
+### BLOCKED
+
+Technical M2, M3 and GP-RC1 need supported independent admission and exact selection. Keep Kyverno isolated. M2.6 rejected the reviewed single-installation paths. Permitting contextual reuse would leave the selection requirement intact. No implementation or adoption approval.
+
+### NEXT
+
+1. Review the [D1–D5 proposal](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) (PENDING_OWNER_APPROVAL), the redeployment matrix, CI recovery and cleanup together. Prefer option 2 for GP-RC1 and option 4 while support is missing.
+2. After owner acceptance of M2.7, give [M2.7.1 — Automated Dependency Maintenance](../docs/EN/maintainers/cloud-execution-plan.md#m271) first implementation priority before governance and M2.8. Use the Alpine r33 withdrawal in #112 to test authenticated resolution before builds, coordinated consumer migration and one reviewable PR per affected family. Plan a native GitHub stack `feat/container-dependency-maintenance` → `ci/dependency-update-automation` → `ci/dependency-security-validation` and assess `chore/dependabot-coverage-expansion` independently. Keep individual patch reviews in `chore/dependency-maintenance-refresh`. CI diagnostics, custody design and [#81](https://github.com/tfm-goldenpath/golden-path-lab/pull/81) remain independent.
+3. Reopen M2.8 on `spike/supported-admission-revalidation` only for a maintained release with a supported patched Kubernetes combination and a credible path to exact selection. Follow the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27) through M2 closure, M3, GP-RC1 and distribution.
+
+### POST_RC1
+
+Independent extensions include SBOM/image consistency, runtime vulnerability reassessment, authenticated quality, additional policies, dashboard improvements, AI-assisted diagnosis and repair, Serena and Repomix evaluation and other consumer adapters. Separately scoped research can proceed earlier. None replaces admission.
+
+### HISTORICAL
+
+The table and dated records below preserve earlier decisions, dependencies and unfinished reviews. Use the current links above for priorities.
+
 M1 merged through [#84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84), [#85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) and [#86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86). M2.1 reached **NO_GO** at the official-capability gate on 9 December 2026. Stack #91 integrated #87–90 at `46a4527`. Adoption is pending. See the [M2.1 decision and gates](../docs/EN/maintainers/kyverno-cel-migration.md#m2-1) and the [operating modes](../docs/EN/legitimate-delivery.md#evidence-and-retirement).
 
 | Item | Current status/type | Decision owner / role | Next action | Blocks | Canonical record |

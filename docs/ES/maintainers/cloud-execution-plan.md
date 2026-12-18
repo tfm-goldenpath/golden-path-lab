@@ -8,7 +8,7 @@ Los stacks [#91](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/sta
 
 El ensayo con los cuatro productores locales aceptó los envoltorios clásicos seleccionados y rechazó otro E. También completó el rollout, la comprobación del digest y HTTP con Kyverno. El backend optativo combina reglas nativas de workload y el webhook validador oficial de Sigstore. El stack de revisión registra la instalación y la admisión observadas por SHA. [Ensayo real](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/48505205666) · [Revisión del backend](https://github.com/tfm-goldenpath/golden-path-lab/pull/89).
 
-El job requerido `tests` selecciona el perfil documental solo si la comparación exacta contiene exclusivamente guías. Código, configuración, cambios mixtos o una comparación desconocida ejecutan la suite completa. El CI ordinario verifica los informes, registra el SHA evaluado y no sube artefactos. GitHub retiene los logs según la configuración del repositorio. Para validar una única entrega local de desarrollo en el devcontainer fijado de Actions, selecciona el propósito explícito siguiente. La opción de campaña conserva el comportamiento histórico.
+El job `tests` de CI compartida selecciona el perfil documental solo si la comparación exacta contiene exclusivamente rutas de `EDITORIAL`. Código, configuración, cambios mixtos o una comparación desconocida ejecutan la suite completa. El CI ordinario verifica los informes, registra el SHA evaluado y no sube artefactos. GitHub retiene los logs según la configuración del repositorio. Para validar una única entrega local de desarrollo en el devcontainer fijado de Actions, selecciona el propósito explícito siguiente. La opción de campaña conserva el comportamiento histórico.
 
 ```bash
 gh workflow run lane-a-validation.yml --ref "$REVIEWED_BRANCH" -f purpose=development
@@ -20,6 +20,61 @@ Cambios de M1 integrados por orden de dependencia · [M1.1 #84](https://github.c
 ## M2.7 · Propuesta de producto · 16 de diciembre de 2026
 
 El [stack #110](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/110) integró #108 y #109 en `9fbeca3`. Coincide con el árbol `dc41b72c3a937e11328a1bf4767522c75364986c` de `2494471`. La [CI posterior](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49832957659) pasó al primer intento sin artefactos. Revisar la [seguridad mínima propuesta](../../../implementation/docs/ES/delivery-contracts.md#product-baseline). Los resultados históricos de M2.6 conservan su alcance.
+
+### ¿Qué vía de entrega conviene financiar?
+
+**Recomendamos la opción 2 sujeta a [D1–D5](#owner-decisions) y la 4 mientras falte soporte.** Mantener Linux AMD64 para quotes-node, Node independiente y Java acotado, siete controles, cuatro evidencias, entrega verificable, admisión soportada, restricciones de ejecución, retirada segura y finalización explícita. El [redespliegue vinculado al contexto](attestation-selection-contract.md#redeployment) podría evitar un registro de uso único. La selección exacta sigue pendiente. M2.6 evaluó la instalación única bajo un contrato aparte.
+
+| Vía | Beneficio y coste | Trabajo restante tras M2.7 (estimaciones) |
+| --- | --- | --- |
+| 1 · GP-RC1 actual | Preservar requisitos vigentes. Esperar selección exacta soportada. | Si aparece una versión apta, 2–4 PR para M2, 2–3 para M3 y una finalización, **5–8** en total. |
+| 2 · Revisar el reuso | Permitir reinstalación legítima con comprobaciones vigentes. Mantener todos los requisitos esenciales. Aplazar instalación única solo con aprobación. Riesgo de acciones autorizadas repetidas. | **6–10** contando la vía 1 más 1–2 PR para contexto, frescura y pruebas de redespliegue. Exige aprobación y verificador mantenido. |
+| 3 · Evaluación privada | Mostrar perfiles locales en entornos aislados desechables. El propietario debe aceptar componentes sin soporte, límites de exposición, público, plazo y retirada. Sin producción ni distribución general. | **2–3** para aislamiento, validación restringida y revisión con perfiles existentes. Distribución sujeta a autorización aparte. GP-RC1 sigue bloqueada. |
+| 4 · Esperar a upstream | Evitar un servicio de seguridad propio. Demora la entrega soportada. Mantener aislamiento y revisar parches. | **0** PR de implementación durante la espera. Reabrir con una evaluación incluida en la vía 1 o 2. |
+
+Se excluyen espera y mantenimiento independiente. Sin calendario fiable hasta confirmar soporte y recursos. Las alternativas no se suman. Un servicio de coordinación nuevo requiere encargo y estimación propios.
+
+### Condiciones de salida en orden
+
+1. **Cerrar M2.7** tras revisión conjunta del propietario de GP01–35, 28 casos y tres subcasos, D1–D5, alcance, regresiones del selector, CI recuperada en el stack exacto con los cuatro trabajos E en la capa superior y limpieza. Registrar opciones aplazadas o descartadas. Integrar no autoriza implementación.
+2. Priorizar el [stack de mantenimiento M2.7.1](#m271) antes de la gobernanza y la revalidación upstream.
+3. **Reabrir M2.8** en `spike/supported-admission-revalidation` solo con solución publicada y mantenida, combinación Kubernetes compatible y parcheada y vía creíble para aplicar el contrato de selección aprobado. Reproducir el contraejemplo en la API publicada y revisar bibliotecas y permisos.
+4. **Seleccionar candidato** solo con identidad, reutilización y alcance decididos y verificación oficial de los bytes seleccionados con conflictos, ausencias y reordenación. **Iniciar implementación** con plan aislado, destino de recuperación, presupuesto y matriz de aceptación aprobados.
+5. **Cerrar técnicamente M2** tras comprobar aplicación independiente en los tres perfiles, CREATE/UPDATE reales, negativos de ejecución, reconciliación autorizada, entradas actuales y antiguas, atribución de errores, RBAC efectivo, caché, recuperación, interrupción, limpieza y reversión protegida. Exigir mantenimiento soportado y revisión del propietario. Mantener protección histórica hasta probar sustitución y vuelta atrás. Bloquear escrituras si falta destino seguro.
+6. **Autorizar M3** aparte tras M2, decisión del propietario sobre D1–D5, candidato identificado, diseño de custodia y recuperación aprobado y autorización aparte para finalizar evidencias. **Preparar GP-RC1** tras matriz completa, restauración independiente y detección de alteración, finalización explícita y revisión de límites. **Publicar** solo con aceptación, licencia, canal privado, distribución autorizada y verificación de bytes en destino.
+
+<a id="independent-maintenance"></a>
+### Trabajo independiente mientras la admisión esté bloqueada
+
+Estas ramas pueden avanzar sin M2.8 tras su asignación. Estas propuestas no autorizan ejecución ni publicación. Coordinar cambios coincidentes y ejecutar en serie las integraciones pesadas.
+
+<a id="m271"></a>
+#### M2.7.1 — Mantenimiento automatizado de dependencias
+
+Tras la aceptación de M2.7 por el propietario, implementar primero este hito independiente, antes de la gobernanza y la revalidación condicional de M2.8. El digest fija el contenido de la imagen base. Las instalaciones posteriores siguen dependiendo del repositorio de paquetes. El 17 de diciembre de 2026 a las 16:37 UTC, [el productor de #112](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50091579865/job/154478641475) se detuvo antes de generar un digest. Alpine 3.23 ofrecía [BusyBox r34](https://github.com/alpinelinux/aports/commit/f6af83adcb64af9bf1f0cdb7f6955f17775e38d1) y ambos Dockerfiles de Node fijaban `busybox`, `busybox-binsh` y `ssl_client` en r33. APK terminó con código 4. Las construcciones anteriores con esos mismos Dockerfiles habían pasado.
+
+| Stack nativo de GitHub | Base | Alcance y criterios de aceptación |
+| --- | --- | --- |
+| 1 · `feat/container-dependency-maintenance` | `main` | Generar un inventario local único de solo lectura a partir del servicio fijo y las plantillas independientes, los Dockerfiles, `implementation/versions.env`, `src/java-toolchain.json` y los contratos. Agrupar paquetes por origen y entorno de ejecución. Localizar declaraciones repetidas y señalar versiones contradictorias. Verificar digests OCI, índices APK/APT firmados, instantáneas fechadas de Ubuntu y hashes esperados para la arquitectura de destino. La simulación debe distinguir versiones retiradas, actualizaciones funcionales y correcciones oficiales de seguridad, identificar consumidores obsoletos y proponer una migración coordinada sin modificar archivos. |
+| 2 · `ci/dependency-update-automation` | PR 1 | Ejecutar detección ligera de solo lectura a diario, mediante `workflow_dispatch` y bajo demanda tras fallos de resolución de paquetes. Las detecciones repetidas del mismo aviso y versiones afectadas deben crear o actualizar una única PR por familia en estado Ready for review. Coordinar referencias inmutables, Dockerfiles, pruebas y contratos. Explicar origen, versiones anterior y nueva, riesgo y avisos oficiales. Exigir revisión humana. Sin integración automática. |
+| 3 · `ci/dependency-security-validation` | PR 2 | Resolver las versiones exactas con la misma base y repositorios antes de construir imágenes o preparar Kubernetes. Seleccionar pruebas por familia. Exigir construcciones reales, versiones instaladas coincidentes con la SBOM de cada digest, Trivy y políticas, pruebas de migración de consumidores e integración y admisión aplicables. Atribuir fallos por fase, distinguir lagunas de cobertura de avisos y correcciones verificadas y comprobar la limpieza en toda salida. La comprobación previa por sí sola no acredita compatibilidad. |
+
+Reproducir el conflicto de r33 con casos de prueba. Distinguir versiones ausentes, repositorios inaccesibles, firmas o índices inválidos, conflictos de dependencias, arquitectura incorrecta y errores transitorios de red. Las fuentes desconocidas dejan la verificación incompleta. Evaluar repositorios inmutables de paquetes o imágenes base mantenidas ante desapariciones recurrentes.
+
+Aislar las escrituras en un trabajo de confianza con permisos mínimos. Nunca ejecutar código de PR sin confianza con credenciales de escritura. Previa aprobación separada del propietario, usar un token de instalación de GitHub App de corta duración para publicar ramas y abrir PR de forma que se activen los eventos de CI necesarios. Verificar que se ejecutan los controles de push y PR en cada nueva revisión. Detenerse antes de escribir si faltan permisos. Mantener pendientes los controles ausentes. Este plan no crea ninguna App, credencial, programación ni ajuste.
+
+**PR independiente `chore/dependabot-coverage-expansion`.** [Dependabot](../../../.github/dependabot.yml) solo revisa semanalmente npm en `implementation/tooling`. Evaluar Maven en `templates/java-http/service`, Actions en `.github/workflows`, Dockerfiles, Dev Containers y herramientas de seguridad en `implementation/tools.lock.json`. Comparar el soporte nativo con la agrupación y los gestores personalizados de Renovate. Aceptar una ruta solo tras demostrar con casos de prueba la conservación de digests, las ediciones coordinadas y un único actualizador por dependencia. Mantener la verificación de paquetes firmados e instantáneas en el adaptador del proyecto. Registrar como riesgos residuales las declaraciones omitidas, actualizaciones en conflicto y caídas de los proveedores.
+
+#### Otro mantenimiento independiente
+
+| Rama y entregable | Entradas y aceptación | Decisión del propietario |
+| --- | --- | --- |
+| `chore/security-and-distribution-governance` · condiciones de uso y política de seguridad | Revisar derechos y dependencias, verificar recepción privada y versiones con soporte junto al mantenedor designado. | D5 antes de conceder derechos, publicar contactos o cambiar ajustes. |
+| `fix/ci-container-preparation-diagnostics` · categorías acotadas de fallo | Usar el adaptador de CI y casos deterministas. Distinguir adquisición, autenticación Docker, límites de peticiones, creación, inspección, capacidad, ejecución y limpieza. Conservar primer fallo y resultado de limpieza. Probar que no se exponen credenciales ni salida cruda del daemon. | Revisión ordinaria para diagnóstico. Aprobación separada para cambios de acceso o controles. |
+| `chore/dependency-maintenance-refresh` · evaluación aislada de parches | Revisar avisos, compatibilidad y sumas oficiales. Exigir pruebas focalizadas y compartidas, reversión y exposición residual documentada. | Aprobar aparte cambios de soporte o confianza. |
+| `design/release-evidence-custody` · plan de recuperación y presupuesto de tamaño | Usar D3 y entradas sintéticas. Demostrar deduplicación, restauración, rechazo de alteraciones y caducidad sin datos reales del candidato. | Puede avanzar el diseño. D3 y autorización de finalización aparte antes del almacenamiento real. |
+
+Las recomendaciones y estimaciones de M2.6 que siguen corresponden a su fecha.
 
 <a id="m26"></a>
 ## M2.6 · Viabilidad de la autorización independiente · 16 de diciembre de 2026
@@ -154,7 +209,7 @@ una exención. Este plan no añade soporte general de consumidores alojados.
 | M2 · `test/experimental-f13-before-results` | F13 antes de emitir | Tres tipos autenticados, inventarios estables, salida 42 y recuperación. Distinguir detección CI de admisión. |
 | M2 · `test/experimental-hosted-trust` | Límites de confianza alojada | Identificar el objeto seleccionado y evaluar la confianza en GitHub. Separar la autorización para nuevas emisiones públicas. |
 
-La preparación M3 en `chore/product-release-readiness` exige D1/D2/D4, candidato exacto, D3 (auditoría o reejecución, presupuesto, destino, responsable y caducidad) y D5 (licencia y canal privado de seguridad para revisión pública). Solo la finalización autorizada aparte repite la matriz inmutable y conserva resultados desfavorables pertinentes en un conjunto deduplicado por hash. Medir pico y bytes finales por categoría, ensayar restauración limpia, rechazo de copia alterada y fallo de transferencia, y verificar bytes remotos antes de atribuir custodia. Tras GP-RC1 priorizar #81 sobre consistencia imagen/SBOM y reevaluación por digest en despliegues y redespliegues. Calidad, políticas adicionales, IA, dashboard de gestión y herramientas de contexto siguen independientes.
+Mantener `chore/product-release-readiness` bloqueada hasta cumplir las [condiciones de M3](#m27). Aplicar [D3](#owner-decisions) a la recuperación y el procedimiento de archivo final a la comprobación de transferencia.
 
 M2 avanza por etapas: primero inspección de soporte/código/API oficiales; después,
 el contraejemplo local mínimo de criptografía/selección; luego, admisión real y casos
@@ -188,13 +243,28 @@ humana. Sin merges, releases, cambios administrativos ni publicaciones ajenas si
 autoridad explícita. No reutilizar aceptación humana antigua para atribuir aprobación
 a cambios nuevos.
 
-| Decisión para revisión conjunta | Recomendación | Alternativa y consecuencia |
-| --- | --- | --- |
-| D1 — identidad y delegación | Mantener cuatro originales por digest y verificación directa como objetivo. Revisar la [delegación propuesta](attestation-selection-contract.md#delivery-authorization-v1) por separado. | Con D, un emisor comprometido podría firmar una autorización falsa. Requiere aprobar identidades, separación y recuperación. |
-| D2 — alcance | Mantener Linux AMD64 local, quotes-node, Node independiente y Java acotado, siete controles, cuatro evidencias y admisión soportada. Calidad optativa. | Aprobar aparte una [evaluación privada](#m25) limitada y aislada con riesgo explícito. No habilita GP-RC1 ni confianza alojada. |
-| D3 — conservación | Mantener desarrollo efímero. Acordar custodia, destino y recuperación antes de adquirir material final en M3. Finalización explícita posterior. | Mayor capacidad de repetición exige más entradas. D necesitaría estado de seguridad duradero con retención aprobada y separado de los informes de desarrollo. |
-| D4 — admisión | Esperar un selector soportado. Exigir [transición protegida](immutable-envelope-authorization.md#supported-strategy), permisos mínimos, caché segura, bloqueo ante fallos y reversión ensayada. | Financiar aparte la evaluación del cierre de escrituras de D añade coste operativo. No activar autoridad, actualizar en sitio ni volver a un destino desprotegido. |
-| D5 — licencia y canal privado | El propietario elige los términos de uso y verifica un canal privado antes de la distribución general. | Restringir la evaluación sin atribuir licencias ni un canal verificado. |
+<a id="owner-decisions"></a>
+### Decisiones pendientes del propietario
+
+**PROPOSED · PENDING_OWNER_APPROVAL · 17 de diciembre de 2026.** D1–D5 forman una propuesta conjunta. Los valores numéricos son propuestas del proyecto pendientes de validación. Se mantienen los controles, compromisos de servicio, licencias y ajustes existentes.
+
+| Decisión y responsable | Dirección propuesta | Coste y riesgo residual | Aprobación y dependencia |
+| --- | --- | --- | --- |
+| D1 · Seguridad | Verificación directa e independiente en admisión y [autorización contextual](attestation-selection-contract.md#redeployment). Redesplegar solo con permiso vigente y expresamente reutilizable. | Medio. La repetición puede afectar al servicio. Limitar permisos y réplicas y auditar cada intento. Aplazar instalación única hasta que una necesidad de negocio y coordinación soportada justifiquen su alto coste. | Aprobar identidad, conflictos, reutilización y revocación. Probarlos antes de cerrar M2. |
+| D2 · Producto | Mantener los tres perfiles locales Linux AMD64, carga restringida, retirada segura y calidad Node/Java optativa fuera de resultados firmados. | Medio. La reevaluación requiere datos vigentes. Una prueba privada conserva el riesgo de admisión sin soporte. | Aprobar alcance y vigencia indicados abajo antes de las pruebas de aceptación de GP-RC1. |
+| D3 · Custodio y propietario | Retirar los datos de desarrollo. Autorizar una finalización explícita por candidato identificado, deduplicada por hash de contenido. Objetivo de recuperación de nivel 2. | Medio. Pueden desaparecer dependencias externas. Solo auditar cuesta menos pero no garantiza restauración. | Aprobar custodio, almacén, plazo, prueba de recuperación y presupuesto antes de M3. |
+| D4 · Plataforma y seguridad | Sin sustituto por ahora. Exigir verificador y política mantenidos sobre una combinación Kubernetes soportada y parcheada. Aplicar D1, confianza y revocación actuales, cargas autorizadas, RBAC efectivo mínimo, caché acotada y bloqueo ante fallos de dependencias. | Esperar retrasa la entrega. Validación paralela y reversión protegida cuestan más y evitan vacíos. Mantener E aislado. | Aprobar versiones y disponibilidad. Probar CREATE/UPDATE en los tres perfiles y ensayar [transición y reversión](immutable-envelope-authorization.md#supported-strategy) antes de retirar la protección histórica. Bloquea M2. |
+| D5 · Propietario del repositorio | Considerar Apache-2.0 tras revisar titularidad y derechos de terceros. Proponer `SECURITY.md` en la raíz, GitHub Private Vulnerability Reporting y divulgación coordinada. | Clasificación y parches continuos. Una revisión restringida deja pendientes los derechos de uso y la recepción privada. | Aprobar condiciones, versiones con soporte, contactos de seguridad y mantenimiento, responsables de clasificación, reparación y comunicación y objetivo de acuse en cinco días hábiles. Probar recepción privada antes de distribuir. |
+
+**D1 · Selección exacta.** Por cada digest de imagen, seleccionar independientemente el SHA-256 de los bytes originales de la declaración autenticada para sign/v1, SBOM CycloneDX, procedencia SLSA y resultados de verificación. Vincular cada una con su representación firmada original, firma, bundle y contexto aprobado. Conservar `golden-path-v1`, sus siete controles y observaciones históricas. Versionar por separado el futuro contrato de selección y autorización y su recibo. Rechazar reserialización JSON, sustitución por hash del envoltorio sin cambio de contrato aprobado, intercambio de tipos, orden del registro, elección por fecha, coincidencias arbitrarias y PASS ajenos. El FAIL seleccionado prevalece. Cambiar la selección exige otra aprobación. M2.6 conserva NO_GO para las configuraciones de instalación única e INCONCLUSIVE para coordinación reforzada. Un controlador propio requiere decisión aparte sobre titularidad, mantenimiento, revisión de seguridad y coste operativo.
+
+**D2 · Antes de reutilizar.** En el instante fiable de verificación, medir la edad de la BD desde su publicación o actualización en origen y la del análisis desde su finalización para ese digest. Proponer un máximo de **24 horas para cada uno**. Publicar un informe después no reinicia ningún plazo. Bloquear si se desconoce la vigencia o falta un análisis fiable. Actualizar datos caducados y reevaluar el digest exacto ante avisos relevantes, cambios de política o de entradas de seguridad incluso dentro del plazo. Autenticar resultados nuevos al cambiar la decisión o su fundamento y aplicar D1. Conservar el bloqueo HIGH y CRITICAL sin excepciones automáticas. Aplazar ARM64 y demás arquitecturas, otros lenguajes, monitorización continua, comparación independiente exhaustiva del SBOM ([#81](https://github.com/tfm-goldenpath/golden-path-lab/pull/81)), calidad autenticada obligatoria, dashboard y reparación con IA.
+
+**D3 · Custodia.** Proponer al propietario o mantenedor designado, almacén privado versionado y protegido contra modificaciones y **12 meses** sujetos a requisitos organizativos y aprobación. Nivel 1 para auditar integridad. Nivel 2 añade restauración y verificación independiente del candidato finalizado. Nivel 3 exige reproducirlo conservando todas las entradas externas necesarias. Los hashes por sí solos no garantizan el nivel 3.
+
+Conservar identidades de fuente, motor y configuración, revisiones de política y contrato, digest y plataforma de imagen, cuatro objetos autenticados originales, material público de confianza, identidades de herramientas y BD de vulnerabilidades, resultados favorables y desfavorables pertinentes, manifiesto de integridad, confirmación de custodia, instrucciones y datos de recuperación. Medir pico, bytes únicos y transferidos por categoría. Guardar una sola vez las dependencias inmutables necesarias para los distintos casos. Verificar bytes en destino, restaurar en aislamiento, rechazar alteraciones y ensayar caducidad con el custodio. Proteger autorización, revocación y estado de seguridad operativos por separado. Un archivo no concede permiso de despliegue.
+
+**D5 · Estado actual.** El 17 de diciembre de 2026 la API de GitHub indicó repositorio público, sin licencia reconocida y con recepción privada desactivada.
 
 ## Clasificación del backlog para esta versión
 
@@ -204,7 +274,7 @@ a cambios nuevos.
 | Calidad en resultados autenticados | **Posterior a esta versión**, recomendado; D2 puede cambiar el alcance. | Las siete comprobaciones firmadas actuales no incluyen calidad. |
 | Consistencia independiente SBOM↔imagen | **Posterior a esta versión**; el borrador #81 es investigación optativa previa. | No es una puerta fusionada ni garantía general de inventario; revisar antes de reutilizar. |
 | Reevaluación de vulnerabilidades de imágenes desplegadas | **Posterior a esta versión**. | Necesita disparadores, antigüedad de DB, digest en ejecución y política de revocación; ya existe análisis ordinario previo a entrega. |
-| Autorización nueva en redeployments | **Decisión pendiente**. | D1/M2 deben definir autorización específica de entrega; frescura continua/sustitución/revocación se aplazan y no se deducen de seleccionar lo más reciente. |
+| [Redespliegue contextual](attestation-selection-contract.md#redeployment) | **D1 y D4 pendientes.** | Comprobar revocación antes de cada escritura. REVERIFY con permiso vigente y expresamente reutilizable. Sin reutilización exigir REAUTHORIZE. DENY ante revocación y bloqueo ante estado desconocido. La monitorización continua sigue aplazada. |
 | Admisión soportada y selección explícita | **Necesario para cerrar** GP-RC1. | M2; no basta con que una investigación tenga éxito. |
 | Diagnóstico AI → borrador de PR de reparación | **Posterior a esta versión**. | Un futuro flujo optativo acotado de reparación; sin autorización de entrega AI ni tarea manual medida. |
 | Políticas adicionales Kyverno y Conftest | **Posterior a esta versión**. | El propietario define los resultados esperados para cargas y excepciones. |
