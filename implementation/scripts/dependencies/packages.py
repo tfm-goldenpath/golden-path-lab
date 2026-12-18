@@ -141,7 +141,8 @@ def _alpine(image, groups):
         name, version = row['name'], row['version']
         if name not in names or row['origin'] != names[name]:
             raise ValueError('apk: wrong origin')
-        if row['arch'] != ('noarch' if name == 'busybox-binsh' else 'x86_64'):
+        # The binsh symlink can be indexed for the target or as portable data.
+        if row['arch'] != 'x86_64' and not (name == 'busybox-binsh' and row['arch'] == 'noarch'):
             raise ValueError(f'apk: architecture mismatch for {name}')
         url = f'{_ALPINE}/main/x86_64/{name}-{version}.apk'
         if row['download-url'] != url or version in versions[name]:

@@ -41,6 +41,17 @@ def deb_rows(version=OLD, digest=HASH):
 
 
 class Packages(unittest.TestCase):
+    def test_signed_native_binsh_and_portable_binsh_only(self):
+        for arch in ['x86_64', 'noarch', 'aarch64']:
+            rows = apk_rows()
+            rows[1]['arch'] = arch
+            with self.subTest(arch=arch), patch.object(packages, '_run', side_effect=[json.dumps(rows), '']):
+                if arch == 'aarch64':
+                    with self.assertRaisesRegex(ValueError, 'architecture'):
+                        packages.discover(inventory(), 'apk')
+                else:
+                    self.assertIn('busybox', packages.discover(inventory(), 'apk'))
+
     def test_signed_metadata_accepts_dotted_library_names_and_all_architecture_data(self):
         inv = inventory()
         apt = ['apt', 'libapt-pkg6.0t64']
