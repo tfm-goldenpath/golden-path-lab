@@ -51,13 +51,21 @@ class WorkloadIdentityTests(unittest.TestCase):
         packages = [dict(name=name, version=v) for name,v in expected.items()]
         components = [dict(p, purl=f"pkg:apk/alpine/{p['name']}@{p['version']}?arch=x86_64") for p in packages]
         sbom = dict(metadata=dict(component=dict(name=self.matrix.image)), components=components)
-        self.matrix.file = Mock(return_value=sbom)
+        report = dict(Metadata=dict(Reference=self.matrix.image), Results=[dict(Type='alpine')])
+        files = {'sbom.cdx.json': sbom, 'vulnerabilities.json': report}
+        self.matrix.file = Mock(side_effect=files.__getitem__)
         self.matrix.generated_pod = 'owned-pod'
         self.matrix.k = Mock(return_value=subprocess.CompletedProcess([], 0, json.dumps(packages), ''))
         self.assertEqual(self.matrix.node_packages(), expected)
         self.assertIn('--no-network', self.matrix.k.call_args.args)
         self.assertIn('--installed', self.matrix.k.call_args.args)
         self.assertCountEqual(self.matrix.k.call_args.args[-5:], expected)
+        for invalid in (dict(Results=[]), dict(Results=[dict(Type='ubuntu')]),
+                        dict(Metadata=dict(Reference=self.replacement))):
+            files['vulnerabilities.json'] = dict(report, **invalid)
+            with self.subTest(scan=invalid), self.assertRaisesRegex(ValueError, 'Alpine scan'):
+                self.matrix.node_packages()
+        files['vulnerabilities.json'] = report
         stale = dict(components[0], version='1.37.0-r33', purl='pkg:apk/alpine/busybox@1.37.0-r33?arch=x86_64')
         for reason, bad in (
                 ('missing', components[1:]),
@@ -66,10 +74,10 @@ class WorkloadIdentityTests(unittest.TestCase):
                 ('old release', [stale, *components[1:]]),
                 ('wrong version', [dict(components[0], version=stale['version']), *components[1:]]),
                 ('wrong PURL', [dict(components[0], purl=stale['purl']), *components[1:]])):
-            self.matrix.file.return_value = dict(sbom, components=bad)
+            files['sbom.cdx.json'] = dict(sbom, components=bad)
             with self.subTest(sbom=reason), self.assertRaisesRegex(ValueError, 'SBOM'):
                 self.matrix.node_packages()
-        self.matrix.file.return_value = sbom
+        files['sbom.cdx.json'] = sbom
         self.assertEqual(len(packages), 5)
         for name in ('busybox', 'busybox-binsh', 'ssl_client'):
             installed = [dict(p, version='1.37.0-r33') if p['name'] == name else p for p in packages]

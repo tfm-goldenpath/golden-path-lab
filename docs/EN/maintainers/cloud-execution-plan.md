@@ -55,7 +55,7 @@ This milestone precedes governance and conditional M2.8 revalidation. A base dig
 
 The [owner accepted M2.7](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710). Stack #115 merged at `f22a64d`, matching the reviewed #114 tree. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) passed. D1–D5 remain proposals. The fixed matrix stays PARTIAL and F13 pre-issuance admission stays NOT_EXECUTED.
 
-**Read-only checks from the engine root.** Use Python 3.11+ and set `CONSUMER` to an independent checkout for the optional second command.
+**Read-only checks from the engine root.** Use Python 3.11+ and set `CONSUMER` to the absolute path of an independent checkout without symlinks for the optional second command.
 
 ```bash
 tool=implementation/scripts/dependencies/maintenance.py
@@ -80,6 +80,10 @@ For recurring withdrawals, prefer maintained images containing the fixes where f
 An automation filter such as `busybox` checks its whole ecosystem. The default scans both ecosystems together. All affected families share observations or tests, so simultaneous changes form one Ready proposal with one patch against the same checkout. The single-family branch remains available for an isolated change. A conflicting open automation branch, a change of scope on a coordinated PR, an unknown author or an unclassified change blocks independent publication. A later notice remains visible even if a signed lower update is available. Exit 1 requires review. Incomplete input exits 2.
 
 The simulator compares versions, package hashes, notices, pins and projected edits. A later Ubuntu query returning the same content keeps the original proposal, snapshot and PR number. A separate exact digest detects a stale plan before simulated publication. There is no live writer. Keep npm with Dependabot and signed package pins here. Evaluate Maven, Actions, base images, Dev Containers and tool locks separately before enabling another updater.
+
+**Validation on pull requests.** The [experimental workflow](../../../.github/workflows/experimental-envelope.yml) resolves APK before producer-only runs. Admission always checks APK and the three Ubuntu package groups before any build or cluster, including manual admission. The extra migration tests follow the changed recipes. Mixed or unknown changes cover both consumers. Changing either `experimental-envelope-profile.py` or `experimental-envelope-observations.py` selects both producer and admission, including inherited changes.
+
+Check the selected jobs and the tested merge SHA. An unresolved source stops the run before delivery. A successful preflight establishes resolvability only. Check the real producer, deployed package versions, digest-bound CycloneDX and Trivy OS results, policies, rollout, digest and HTTP for the selected profiles. A missing OS result blocks verification. Zero blocking findings cannot establish complete advisory coverage. Inspect cleanup separately from the original failure. Runners retire labeled probes and use the existing development lifecycle without uploading evidence.
 
 | Native GitHub stack | Base | Scope and acceptance criteria |
 | --- | --- | --- |

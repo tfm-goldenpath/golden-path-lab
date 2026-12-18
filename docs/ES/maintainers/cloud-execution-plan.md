@@ -55,7 +55,7 @@ Este hito precede a la gobernanza y la revalidación condicional de M2.8. El dig
 
 El [propietario aceptó M2.7](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710). El stack #115 se integró en `f22a64d` con el árbol revisado de #114. La [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) pasó. D1–D5 siguen propuestas. La matriz fija conserva PARTIAL y la admisión F13 previa a emisión conserva NOT_EXECUTED.
 
-**Comprobaciones de solo lectura desde la raíz del motor.** Usa Python 3.11 o posterior y define `CONSUMER` con la ruta del consumidor independiente para el segundo comando opcional.
+**Comprobaciones de solo lectura desde la raíz del motor.** Usa Python 3.11 o posterior y define `CONSUMER` con la ruta absoluta del consumidor independiente sin enlaces simbólicos para el segundo comando opcional.
 
 ```bash
 tool=implementation/scripts/dependencies/maintenance.py
@@ -80,6 +80,10 @@ Ante retiradas recurrentes, priorizar imágenes mantenidas que incorporen las co
 Un filtro de automatización como `busybox` comprueba su ecosistema completo. Por defecto se analizan ambos ecosistemas juntos. Todas las familias comparten observaciones o pruebas, así que los cambios simultáneos forman una única propuesta Ready con un parche sobre la misma revisión. Un cambio aislado conserva su rama por familia. Una rama de automatización en conflicto, un cambio de alcance en una PR coordinada, un autor sin verificar o un cambio sin clasificar bloquean la publicación independiente. Los avisos posteriores siguen visibles aunque exista una actualización firmada inferior. La salida 1 exige revisión. Las entradas incompletas devuelven 2.
 
 El simulador compara versiones, hashes de paquetes, avisos, referencias y ediciones proyectadas. Una consulta posterior de Ubuntu con idéntico contenido conserva la propuesta, instantánea y número de PR originales. Un segundo digest exacto detecta planes obsoletos antes de simular la publicación. La escritura real está deshabilitada. Mantener npm en Dependabot y los paquetes firmados aquí. Evaluar Maven, Actions, imágenes base, Dev Containers y herramientas por separado antes de habilitar otro actualizador.
+
+**Validación de PR.** El [workflow experimental](../../../.github/workflows/experimental-envelope.yml) resuelve APK cuando solo se ejecuta el productor. La admisión siempre comprueba APK y los tres grupos de Ubuntu antes de construir imágenes o preparar un clúster, incluso en modo manual. Las pruebas adicionales de migración se eligen según las recetas modificadas. Con cambios mixtos o desconocidos se prueban ambos consumidores. Modificar `experimental-envelope-profile.py` o `experimental-envelope-observations.py` selecciona productor y admisión, también para cambios heredados.
+
+Revisa los trabajos seleccionados y el SHA de la fusión evaluada. Una fuente sin resolver detiene la ejecución antes de la entrega. La comprobación previa solo acredita la resolución. Verifica el productor real, versiones desplegadas, CycloneDX y resultados de sistema operativo de Trivy asociados al digest, políticas, despliegue, digest y HTTP para los perfiles seleccionados. La falta de un resultado de sistema operativo bloquea la verificación. Cero hallazgos bloqueantes no acredita la cobertura de todos los avisos. Revisa la limpieza por separado del fallo inicial. Los runners retiran sus sondas etiquetadas y usan el ciclo de desarrollo sin subir evidencias.
 
 | Stack nativo de GitHub | Base | Alcance y criterios de aceptación |
 | --- | --- | --- |
