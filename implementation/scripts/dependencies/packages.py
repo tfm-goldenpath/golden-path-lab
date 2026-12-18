@@ -126,16 +126,23 @@ def _apk_version(value):
 
 def _alpine(image, groups):
     names = {name: origin for origin, family in groups.items() for name in family['packages']}
-    rows = json.loads(_run(image, _QUERY, *names))
+    try:
+        rows = json.loads(_run(image, _QUERY, *names))
+    except json.JSONDecodeError:
+        raise ValueError('apk: invalid query output') from None
+    except ValueError as exc:
+        raise ValueError(f'apk query: {exc}') from None
     if not isinstance(rows, list):
         raise ValueError('apk: invalid index')
     versions = {name: set() for name in names}
     for row in rows:
+        if not isinstance(row, dict) or not {'name', 'version', 'origin', 'arch', 'download-url'} <= row.keys():
+            raise ValueError('apk: incomplete index fields')
         name, version = row['name'], row['version']
         if name not in names or row['origin'] != names[name]:
             raise ValueError('apk: wrong origin')
         if row['arch'] != ('noarch' if name == 'busybox-binsh' else 'x86_64'):
-            raise ValueError('apk: architecture')
+            raise ValueError(f'apk: architecture mismatch for {name}')
         url = f'{_ALPINE}/main/x86_64/{name}-{version}.apk'
         if row['download-url'] != url or version in versions[name]:
             raise ValueError('apk: unexpected repository or duplicate')
@@ -155,7 +162,10 @@ def _alpine(image, groups):
         pinned.extend(f"{name}={family['version']}" for name in members)
     if constraints != pinned and all(info['available'] for info in results.values()):
         _run(image, _SOLVE, *pinned)
-    _run(image, _SOLVE, *constraints)
+    try:
+        _run(image, _SOLVE, *constraints)
+    except ValueError as exc:
+        raise ValueError(f'apk solve: {exc}') from None
     return results
 
 

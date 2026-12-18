@@ -2,7 +2,9 @@
 import argparse
 from datetime import datetime, timedelta, timezone
 import json
+import os
 from pathlib import Path
+import re
 import sys
 
 from inventory import APK, DEB, inventory, consumer_status
@@ -66,6 +68,10 @@ def main():
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
         # Keep remote responses, credentials and paths out of CI notices.
         reason = str(exc) if type(exc) is ValueError else 'invalid or inaccessible input'
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            # Only bounded, single-line categories from the adapters are public.
+            safe = reason if re.fullmatch(r'[A-Za-z0-9 .:-]{1,100}', reason) else 'invalid or inaccessible input'
+            print(f'::error title=Dependency verification::{args.family} {safe}')
         print(json.dumps({'status': 'incomplete', 'reason': reason[:160]}), file=sys.stderr)
         return 2
 
