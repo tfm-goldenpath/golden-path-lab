@@ -346,6 +346,13 @@ class ProfileIntegrityTests(unittest.TestCase):
         for code, text, expected in (
                 (0, 'e45bcfae: Verifying Checksum\nOK: 14 MiB in 21 packages', 'resolved'),
                 (4, 'e45bcfae: Verifying Checksum\nWARNING: fetching main: checksum mismatch', 'index-integrity'),
+                (0, 'Downloaded 500 KiB', 'resolved'),
+                (0, 'OK: 429 packages in 23 MiB', 'resolved'),
+                (0, 'Downloaded 408 502 503 504 bytes', 'resolved'),
+                (4, 'HTTP 500 Internal Server Error', 'transport'),
+                (4, 'HTTP 429 Too Many Requests', 'transport'),
+                (4, 'HTTP/1.1 503 Service Unavailable', 'transport'),
+                (4, 'Downloaded 500 KiB, checksum mismatch', 'index-integrity'),
                 (0, 'OK', 'resolved'), (81, '', 'architecture'), (82, '', 'repository'),
                 (4, 'ERROR: unable to select packages:\n  busybox-1.37.0-r35:\n'
                     '    breaks: world[busybox=1.37.0-r34]', 'pin-unavailable'),

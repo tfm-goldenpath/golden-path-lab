@@ -1,0 +1,89 @@
+"""Synthetic remote metadata. No registry or vendor access during unit tests."""
+import hashlib
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts/dependencies'))
+import sources
+
+
+class TestSources(unittest.TestCase):
+    def test_digest_checks_bytes_and_target(self):
+        image = {'platform': {'architecture': 'amd64', 'os': 'linux'}, 'digest': 'sha256:' + 'b'*64}
+        for indexes, success in (([image], True), ([], False), ([image, image], False),
+                                 ([dict(image, platform={'os': 'linux', 'architecture': 'arm64'})], False)):
+            raw = json.dumps({'schemaVersion': 2, 'manifests': indexes}).encode()
+            pin = 'node:24.22.1-alpine3.23@sha256:' + hashlib.sha256(raw).hexdigest()
+            with patch.object(sources, 'get', side_effect=[b'{"token":"test"}', raw]):
+                if success:
+                    self.assertEqual(sources.manifest(pin), image['digest'])
+                else:
+                    with self.assertRaises(ValueError):
+                        sources.manifest(pin)
+            with patch.object(sources, 'get', side_effect=[b'{"token":"test"}', raw + b' ']):
+                with self.assertRaisesRegex(ValueError, 'digest'):
+                    sources.manifest(pin)
+
+    def test_single_platform_pins_check_the_config_bytes_and_architecture(self):
+        for arch in ('amd64', 'arm64'):
+            config = json.dumps(dict(architecture=arch, os='linux')).encode()
+            descriptor = {'digest': 'sha256:' + hashlib.sha256(config).hexdigest()}
+            raw = json.dumps(dict(schemaVersion=2, layers=[], config=descriptor)).encode()
+            digest = 'sha256:' + hashlib.sha256(raw).hexdigest()
+            pin = 'node:24.22.1-alpine3.23@' + digest
+            with patch.object(sources, 'get', side_effect=[b'{"token":"test"}', raw, config]):
+                if arch == 'amd64':
+                    self.assertEqual(sources.manifest(pin), digest)
+                else:
+                    with self.assertRaisesRegex(ValueError, 'AMD64'):
+                        sources.manifest(pin)
+            with patch.object(sources, 'get', side_effect=[b'{"token":"test"}', raw, config + b' ']):
+                with self.assertRaisesRegex(ValueError, 'config digest'):
+                    sources.manifest(pin)
+
+    def test_reject_unexpected_image_before_network(self):
+        with patch.object(sources, 'get') as get:
+            for image in ('node:latest', 'other.example/node:24@sha256:'+'1'*64, 'node:latest@sha256:'+'1'*64):
+                with self.assertRaises(ValueError):
+                    sources.manifest(image)
+            get.assert_not_called()
+
+    def test_vendor_data_and_withdrawal_are_independent(self):
+        data = {'distroversion': 'v3.23', 'reponame': 'main', 'packages': [
+            {'pkg': {'name': 'busybox', 'secfixes': {'1.37.0-r34': ['CVE-2025-60876', 'CVE-2026-38755']}}}]}
+        pkg = dict(version='1.37.0-r34', packages=['busybox','busybox-binsh','ssl_client'])
+        with patch.object(sources, 'get', return_value=json.dumps(data).encode()):
+            notices = sources.advisories('apk', ['busybox'])
+        self.assertEqual(len(notices['busybox', pkg['version']]), 2)
+        current = dict(pkg, ecosystem='apk', version='1.37.0-r33')
+        for available, expected in [(False, 'withdrawn'), (True, 'security')]:
+            update = sources.assess('busybox', current, dict(pkg, available=available), notices)
+            self.assertEqual(update['classification'], expected)
+            self.assertEqual(len(update['advisories']), 2)
+        self.assertEqual(sources.assess('busybox', current, dict(pkg, available=True), {})['classification'],
+                         'functional')
+        for bad in (dict(pkg, available=None),dict(pkg, packages=['busybox'], available=True)):
+            with self.assertRaises(ValueError):
+                sources.assess('busybox', current, bad, notices)
+
+    def test_noble_notice_must_match_source_and_version(self):
+        item = {'name': 'shadow', 'is_source': True, 'version': '1:4.13+dfsg1-4ubuntu3.4'}
+        data = {'notices': [{'id':'USN-9867-1','release_packages':{'noble':[item]}},
+                            {'id':'USN-8888-1','release_packages':{'jammy':[item]}}]}
+        with patch.object(sources, 'get', return_value=json.dumps(data).encode()):
+            notices = sources.advisories('deb', ['shadow'])
+        self.assertEqual([x['id'] for x in notices['shadow',item['version']]], ['USN-9867-1'])
+        self.assertNotIn(('shadow', '1:4.13+dfsg1-4ubuntu3.3'), notices)
+
+    def test_unknown_sources_do_not_mean_no_advisories(self):
+        for kind in ('apk', 'deb'):
+            with patch.object(sources, 'get', return_value=b'{"packages":[],"notices":[]}'):
+                with self.assertRaises(ValueError):
+                    sources.advisories(kind, ['busybox'])
+
+
+if __name__ == '__main__':
+    unittest.main()
