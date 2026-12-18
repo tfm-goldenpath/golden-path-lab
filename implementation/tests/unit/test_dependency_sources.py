@@ -11,6 +11,32 @@ import sources
 
 
 class TestSources(unittest.TestCase):
+    def test_denied_redirect_never_discloses_signed_urls(self):
+        blob = 'https://registry-1.docker.io/v2/library/maven/blobs/sha256:' + 'b'*64
+        denied = sources.HTTPError(blob, 307, '', {
+            'Location': 'https://example.docker.com/private?token=SECRET'}, None)
+        with patch.object(sources, 'build_opener') as opener, self.assertRaisesRegex(
+                ValueError, r'^registry unexpected redirect HTTP 307 example\.docker\.com$'):
+            opener.return_value.open.side_effect = denied
+            sources.get(blob)
+
+    def test_only_docker_blob_redirects_to_known_https_origins_without_bearer(self):
+        cdn = 'docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com'
+        registry = 'https://registry-1.docker.io/v2/library/node/'
+        blob = sources.Request(registry + 'blobs/sha256:' + 'b'*64)
+        blob.add_unredirected_header('Authorization', 'Bearer test')
+        handler = sources.SecureRedirect()
+        for host in (cdn, 'production.cloudfront.docker.com', 'production.cloudflare.docker.com'):
+            target = 'https://' + host + '/blob'
+            redirected = handler.redirect_request(blob, None, 307, '', {}, target)
+            self.assertEqual(redirected.full_url, target)
+            self.assertFalse(redirected.has_header('Authorization'))
+            for other in (registry + 'manifests/tag', 'https://ubuntu.com/security/notices.json', target):
+                self.assertIsNone(handler.redirect_request(sources.Request(other), None, 307, '', {}, target))
+            for value in ('http://' + host, 'https://' + host + '.example', 'https://user@' + host,
+                          'https://' + host + ':8080'):
+                self.assertIsNone(handler.redirect_request(blob, None, 307, '', {}, value))
+
     def test_digest_checks_bytes_and_target(self):
         image = {'platform': {'architecture': 'amd64', 'os': 'linux'}, 'digest': 'sha256:' + 'b'*64}
         for indexes, success in (([image], True), ([], False), ([image, image], False),
@@ -83,6 +109,19 @@ class TestSources(unittest.TestCase):
             with patch.object(sources, 'get', return_value=b'{"packages":[],"notices":[]}'):
                 with self.assertRaises(ValueError):
                     sources.advisories(kind, ['busybox'])
+
+    def test_noble_notice_pagination_respects_twenty_record_limit(self):
+        def page(url):
+            self.assertIn('release=noble&limit=20&offset=', url)
+            offset = int(url.split('offset=')[1])
+            data = [dict(id=f'USN-{i}-1', release_packages={'noble': [
+                dict(name='apt', version=str(i), is_source=True)]}) for i in range(offset, offset+20)]
+            return json.dumps(dict(notices=data)).encode()
+        with patch.object(sources, 'get', side_effect=page) as get:
+            results = sources.advisories('deb', ['apt'])
+        self.assertIn(('apt', '99'), results)
+        self.assertEqual(len(results), 100)
+        self.assertEqual(get.call_count, 5)
 
 
 if __name__ == '__main__':

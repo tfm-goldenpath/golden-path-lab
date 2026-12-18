@@ -8,10 +8,14 @@ from urllib.request import build_opener, HTTPRedirectHandler, Request
 
 
 class SecureRedirect(HTTPRedirectHandler):
+    # Exact Docker distribution endpoints, including the anonymous blob store.
+    hosts = {'production.cloudfront.docker.com', 'production.cloudflare.docker.com',
+             'docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com'}
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if (req.full_url.startswith('https://registry-1.docker.io/v2/')
-                and newurl.startswith('https://') and urlsplit(newurl).hostname in
-                {'production.cloudfront.docker.com', 'production.cloudflare.docker.com'}):
+        destination = urlsplit(newurl)
+        if (re.fullmatch(r'https://registry-1\.docker\.io/v2/library/[\w-]+/blobs/sha256:[0-9a-f]{64}', req.full_url)
+                and destination.scheme == 'https' and destination.netloc in self.hosts):
             return super().redirect_request(req, fp, code, msg, headers, newurl)
         return None
 
@@ -28,6 +32,13 @@ def get(url, headers=None):
                 raise ValueError('metadata too large')
             return data
     except HTTPError as exc:
+        if 300 <= exc.code < 400:
+            category = 'registry' if url.startswith('https://registry-1.docker.io/') else 'source'
+            host = urlsplit(exc.headers.get('Location', '')).hostname or ''
+            if category != 'registry' or not re.fullmatch(
+                    r'[a-z0-9.-]{1,48}\.(?:docker\.com|docker\.io|cloudfront\.net|cloudflarestorage\.com)', host):
+                host = 'other'
+            raise ValueError(f'{category} unexpected redirect HTTP {exc.code} {host}') from None
         raise ValueError(f'metadata HTTP {exc.code}') from None
     except (URLError, OSError):
         raise ValueError('metadata transport error') from None
@@ -71,6 +82,24 @@ def manifest(pin):
     return targets[0]
 
 
+def _noble_notices():
+    # Canonical caps /notices.json at twenty notices per response.
+    seen = set()
+    for offset in range(0, 100, 20):
+        url = f'https://ubuntu.com/security/notices.json?release=noble&limit=20&offset={offset}'
+        notices = json.loads(get(url)).get('notices')
+        if (not isinstance(notices, list) or len(notices) > 20 or
+                not any('noble' in n.get('release_packages', {}) for n in notices)):
+            raise ValueError('unknown Ubuntu notices feed')
+        for notice in notices:
+            if notice['id'] in seen:
+                raise ValueError('inconsistent Ubuntu notices pages')
+            seen.add(notice['id'])
+            yield notice
+        if len(notices) < 20:
+            return
+
+
 def advisories(ecosystem, families):
     """Index exact vendor fixes separately from the scanner. No inference from counts."""
     result = {}
@@ -88,10 +117,7 @@ def advisories(ecosystem, families):
                     result[name, version] = [dict(id=c, url='https://security.alpinelinux.org/vuln/' + c)
                                              for c in ids]
     elif ecosystem == 'deb':
-        feed = json.loads(get('https://ubuntu.com/security/notices.json?release=noble&limit=100'))
-        if not feed.get('notices') or not any('noble' in n.get('release_packages', {}) for n in feed['notices']):
-            raise ValueError('unknown Ubuntu notices feed')
-        for notice in feed['notices']:
+        for notice in _noble_notices():
             usn = notice['id']
             if not re.fullmatch(r'USN-\d+-\d+', usn):
                 continue

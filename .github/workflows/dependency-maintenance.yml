@@ -1,6 +1,21 @@
 name: Container dependency maintenance
+run-name: Container inputs · ${{ inputs.reason || github.event_name }} · ${{ inputs.family || 'all' }}
 
 on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+    inputs:
+      family:
+        description: Ecosystem to check
+        type: choice
+        options: [all, apk, deb]
+        default: all
+      reason:
+        description: Reason for the scan
+        type: choice
+        options: [routine, resolution-failure]
+        default: routine
   pull_request:
     paths:
       - '.github/workflows/dependency-maintenance.yml'
@@ -21,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        family: [apk, deb]
+        family: ${{ fromJSON(inputs.family == 'apk' && '["apk"]' || inputs.family == 'deb' && '["deb"]' || '["apk","deb"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -34,8 +49,14 @@ jobs:
           df -h . /tmp
           df -i . /tmp
           docker system df
-          python3 -B implementation/scripts/dependencies/maintenance.py verify --family "$FAMILY"
-          echo "::notice::Verified signed $FAMILY inputs at $GITHUB_SHA"
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            python3 -B implementation/scripts/dependencies/maintenance.py verify --family "$FAMILY"
+            echo "::notice::Verified signed $FAMILY inputs at $GITHUB_SHA"
+          fi
+      - name: Detect updates and simulate a review request
+        env:
+          FAMILY: ${{ matrix.family }}
+        run: python3 -B implementation/scripts/dependencies/automation.py --family "$FAMILY"
       - name: Check for retained probes
         if: always()
         run: |
