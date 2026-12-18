@@ -11,6 +11,23 @@ import sources
 
 
 class TestSources(unittest.TestCase):
+    def test_only_docker_blob_redirects_to_known_https_origins_without_bearer(self):
+        cdn = 'docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com'
+        registry = 'https://registry-1.docker.io/v2/library/node/'
+        blob = sources.Request(registry + 'blobs/sha256:' + 'b'*64)
+        blob.add_unredirected_header('Authorization', 'Bearer test')
+        handler = sources.SecureRedirect()
+        for host in (cdn, 'production.cloudfront.docker.com', 'production.cloudflare.docker.com'):
+            target = 'https://' + host + '/blob'
+            redirected = handler.redirect_request(blob, None, 307, '', {}, target)
+            self.assertEqual(redirected.full_url, target)
+            self.assertFalse(redirected.has_header('Authorization'))
+            for other in (registry + 'manifests/tag', 'https://ubuntu.com/security/notices.json', target):
+                self.assertIsNone(handler.redirect_request(sources.Request(other), None, 307, '', {}, target))
+            for value in ('http://' + host, 'https://' + host + '.example', 'https://user@' + host,
+                          'https://' + host + ':8080'):
+                self.assertIsNone(handler.redirect_request(blob, None, 307, '', {}, value))
+
     def test_digest_checks_bytes_and_target(self):
         image = {'platform': {'architecture': 'amd64', 'os': 'linux'}, 'digest': 'sha256:' + 'b'*64}
         for indexes, success in (([image], True), ([], False), ([image, image], False),
