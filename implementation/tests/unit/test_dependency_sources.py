@@ -12,30 +12,25 @@ import sources
 
 class TestSources(unittest.TestCase):
     def test_denied_redirect_never_discloses_signed_urls(self):
-        blob = 'https://registry-1.docker.io/v2/library/maven/blobs/sha256:' + 'b'*64
-        denied = sources.HTTPError(blob, 307, '', {
-            'Location': 'https://example.docker.com/private?token=SECRET'}, None)
-        with patch.object(sources, 'build_opener') as opener, self.assertRaisesRegex(
-                ValueError, r'^registry unexpected redirect HTTP 307 example\.docker\.com$'):
+        url = 'https://ubuntu.com/security/notices.json'
+        denied = sources.HTTPError(url, 307, '', {'Location': 'https://example.org/private?token=SECRET'}, None)
+        with patch.object(sources, 'build_opener') as opener, self.assertRaisesRegex(ValueError, '^metadata HTTP 307$'):
             opener.return_value.open.side_effect = denied
-            sources.get(blob)
+            sources.get(url)
+        self.assertIsNone(sources.NoRedirect().redirect_request(None, None, 307, '', {}, url))
 
-    def test_only_docker_blob_redirects_to_known_https_origins_without_bearer(self):
-        cdn = 'docker-images-prod.6aa30f8b08e16409b46e0173d6de2f56.r2.cloudflarestorage.com'
-        registry = 'https://registry-1.docker.io/v2/library/node/'
-        blob = sources.Request(registry + 'blobs/sha256:' + 'b'*64)
-        blob.add_unredirected_header('Authorization', 'Bearer test')
-        handler = sources.SecureRedirect()
-        for host in (cdn, 'production.cloudfront.docker.com', 'production.cloudflare.docker.com'):
-            target = 'https://' + host + '/blob'
-            redirected = handler.redirect_request(blob, None, 307, '', {}, target)
-            self.assertEqual(redirected.full_url, target)
-            self.assertFalse(redirected.has_header('Authorization'))
-            for other in (registry + 'manifests/tag', 'https://ubuntu.com/security/notices.json', target):
-                self.assertIsNone(handler.redirect_request(sources.Request(other), None, 307, '', {}, target))
-            for value in ('http://' + host, 'https://' + host + '.example', 'https://user@' + host,
-                          'https://' + host + ':8080'):
-                self.assertIsNone(handler.redirect_request(blob, None, 307, '', {}, value))
+    def test_docker_cli_is_anonymous_and_ephemeral_even_on_a_failed_config_fetch(self):
+        import subprocess
+        pin = 'node:24.22.1-alpine3.23@sha256:' + 'b'*64
+        with patch.object(subprocess, 'run', side_effect=subprocess.CalledProcessError(
+                1, [], stderr=b'PRIVATE')) as run, self.assertRaisesRegex(ValueError, '^OCI inspection failed$'):
+            sources.manifest(pin)
+        args, = run.call_args.args
+        self.assertEqual(args[:2], ['docker', '--config'])
+        self.assertFalse(Path(args[2]).exists())
+        self.assertEqual(args[3:], ['buildx', 'imagetools', 'inspect', '--raw', pin])
+        self.assertNotIn('DOCKER_AUTH_CONFIG', run.call_args.kwargs['env'])
+        self.assertTrue(run.call_args.kwargs['check'])
 
     def test_digest_checks_bytes_and_target(self):
         image = {'platform': {'architecture': 'amd64', 'os': 'linux'}, 'digest': 'sha256:' + 'b'*64}
@@ -43,39 +38,38 @@ class TestSources(unittest.TestCase):
                                  ([dict(image, platform={'os': 'linux', 'architecture': 'arm64'})], False)):
             raw = json.dumps({'schemaVersion': 2, 'manifests': indexes}).encode()
             pin = 'node:24.22.1-alpine3.23@sha256:' + hashlib.sha256(raw).hexdigest()
-            with patch.object(sources, 'get', side_effect=[b'{"token":"test"}', raw]):
+            with patch.object(sources, '_inspect', side_effect=[raw, ('linux amd64 '+image['digest']).encode()]):
                 if success:
                     self.assertEqual(sources.manifest(pin), image['digest'])
                 else:
                     with self.assertRaises(ValueError):
                         sources.manifest(pin)
-            with patch.object(sources, 'get', side_effect=[b'{"token":"test"}', raw + b' ']):
+            with patch.object(sources, '_inspect', return_value=raw + b' '):
                 with self.assertRaisesRegex(ValueError, 'digest'):
                     sources.manifest(pin)
 
-    def test_single_platform_pins_check_the_config_bytes_and_architecture(self):
-        for arch in ('amd64', 'arm64'):
-            config = json.dumps(dict(architecture=arch, os='linux')).encode()
-            descriptor = {'digest': 'sha256:' + hashlib.sha256(config).hexdigest()}
-            raw = json.dumps(dict(schemaVersion=2, layers=[], config=descriptor)).encode()
-            digest = 'sha256:' + hashlib.sha256(raw).hexdigest()
-            pin = 'node:24.22.1-alpine3.23@' + digest
-            with patch.object(sources, 'get', side_effect=[b'{"token":"test"}', raw, config]):
-                if arch == 'amd64':
-                    self.assertEqual(sources.manifest(pin), digest)
-                else:
-                    with self.assertRaisesRegex(ValueError, 'AMD64'):
-                        sources.manifest(pin)
-            with patch.object(sources, 'get', side_effect=[b'{"token":"test"}', raw, config + b' ']):
-                with self.assertRaisesRegex(ValueError, 'config digest'):
-                    sources.manifest(pin)
+    def test_single_platform_pins_require_verified_config_and_identical_manifest(self):
+        descriptor = {'digest': 'sha256:' + '1'*64}
+        raw = json.dumps(dict(schemaVersion=2, layers=[], config=descriptor)).encode()
+        digest = 'sha256:' + hashlib.sha256(raw).hexdigest()
+        pin = 'node:24.22.1-alpine3.23@' + digest
+        with patch.object(sources, '_inspect', side_effect=[raw, ('linux amd64 '+digest).encode()]) as inspect:
+            self.assertEqual(sources.manifest(pin), digest)
+            self.assertEqual(inspect.call_args.args[0], pin)
+            self.assertIn('.Image.Architecture', inspect.call_args.args[-1])
+        for bad in ('linux arm64 '+digest, 'windows amd64 '+digest, 'linux amd64 sha256:'+'c'*64, ''):
+            with patch.object(sources, '_inspect', side_effect=[raw, bad.encode()]), self.assertRaises(ValueError):
+                sources.manifest(pin)
+        with patch.object(sources, '_inspect', side_effect=[raw, ValueError('config digest mismatch')]):
+            with self.assertRaisesRegex(ValueError, 'config digest'):
+                sources.manifest(pin)
 
     def test_reject_unexpected_image_before_network(self):
-        with patch.object(sources, 'get') as get:
+        with patch.object(sources, '_inspect') as inspect:
             for image in ('node:latest', 'other.example/node:24@sha256:'+'1'*64, 'node:latest@sha256:'+'1'*64):
                 with self.assertRaises(ValueError):
                     sources.manifest(image)
-            get.assert_not_called()
+            inspect.assert_not_called()
 
     def test_vendor_data_and_withdrawal_are_independent(self):
         data = {'distroversion': 'v3.23', 'reponame': 'main', 'packages': [
@@ -94,6 +88,19 @@ class TestSources(unittest.TestCase):
         for bad in (dict(pkg, available=None),dict(pkg, packages=['busybox'], available=True)):
             with self.assertRaises(ValueError):
                 sources.assess('busybox', current, bad, notices)
+
+    def test_bad_security_data_cannot_turn_a_fix_into_a_functional_update(self):
+        release = '1.37.0-r34'
+        pkg = dict(name='busybox', secfixes={release: ['CVE-2026-12345']})
+        for rows in ([dict(pkg, secfixes={release: 'CVE-2026-12345'})],
+                     [pkg, dict(pkg, secfixes={release: []})]):
+            data = dict(distroversion='v3.23', reponame='main', packages=[dict(pkg=row) for row in rows])
+            with patch.object(sources, 'get', return_value=json.dumps(data).encode()), self.assertRaises(ValueError):
+                sources.advisories('apk', ['busybox'])
+        current = dict(version='1.37.0-r33', packages=['busybox'], ecosystem='apk')
+        observed = dict(version=release, available=True, packages=['busybox'])
+        self.assertEqual(sources.assess('busybox', current, observed, {('busybox', release): []})[
+            'classification'], 'unclassified')
 
     def test_noble_notice_must_match_source_and_version(self):
         item = {'name': 'shadow', 'is_source': True, 'version': '1:4.13+dfsg1-4ubuntu3.4'}

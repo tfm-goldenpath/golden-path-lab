@@ -94,23 +94,17 @@ def check_apk():
     # The real build still downloads and authenticates the payloads.
     versions = (ENGINE / 'implementation/versions.env').read_text()
     base, = re.findall(r'^SERVICE_NODE_IMAGE=(node:[0-9.]+-alpine3\.23@sha256:[a-f0-9]{64})$', versions, re.M)
-    script = '''[ "$(apk --print-arch)" = x86_64 ] || exit 81
-repo=https://dl-cdn.alpinelinux.org/alpine/v3.23
-[ "$(cat /etc/apk/repositories)" = "$repo/main
-$repo/community" ] || exit 82
-exec apk add --timeout 20 --no-cache --simulate --upgrade "$@"'''
-    args = ['docker', 'run', '--rm', '--quiet', '--platform', 'linux/amd64', '--read-only', '--cap-drop=ALL',
-            '--security-opt=no-new-privileges', '--cpus=1', '--memory=256m', '--entrypoint', '/bin/sh',
-            base, '-ec', script, 'apk-check', *(f'{name}={v}' for name, v in contract['NODE_APK'].items())]
+    probe = runpy.run_path(str(ENGINE / 'implementation/scripts/dependencies/packages.py'))['apk_resolution_probe']
     try:
-        proc = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              text=True, errors='replace', timeout=150)
-        cause = apk_resolution(proc.returncode, proc.stdout)
+        proc = probe(base, *(f'{name}={v}' for name, v in contract['NODE_APK'].items()))
+        cause = apk_resolution(proc.returncode, proc.stdout + '\n' + proc.stderr)
         detail = f' exit={proc.returncode}'
     except subprocess.TimeoutExpired:
         cause, detail = 'timeout', ''
     except OSError:
         cause, detail = 'launcher', ''
+    except ValueError:
+        cause, detail = 'cleanup', ''
     # No raw Docker or APK messages, paths or environment values in logs.
     level = 'notice' if cause == 'resolved' else 'error'
     print(f'::{level} title=Node APK resolution::Alpine 3.23 x86_64 result={cause}{detail}')

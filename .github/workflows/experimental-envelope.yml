@@ -21,7 +21,7 @@ concurrency:
 jobs:
   scope:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 18
     outputs:
       lanes: ${{ steps.plan.outputs.lanes }}
     steps:
@@ -39,7 +39,49 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           echo "::notice title=Evaluated revision::head=${PR_HEAD:-$GITHUB_SHA} checkout=$GITHUB_SHA tree=$(git rev-parse HEAD^{tree})"
           python3 implementation/tests/unit/test_ci_scope.py
-          python3 implementation/scripts/ci-scope.py "$BASE_SHA" "$GITHUB_SHA" --pr-head "$PR_HEAD" --envelope "$PROFILE" >> "$GITHUB_OUTPUT"
+          python3 implementation/scripts/ci-scope.py "$BASE_SHA" "$GITHUB_SHA" --pr-head "$PR_HEAD" --envelope "$PROFILE" --dependencies >> "$GITHUB_OUTPUT"
+      - name: Resolve signed inputs for every selected deployment
+        if: steps.plan.outputs.resolve != 'none'
+        env:
+          FAMILY: ${{ steps.plan.outputs.resolve }}
+        run: |
+          set -euo pipefail
+          df -h . /tmp
+          df -i . /tmp
+          docker system df
+          python3 -B implementation/scripts/dependencies/maintenance.py verify --family "$FAMILY"
+          echo "::notice title=Package resolution::Verified $FAMILY at $GITHUB_SHA"
+      - name: Check that the signed input probes retired
+        if: always() && steps.plan.outputs.resolve != 'none'
+        run: |
+          set -euo pipefail
+          retained=$(docker ps -aq --filter label=gp.dependency-check)
+          test -z "$retained"
+      - name: Read pinned Node for migration tests
+        id: versions
+        if: steps.plan.outputs.migrations != 'none'
+        run: |
+          source implementation/versions.env
+          echo "node=$NODE_VERSION" >> "$GITHUB_OUTPUT"
+      - name: Prepare migration checks
+        if: steps.plan.outputs.migrations != 'none'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: ${{ steps.versions.outputs.node }}
+          package-manager-cache: false
+      - name: Install locked schema validators imported by the consumer tests
+        if: steps.plan.outputs.migrations != 'none'
+        run: npm ci --prefix implementation/tooling --ignore-scripts --no-audit --no-fund
+      - name: Verify the Node consumer rejects stale packages and accepts a coordinated migration
+        if: steps.plan.outputs.migrations == 'all' || steps.plan.outputs.migrations == 'apk'
+        run: |
+          set -euo pipefail
+          node --test --test-reporter=tap --test-name-pattern='^fixed and independent Node builds share signed Alpine pins' implementation/tests/unit/consumer-template.test.mjs | tee /dev/stderr | grep -Fx '# pass 1'
+      - name: Verify the Java consumer rejects stale packages and accepts a coordinated migration
+        if: steps.plan.outputs.migrations == 'all' || steps.plan.outputs.migrations == 'deb'
+        run: |
+          set -euo pipefail
+          node --test --test-reporter=tap --test-name-pattern='^Java consumer must commit the refreshed Dockerfile' implementation/tests/unit/java-consumer.test.mjs | tee /dev/stderr | grep -Fx '# pass 1'
 
   selection:
     needs: scope

@@ -4,7 +4,7 @@
 
 ### CURRENT
 
-[M2.7 owner acceptance](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710) covers stack #115 at `f22a64d`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) passed on the reviewed #114 tree. M2.7.1 starts with a read-only dependency inventory, signed package checks and migration guidance.
+[M2.7 owner acceptance](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710) covers stack #115 at `f22a64d`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) passed on the reviewed #114 tree. M2.7.1 adds inventory, signed package checks, read-only detection and simulated updates. Validate resolution before delivery, consumer migrations, installed versions, digest-bound SBOM and OS scan coverage, admission and cleanup on the reviewed heads.
 
 ### BLOCKED
 

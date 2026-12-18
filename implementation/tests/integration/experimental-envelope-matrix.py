@@ -355,6 +355,10 @@ class Matrix:
         versions = {row['name']: row['version'] for row in installed}
         if len(installed) != len(expected) or versions != expected:
             raise ValueError('Unexpected installed APK versions')
+        report = self.file('vulnerabilities.json')
+        if (report['Metadata']['Reference'] != self.image
+                or not any(r.get('Type') == 'alpine' for r in report['Results'])):
+            raise ValueError('Missing Alpine scan for deployed image')
         return versions
 
     def java_runtime(self):
