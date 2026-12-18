@@ -69,6 +69,9 @@ jobs:
         with:
           node-version: ${{ steps.versions.outputs.node }}
           package-manager-cache: false
+      - name: Install locked schema validators imported by the consumer tests
+        if: steps.plan.outputs.migrations != 'none'
+        run: npm ci --prefix implementation/tooling --ignore-scripts --no-audit --no-fund
       - name: Verify the Node consumer rejects stale packages and accepts a coordinated migration
         if: steps.plan.outputs.migrations == 'all' || steps.plan.outputs.migrations == 'apk'
         run: |
