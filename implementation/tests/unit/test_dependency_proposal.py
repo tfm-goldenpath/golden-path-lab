@@ -1,15 +1,20 @@
 """Synthetic publication and GitHub REST fixtures. No token, checkout or network."""
 import copy
-from datetime import datetime, timedelta
+from itertools import combinations
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts/dependencies'))
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'implementation/scripts/dependencies'))
 from proposal import Simulation, plan
-from inventory import inventory, JAVA
-from updates import paths, render
+from inventory import DEB, inventory, JAVA, SOURCES
+from updates import GUIDES, JAVA_TEST, paths, render, render_many
+sys.path.pop(0)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_dependency_fixtures import advance, next_ubuntu_snapshot
 sys.path.pop(0)
 
 
@@ -24,45 +29,80 @@ def fixture():
     return ['busybox', old, new, files, finding]
 
 
-def shadow_update(day):
-    """Same signed payloads and notice, from different snapshots of the same suite."""
-    root = Path(__file__).resolve().parents[3]
-    current = inventory(root)['families']['shadow']
-    fmt = '%Y%m%dT%H%M%SZ'
-    snapshot = (datetime.strptime(current['snapshot'], fmt) + timedelta(days=day)).strftime(fmt)
-    series, _, revision = current['version'].rpartition('.')
-    candidate = dict(current, version=f'{series}.{int(revision)+1}', snapshot=snapshot,
-                     hashes={'login': 'c'*64, 'passwd': 'd'*64})
+def ubuntu_change(current, snapshot, steps=1):
     finding = dict(classification='security', advisories=[
         dict(id='USN-9867-1', url='https://ubuntu.com/security/notices/USN-9867-1')],
-        source=f'https://snapshot.ubuntu.com/ubuntu/{snapshot}/')
-    return ['shadow', current, candidate, render(root, 'shadow', candidate), finding]
+        source=f'https://snapshot.ubuntu.com/ubuntu/{snapshot}/', checkedSnapshot=snapshot)
+    return current, advance(current, snapshot, steps), finding
+
+
+def shadow_update(day):
+    """Same signed payloads and notice, from different snapshots of the same suite."""
+    pins = inventory(ROOT)['families']
+    current, candidate, finding = ubuntu_change(pins['shadow'], next_ubuntu_snapshot(pins, day))
+    return ['shadow', current, candidate, render(ROOT, 'shadow', candidate), finding]
+
+
+def render_batch(root, batch):
+    return render_many(root, {name: candidate for name, (_, candidate, _) in batch.items()})
 
 
 class ProposalTests(unittest.TestCase):
     def test_batch_dedup_never_overwrites_a_sibling_on_a_partial_rescan(self):
-        from updates import render_many
-        root = Path(__file__).resolve().parents[3]
-        pins = inventory(root)['families']
+        original = inventory(ROOT)
+        pins = original['families']
+        snapshot = next_ubuntu_snapshot(pins, days=3)
+        for size in range(len(DEB) + 1):
+            for selected in combinations(DEB, size):
+                with self.subTest(previous=selected), tempfile.TemporaryDirectory() as work:
+                    root = Path(work).resolve()
+                    for path in set(SOURCES).union(*(paths(name) for name in DEB)):
+                        (root / path).parent.mkdir(parents=True, exist_ok=True)
+                        (root / path).write_bytes((ROOT / path).read_bytes())
+                    changed = {name: advance(pins[name], snapshot) for name in selected}
+                    if changed:
+                        for path, content in render_many(root, changed).items():
+                            (root / path).write_text(content)
+                    projected = inventory(root)
+                    self.assertEqual(projected, dict(original, families=pins | changed))
+                    self._check_next_proposal(root, projected['families'])
+
+    def _check_next_proposal(self, root, pins):
         registry = Simulation()
         for day in (1, 2):
-            date = shadow_update(day)[2]['snapshot']
-            batch = {}
-            for name in ('apt', 'glibc', 'shadow'):
-                old = pins[name]
-                base, _, rev = old['version'].rpartition('.')
-                new = dict(old, version=f'{base}.{int(rev)+1}', snapshot=date,
-                           hashes={k: chr(97+i)*64 for i, k in enumerate(old['packages'])})
-                batch[name] = (old, new, dict(shadow_update(day)[4], checkedSnapshot=date))
-            files = render_many(root, {k: v[1] for k, v in batch.items()})
+            date = next_ubuntu_snapshot(pins, day)
+            self.assertEqual(date, next_ubuntu_snapshot(dict(reversed(pins.items())), day))
+            self.assertGreater(date, max(pins[name]['snapshot'] for name in DEB))
+            batch = {name: ubuntu_change(pins[name], date) for name in DEB}
+            files = render_batch(root, batch)
+            for name, (_, candidate, _) in batch.items():
+                self.assertIn(f'{name}_snapshot={date}', files[JAVA])
+                self.assertIn(f"['{name}','{date}','", files[JAVA_TEST])
+                for guide in GUIDES:
+                    self.assertIn(f'| {name} | `{date}` |', files[guide])
+                self.assertIn(candidate['version'], files[JAVA_TEST])
             proposal = registry.preview_many(batch, files)
+            reverse = dict(reversed(batch.items()))
+            self.assertEqual(files, render_batch(root, reverse))
+            self.assertEqual(proposal, registry.preview_many(reverse, files))
             published = registry.publish_many(proposal, batch, files, authorized=True)
             self.assertEqual(published['action'], 'create' if day == 1 else 'unchanged')
             self.assertEqual(published['number'], 1)
-        batch.pop('shadow')
-        files = render_many(root, {k: v[1] for k, v in batch.items()})
-        self.assertEqual(registry.preview_many(batch, files)['action'], 'blocked')
+
+        batch['apt'] = ubuntu_change(pins['apt'], date, steps=2)
+        files = render_batch(root, batch)
+        update = registry.preview_many(batch, files)
+        self.assertEqual(update['action'], 'update')
+        self.assertEqual(registry.publish_many(update, batch, files, authorized=True)['number'], 1)
+        self.assertEqual(registry.preview_many(batch, files)['action'], 'unchanged')
+        subset = {name: batch[name] for name in ('apt', 'glibc')}
+        partial = registry.preview_many(subset, render_batch(root, subset))
+        self.assertEqual((partial['action'], partial['reason']), ('blocked', 'changed-proposal-scope'))
         self.assertEqual(len(registry.pulls), 1)
+        for path, content in files.items():
+            (root / path).write_text(content)
+        expected = {name: candidate for name, (_, candidate, _) in batch.items()}
+        self.assertEqual(inventory(root)['families'], pins | expected)
 
     def test_unknown_publication_record_cannot_claim_equivalence(self):
         args = fixture()

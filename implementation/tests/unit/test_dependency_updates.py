@@ -1,8 +1,5 @@
 """Synthetic update proposals projected into a temporary copy of the real contracts."""
-from datetime import datetime, timedelta
-from hashlib import sha256
 from pathlib import Path
-import re
 import shutil
 import sys
 import tempfile
@@ -14,6 +11,9 @@ import updates
 from updates import paths, render
 from inventory import SOURCES, inventory
 sys.path.pop(0)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_dependency_fixtures import advance, next_ubuntu_snapshot
+sys.path.pop(0)
 
 
 NODE_TEST = 'implementation/tests/unit/consumer-template.test.mjs'
@@ -22,17 +22,6 @@ JAVA = 'templates/java-http/service/Dockerfile'
 OBS = 'implementation/tests/policies/test_experimental_envelope_observations.py'
 MATRIX = 'implementation/tests/policies/test_experimental_envelope_matrix.py'
 GUIDES = [f'docs/{lang}/java-consumer-quickstart.md' for lang in ('EN', 'ES')]
-
-
-def advance(old):
-    version = re.sub(r'[0-9]+$', lambda m: str(int(m[0]) + 1), old['version'])
-    result = dict(old, version=version)
-    if old['ecosystem'] == 'deb':
-        fmt = '%Y%m%dT%H%M%SZ'
-        date = datetime.strptime(old['snapshot'], fmt) + timedelta(days=1)
-        result.update(snapshot=date.strftime(fmt),
-                      hashes={p: sha256((p + version).encode()).hexdigest() for p in old['packages']})
-    return result
 
 
 class UpdateTests(unittest.TestCase):
@@ -51,7 +40,7 @@ class UpdateTests(unittest.TestCase):
                 with self.subTest(family=family, iteration=iteration):
                     before = inventory(self.root)
                     current = before['families'][family]
-                    new = advance(current)
+                    new = advance(current, next_ubuntu_snapshot(before['families']))
                     content = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
                     changes = render(self.root, family, new)
                     self.assertEqual(changes, render(self.root, family, new))
@@ -78,7 +67,7 @@ class UpdateTests(unittest.TestCase):
 
     def test_malformed_stale_or_partial_proposals_cannot_render(self):
         current = inventory(self.root)['families']
-        shadow = advance(current['shadow'])
+        shadow = advance(current['shadow'], next_ubuntu_snapshot(current))
         busybox = advance(current['busybox'])
         for family, candidate in [
             ('unknown', busybox), ([], busybox), ('openssl', busybox), ('apt', {}), ('busybox', current['busybox']),
@@ -103,12 +92,8 @@ class UpdateTests(unittest.TestCase):
             with self.subTest(families=names):
                 for _ in range(2):
                     before = inventory(self.root)
-                    candidates = {name: advance(before['families'][name]) for name in names}
-                    # Several sources can use the same release snapshot on consecutive scans.
-                    if 'shadow' in candidates:
-                        for item in candidates.values():
-                            if item['ecosystem'] == 'deb':
-                                item['snapshot'] = candidates['shadow']['snapshot']
+                    snapshot = next_ubuntu_snapshot(before['families'])
+                    candidates = {name: advance(before['families'][name], snapshot) for name in names}
                     changes = updates.render_many(self.root, candidates)
                     self.assertEqual(changes.keys(), set().union(*(paths(name) for name in names)))
                     self.assertEqual(changes, updates.render_many(self.root, dict(reversed(candidates.items()))))
