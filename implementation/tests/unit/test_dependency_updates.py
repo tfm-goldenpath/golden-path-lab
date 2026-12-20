@@ -10,6 +10,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'implementation/scripts/dependencies'))
+import updates
 from updates import paths, render
 from inventory import SOURCES, inventory
 sys.path.pop(0)
@@ -95,6 +96,47 @@ class UpdateTests(unittest.TestCase):
         ]:
             with self.subTest(family=family, candidate=candidate), self.assertRaises(ValueError):
                 render(self.root, family, candidate)
+
+    def test_simultaneous_updates_preserve_all_edits_in_shared_files(self):
+        for names in (('busybox', 'openssl'), ('apt', 'glibc', 'shadow'),
+                      ('busybox', 'openssl', 'apt', 'glibc', 'shadow')):
+            with self.subTest(families=names):
+                for _ in range(2):
+                    before = inventory(self.root)
+                    candidates = {name: advance(before['families'][name]) for name in names}
+                    # Several sources can use the same release snapshot on consecutive scans.
+                    if 'shadow' in candidates:
+                        for item in candidates.values():
+                            if item['ecosystem'] == 'deb':
+                                item['snapshot'] = candidates['shadow']['snapshot']
+                    changes = updates.render_many(self.root, candidates)
+                    self.assertEqual(changes.keys(), set().union(*(paths(name) for name in names)))
+                    self.assertEqual(changes, updates.render_many(self.root, dict(reversed(candidates.items()))))
+                    self.assertEqual(inventory(self.root), before)
+                    for name, item in candidates.items():
+                        self.assertIn(item['version'], changes[MATRIX])
+                        if item['ecosystem'] == 'apk':
+                            self.assertIn(item['version'], changes[NODE_TEST])
+                            self.assertIn(item['version'], changes[OBS])
+                        else:
+                            self.assertIn(item['version'], changes[JAVA_TEST])
+                            self.assertIn(item['snapshot'], changes[OBS])
+                    for path, content in changes.items():
+                        (self.root / path).write_text(content)
+                    self.assertEqual(inventory(self.root), dict(before, families=before['families'] | candidates))
+
+    def test_invalid_member_or_ambiguous_edit_rejects_entire_batch(self):
+        current = inventory(self.root)['families']
+        good = advance(current['busybox'])
+        for candidates in (None, {}, {'busybox': good, 'unknown': good},
+                           {'busybox': good, 'openssl': current['openssl']}):
+            with self.subTest(candidates=candidates), self.assertRaises(ValueError):
+                updates.render_many(self.root, candidates)
+        path = self.root / MATRIX
+        path.write_text(path.read_text() + "\n'libssl3': '" + current['openssl']['version'] + "'\n")
+        with self.assertRaisesRegex(ValueError, 'ambiguous'):
+            updates.render_many(self.root, {'busybox': good, 'openssl': advance(current['openssl'])})
+        self.assertEqual(inventory(self.root)['families'], current)
 
     def test_drift_duplicate_and_symlink_in_edit_targets_are_rejected(self):
         candidate = advance(inventory(self.root)['families']['busybox'])

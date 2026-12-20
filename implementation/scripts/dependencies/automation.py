@@ -8,9 +8,9 @@ import sys
 
 from inventory import read_source
 from maintenance import ROOT, FAMILIES, inventory, scan
-from proposal import REPOSITORY, Simulation, plan
+from proposal import REPOSITORY, Simulation, plan_many
 from sources import get
-from updates import render
+from updates import render_many
 
 
 def open_pulls():
@@ -27,33 +27,40 @@ def open_pulls():
 
 
 def preview(report, *, diff=False):
-    existing = None
-    results = {}
-    for family, observation in report['families'].items():
+    """Treat overlapping files as one transaction, including across ecosystems."""
+    results, changes = {}, {}
+    for family, observation in sorted(report['families'].items()):
         kind = observation['classification']
-        if kind in ('current', 'unclassified'):
+        if observation.get('unattributedFixes'):
+            results[family] = dict(action='unclassified', **observation)
+        elif kind in ('current', 'pending', 'unclassified'):
             results[family] = dict(action=kind, **observation)
-            continue
-        candidate = observation['candidate']
-        files = render(ROOT, family, candidate)
-        args = family, observation['current'], candidate, files, observation
-        if existing is None:
-            existing = open_pulls()
-        proposal = plan(*args, existing)
-        results[family] = proposal
-        if proposal['action'] == 'blocked':
-            continue
-        # The synthetic registry has no access to tokens, Git, files or the network.
-        simulation = Simulation()
-        first = simulation.publish(proposal, *args, authorized=True)
-        if first['action'] != 'create' or simulation.preview(*args)['action'] != 'unchanged':
-            raise ValueError('inconsistent simulation')
-        proposal['repeat'] = 'unchanged'
-        if diff:
-            proposal['patch'] = ''.join(
-                line for path, content in files.items()
-                for line in unified_diff(read_source(ROOT, path).decode().splitlines(True),
-                                         content.splitlines(True), 'a/' + path, 'b/' + path))
+        else:
+            changes[family] = (observation['current'], observation['candidate'], observation)
+    if not changes:
+        return results
+    if any(v['action'] == 'unclassified' for v in results.values()):
+        for family in changes:
+            results[family] = dict(action='blocked', reason='unclassified-peer', **changes[family][2])
+        return results
+    files = render_many(ROOT, {name: data[1] for name, data in changes.items()})
+    proposal = plan_many(changes, files, open_pulls())
+    results[proposal['family']] = proposal
+    if proposal['action'] == 'blocked':
+        return results
+    # A single synthetic registry exercises publication and a repeated scan
+    # of the whole transaction. It has no token, filesystem or GitHub writer.
+    simulation = Simulation()
+    first = simulation.publish_many(proposal, changes, files, authorized=True)
+    again = simulation.preview_many(changes, files)
+    if first['action'] != 'create' or again['action'] != 'unchanged' or first['number'] != again['number']:
+        raise ValueError('inconsistent simulation')
+    proposal['repeat'] = 'unchanged'
+    if diff:
+        proposal['patch'] = ''.join(
+            line for path, content in files.items()
+            for line in unified_diff(read_source(ROOT, path).decode().splitlines(True),
+                                     content.splitlines(True), 'a/' + path, 'b/' + path))
     return results
 
 
@@ -65,14 +72,22 @@ def main():
     actions = os.environ.get('GITHUB_ACTIONS') == 'true'
     phase = 'discovery'
     try:
-        report = scan(inventory(ROOT), args.family, simulate=True)
+        inv = inventory(ROOT)
+        # A family filter cannot hide another withdrawn pin in the same recipe.
+        scope = inv['families'].get(args.family, {}).get('ecosystem', args.family)
+        report = scan(inv, scope, simulate=True)
         phase = 'proposal'
         results = preview(report, diff=args.diff)
-        print(json.dumps(dict(mode='simulation', images=report['images'], proposals=results), sort_keys=True))
+        print(json.dumps(dict(mode='simulation', **report, proposals=results), sort_keys=True))
         if actions:
             for name, result in results.items():
                 print(f"::notice title=Simulation::{name} {result['action']}")
-        return int(any(r['action'] in ('blocked', 'unclassified') for r in results.values()))
+            for name, entry in report['families'].items():
+                if entry.get('pendingAdvisories'):
+                    print(f"::warning title=Pending package::{name} has later security notices awaiting signed packages")
+        return int(any(r['action'] in ('blocked', 'unclassified', 'pending') for r in results.values())
+                   or any(r.get('pendingAdvisories') or r.get('unattributedFixes')
+                          for r in report['families'].values()))
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
         reason = str(exc) if type(exc) is ValueError else ''
         if not re.fullmatch(r'[A-Za-z0-9 .:-]{1,100}', reason):

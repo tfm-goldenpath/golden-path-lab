@@ -1,4 +1,4 @@
-"""Render one package family's coordinated changes without writing the checkout."""
+"""Render coordinated package changes without writing the checkout."""
 from datetime import datetime
 from pathlib import Path
 import re
@@ -118,16 +118,39 @@ def _declarations(family, values):
 
 def render(root: Path, family: str, candidate: dict) -> dict[str, str]:
     """Project a verified package candidate into all active consumers of that pin."""
-    targets = paths(family)
-    current = inventory(root)['families'][family]
-    validate_update(current, candidate)
-    before, after = _declarations(family, current), _declarations(family, candidate)
+    if not isinstance(family, str):
+        raise ValueError('Unknown dependency family')
+    return render_many(root, {family: candidate})
+
+
+def render_many(root: Path, candidates: dict[str, dict]) -> dict[str, str]:
+    """Resolve all edits against one original per path, including shared recipes and tests."""
+    if not isinstance(candidates, dict) or not candidates:
+        raise ValueError('Expected package updates')
+    current = inventory(root)['families']
+    edits = {}
+    for family, candidate in candidates.items():
+        targets = paths(family)
+        validate_update(current[family], candidate)
+        before, after = _declarations(family, current[family]), _declarations(family, candidate)
+        for path in targets:
+            edits.setdefault(path, []).extend(zip(before[path], after[path], strict=True))
+
     result = {}
-    for path in sorted(targets):
+    for path in sorted(edits):
         text = read_source(root, path).decode()
-        for old, new in zip(before[path], after[path], strict=True):
+        replacements = []
+        for old, new in edits[path]:
             if text.count(old) != 1:
                 raise ValueError(f'Missing or ambiguous declaration in {path}')
-            text = text.replace(old, new)
+            start = text.index(old)
+            replacements.append((start, start + len(old), new))
+        # Applying right to left keeps offsets valid and cannot rematch generated fragments.
+        boundary = len(text)
+        for start, end, new in sorted(replacements, reverse=True):
+            if end > boundary:
+                raise ValueError(f'Overlapping declarations in {path}')
+            text = text[:start] + new + text[end:]
+            boundary = start
         result[path] = text
     return result

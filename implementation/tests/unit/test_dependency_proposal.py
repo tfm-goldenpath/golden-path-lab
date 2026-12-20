@@ -1,5 +1,6 @@
 """Synthetic publication and GitHub REST fixtures. No token, checkout or network."""
 import copy
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import sys
@@ -7,7 +8,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts/dependencies'))
 from proposal import Simulation, plan
-from updates import paths
+from inventory import inventory, JAVA
+from updates import paths, render
 sys.path.pop(0)
 
 
@@ -22,7 +24,104 @@ def fixture():
     return ['busybox', old, new, files, finding]
 
 
+def shadow_update(day):
+    """Same signed payloads and notice, from different snapshots of the same suite."""
+    root = Path(__file__).resolve().parents[3]
+    current = inventory(root)['families']['shadow']
+    fmt = '%Y%m%dT%H%M%SZ'
+    snapshot = (datetime.strptime(current['snapshot'], fmt) + timedelta(days=day)).strftime(fmt)
+    series, _, revision = current['version'].rpartition('.')
+    candidate = dict(current, version=f'{series}.{int(revision)+1}', snapshot=snapshot,
+                     hashes={'login': 'c'*64, 'passwd': 'd'*64})
+    finding = dict(classification='security', advisories=[
+        dict(id='USN-9867-1', url='https://ubuntu.com/security/notices/USN-9867-1')],
+        source=f'https://snapshot.ubuntu.com/ubuntu/{snapshot}/')
+    return ['shadow', current, candidate, render(root, 'shadow', candidate), finding]
+
+
 class ProposalTests(unittest.TestCase):
+    def test_batch_dedup_never_overwrites_a_sibling_on_a_partial_rescan(self):
+        from updates import render_many
+        root = Path(__file__).resolve().parents[3]
+        pins = inventory(root)['families']
+        registry = Simulation()
+        for day in (1, 2):
+            date = shadow_update(day)[2]['snapshot']
+            batch = {}
+            for name in ('apt', 'glibc', 'shadow'):
+                old = pins[name]
+                base, _, rev = old['version'].rpartition('.')
+                new = dict(old, version=f'{base}.{int(rev)+1}', snapshot=date,
+                           hashes={k: chr(97+i)*64 for i, k in enumerate(old['packages'])})
+                batch[name] = (old, new, dict(shadow_update(day)[4], checkedSnapshot=date))
+            files = render_many(root, {k: v[1] for k, v in batch.items()})
+            proposal = registry.preview_many(batch, files)
+            published = registry.publish_many(proposal, batch, files, authorized=True)
+            self.assertEqual(published['action'], 'create' if day == 1 else 'unchanged')
+            self.assertEqual(published['number'], 1)
+        batch.pop('shadow')
+        files = render_many(root, {k: v[1] for k, v in batch.items()})
+        self.assertEqual(registry.preview_many(batch, files)['action'], 'blocked')
+        self.assertEqual(len(registry.pulls), 1)
+
+    def test_unknown_publication_record_cannot_claim_equivalence(self):
+        args = fixture()
+        registry = Simulation()
+        created = registry.publish(registry.preview(*args), *args, authorized=True)
+        key, = registry._published
+        for invalid in [created['fingerprint'], {}, dict(created, contentDigest='0'*64)]:
+            with self.subTest(invalid=invalid):
+                registry._published[key] = invalid
+                self.assertEqual(registry.preview(*args)['action'], 'blocked')
+
+    def test_equivalent_daily_snapshots_retain_the_original_reviewed_patch(self):
+        first, later = shadow_update(1), shadow_update(2)
+        self.assertNotEqual(first[3], later[3])
+        registry = Simulation()
+        original = registry.preview(*first)
+        self.assertEqual(registry.publish(original, *first)['reason'], 'missing-authority')
+        self.assertEqual(registry.publish(original, *later, authorized=True)['reason'], 'stale-plan')
+        self.assertFalse(registry.pulls)
+        created = registry.publish(original, *first, authorized=True)
+        before = copy.deepcopy(registry.pulls)
+        repeated = registry.publish(registry.preview(*later), *later, authorized=True)
+        self.assertEqual(repeated['action'], 'unchanged')
+        self.assertEqual(registry.pulls, before)
+        self.assertEqual(repeated['number'], created['number'])
+        self.assertEqual(repeated['body'], created['body'])
+        self.assertIn(first[2]['snapshot'], repeated['body'])
+        self.assertNotIn(later[2]['snapshot'], repeated['body'])
+        fresh = plan(*later, [])
+        self.assertEqual(fresh['fingerprint'], original['fingerprint'])
+        self.assertNotEqual(fresh['contentDigest'], original['contentDigest'])
+        self.assertEqual(repeated['contentDigest'], original['contentDigest'])
+
+    def test_stable_identity_still_detects_changed_payloads_pins_notices_and_edits(self):
+        first, later = shadow_update(1), shadow_update(2)
+        registry = Simulation()
+        first[3][JAVA] += '\n# Unrelated date ' + first[2]['snapshot']
+        registry.publish(registry.preview(*first), *first, authorized=True)
+        later[3][JAVA] += '\n# Unrelated date ' + first[2]['snapshot']
+        self.assertEqual(registry.preview(*later)['action'], 'unchanged')
+        for field in ('payload', 'prior-hash', 'prior-date', 'notices', 'other-content', 'risk'):
+            changed = copy.deepcopy(later)
+            if field == 'payload':
+                changed[2]['hashes']['login'] = 'e'*64
+            elif field == 'prior-hash':
+                changed[1]['hashes']['login'] = 'f'*64
+            elif field == 'prior-date':
+                changed[1]['snapshot'] = first[2]['snapshot']
+            elif field == 'notices':
+                changed[4]['advisories'].append(dict(
+                    id='USN-9877-1', url='https://ubuntu.com/security/notices/USN-9877-1'))
+            elif field == 'other-content':
+                changed[3][JAVA] = changed[3][JAVA].replace(
+                    '# Unrelated date ' + first[2]['snapshot'], '# Unrelated date ' + later[2]['snapshot'])
+            else:
+                changed[4]['classification'] = 'withdrawn'
+            with self.subTest(field=field):
+                self.assertEqual(registry.preview(*changed)['action'], 'update')
+
     def test_single_ready_pr_per_family_includes_scope_risk_and_vendor(self):
         args = fixture()
         pr = plan(*args, [])

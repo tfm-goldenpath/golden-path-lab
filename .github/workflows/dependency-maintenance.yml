@@ -32,18 +32,14 @@ concurrency:
 jobs:
   verify:
     runs-on: ubuntu-24.04
-    timeout-minutes: 14
-    strategy:
-      fail-fast: false
-      matrix:
-        family: ${{ fromJSON(inputs.family == 'apk' && '["apk"]' || inputs.family == 'deb' && '["deb"]' || '["apk","deb"]') }}
+    timeout-minutes: 20
+    env:
+      FAMILY: ${{ inputs.family || 'all' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Check capacity and resolve signed container inputs
-        env:
-          FAMILY: ${{ matrix.family }}
         run: |
           set -euo pipefail
           df -h . /tmp
@@ -54,8 +50,6 @@ jobs:
             echo "::notice::Verified signed $FAMILY inputs at $GITHUB_SHA"
           fi
       - name: Detect updates and simulate a review request
-        env:
-          FAMILY: ${{ matrix.family }}
         run: python3 -B implementation/scripts/dependencies/automation.py --family "$FAMILY"
       - name: Check for retained probes
         if: always()

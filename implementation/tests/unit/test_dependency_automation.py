@@ -20,6 +20,51 @@ def observations():
 
 
 class Automation(unittest.TestCase):
+    @patch.object(auto, 'get', return_value=b'[]')
+    def test_simultaneous_withdrawals_have_one_compatible_patch(self, get):
+        report = observations()
+        current = inventory(ROOT)['families']['openssl']
+        base, _, revision = current['version'].rpartition('-r')
+        target = dict(current, version=f'{base}-r{int(revision)+1}')
+        report['families']['openssl'] = dict(current=current, candidate=target,
+                                             source=APK_SOURCE, classification='withdrawn', advisories=[])
+        results = auto.preview(report, diff=True)
+        self.assertEqual(len([v for v in results.values() if v['action'] == 'create']), 1)
+        plan = results['coordinated']
+        self.assertEqual(plan['families'], ['busybox', 'openssl'])
+        self.assertEqual(plan['repeat'], 'unchanged')
+        self.assertEqual(plan['patch'].count('--- a/'), 6)
+        for family in plan['families']:
+            new = report['families'][family]['candidate']
+            for package in new['packages']:
+                self.assertIn(package + '=' + new['version'], plan['patch'])
+        report['families'] = dict(reversed(list(report['families'].items())))
+        self.assertEqual(results, auto.preview(report, diff=True))
+        get.return_value = b'[{"head":{"ref":"automation/dependencies/busybox"}}]'
+        self.assertEqual(auto.preview(report)['coordinated']['action'], 'blocked')
+        get.reset_mock()
+        report['families']['openssl']['classification'] = 'unclassified'
+        self.assertEqual(auto.preview(report)['busybox']['action'], 'blocked')
+        get.assert_not_called()
+
+    def test_pending_notice_is_visible_and_never_opens_a_pr(self):
+        report = observations()
+        item = report['families']['busybox']
+        item.update(candidate=item['current'], classification='pending', pendingAdvisories=[
+            dict(id='CVE-2026-12345', url='https://security.alpinelinux.org/vuln/CVE-2026-12345',
+                 fixedVersion='1.38.0-r0')])
+        with patch.object(auto, 'get') as get:
+            result = auto.preview(report)['busybox']
+        self.assertEqual(result['action'], 'pending')
+        self.assertEqual(result['pendingAdvisories'], item['pendingAdvisories'])
+        self.assertNotIn('patch', result)
+        get.assert_not_called()
+
+    def test_automation_uses_one_scan_for_overlapping_runtime_files(self):
+        workflow = (ROOT / '.github/workflows/dependency-maintenance.yml').read_text()
+        self.assertNotIn('matrix.family', workflow)
+        self.assertIn("inputs.family || 'all'", workflow)
+
     def test_preview_renders_coordinated_diff_and_exercises_idempotency(self):
         with patch.object(auto, 'get', return_value=b'[]') as get:
             report = auto.preview(observations(), diff=True)
