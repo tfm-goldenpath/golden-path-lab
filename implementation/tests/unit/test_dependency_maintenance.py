@@ -1,5 +1,7 @@
 """Synthetic scan inputs plus the live checkout's local contract."""
+import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = ROOT/'implementation/scripts/dependencies'
 sys.path.insert(0, str(SCRIPTS))
 import maintenance
+import sources
 from inventory import inventory
 
 
@@ -69,6 +72,27 @@ class Maintenance(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'manifest'):
                 maintenance.scan(inventory(ROOT), 'shadow', simulate=True)
             packages.assert_not_called()
+
+    def test_incomplete_feed_blocks_simulation_but_not_availability(self):
+        private = '/private/path?token=SECRET'
+        data = dict(distroversion='v3.23', reponame='main', packages=[
+            dict(pkg=dict(name='openssl', secfixes={}), extra=private)])
+        pin = inventory(ROOT)['families']['busybox']
+        with patch.object(maintenance, 'manifest', return_value='ok'), \
+                patch.object(maintenance, 'discover', return_value={'busybox': dict(pin, available=True)}), \
+                patch.object(sources, 'get', return_value=json.dumps(data).encode()) as get, \
+                patch.dict(os.environ, GITHUB_ACTIONS='true'), \
+                patch.object(sys, 'argv', ['maintenance.py', 'simulate', '--family', 'busybox']), \
+                patch('sys.stdout', new_callable=io.StringIO) as out, patch('sys.stderr', new_callable=io.StringIO) as err:
+            self.assertEqual(maintenance.main(), 2)
+            self.assertEqual(json.loads(err.getvalue()), dict(status='incomplete', phase='discovery',
+                                                             reason='incomplete Alpine package coverage'))
+            self.assertIn('::error', out.getvalue())
+            self.assertNotIn(private, out.getvalue() + err.getvalue())
+            self.assertNotIn('current', out.getvalue())
+            sys.argv[1] = 'verify'
+            self.assertEqual(maintenance.main(), 0)
+            get.assert_called_once()
 
 
 if __name__ == '__main__':

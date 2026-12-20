@@ -61,6 +61,7 @@ def main():
     if args.mode == 'inventory' and args.family != 'all':
         parser.error('inventory covers every declared family')
     report = {'mode': args.mode, 'platform': 'linux/amd64'}
+    phase = 'inventory'
     try:
         inv = inventory(ROOT)
         if args.consumer:
@@ -68,6 +69,7 @@ def main():
         if args.mode == 'inventory':
             report['inventory'] = inv
         else:
+            phase = 'discovery'
             report.update(scan(inv, args.family, simulate=args.mode == 'simulate'))
         print(json.dumps(report, sort_keys=True))
         review = any(item.get('pendingAdvisories') or item.get('unattributedFixes')
@@ -76,12 +78,12 @@ def main():
         return int(review or report.get('consumer', {}).get('status') == 'stale')
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
         # Keep remote responses, credentials and paths out of CI notices.
-        reason = str(exc) if type(exc) is ValueError else 'invalid or inaccessible input'
+        reason = str(exc) if type(exc) is ValueError else ''
+        if not re.fullmatch(r'[A-Za-z0-9 .:-]{1,100}', reason):
+            reason = 'invalid or inaccessible input'
         if os.environ.get('GITHUB_ACTIONS') == 'true':
-            # Only bounded, single-line categories from the adapters are public.
-            safe = reason if re.fullmatch(r'[A-Za-z0-9 .:-]{1,100}', reason) else 'invalid or inaccessible input'
-            print(f'::error title=Dependency verification::{args.family} {safe}')
-        print(json.dumps({'status': 'incomplete', 'reason': reason[:160]}), file=sys.stderr)
+            print(f'::error title=Dependency verification::{args.family} {phase} {reason}')
+        print(json.dumps(dict(status='incomplete', phase=phase, reason=reason)), file=sys.stderr)
         return 2
 
 

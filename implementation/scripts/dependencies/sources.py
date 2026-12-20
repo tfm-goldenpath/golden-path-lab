@@ -79,59 +79,112 @@ def manifest(pin):
     return digest
 
 
+# Presence has been checked for these origins in Alpine 3.23 main. New
+# inventory entries need a separate coverage decision before classification.
+SECDB_ORIGINS = frozenset({'busybox', 'openssl'})
+NOBLE_PAGE = 20
+NOBLE_COVERAGE = 100
+DEB_VERSION = r'(?:[0-9]+:)?[0-9][0-9a-zA-Z.+~-]{0,127}'
+
+
+def _feed(url):
+    def unique(pairs):
+        record = dict(pairs)
+        if len(record) != len(pairs):
+            raise ValueError('duplicate field in advisory metadata')
+        return record
+
+    data = get(url)
+    try:
+        feed = json.loads(data, object_pairs_hook=unique)
+    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        raise ValueError('invalid advisory JSON') from None
+    if not isinstance(feed, dict):
+        raise ValueError('invalid advisory metadata')
+    return feed
+
+
 def _noble_notices():
-    # Canonical caps /notices.json at twenty notices per response.
+    """Check every observable pagination invariant. Canonical has no snapshot token."""
     seen = set()
-    for offset in range(0, 100, 20):
-        url = f'https://ubuntu.com/security/notices.json?release=noble&limit=20&offset={offset}'
-        notices = json.loads(get(url)).get('notices')
-        if (not isinstance(notices, list) or len(notices) > 20 or
-                not any('noble' in n.get('release_packages', {}) for n in notices)):
-            raise ValueError('unknown Ubuntu notices feed')
+    total = None
+    for offset in range(0, NOBLE_COVERAGE, NOBLE_PAGE):
+        page = _feed(f'https://ubuntu.com/security/notices.json?release=noble&limit={NOBLE_PAGE}&offset={offset}')
+        if (any(type(page.get(k)) is not int for k in ('offset', 'limit', 'total_results'))
+                or page['offset'] != offset or page['limit'] != NOBLE_PAGE or page['total_results'] < 0
+                or (total is not None and total != page['total_results'])):
+            raise ValueError('inconsistent Ubuntu notices pagination')
+        total = page['total_results']
+        coverage = min(total, NOBLE_COVERAGE)
+        notices = page.get('notices')
+        if not isinstance(notices, list) or len(notices) != min(NOBLE_PAGE, coverage - offset):
+            raise ValueError('incomplete Ubuntu notices page')
         for notice in notices:
-            if notice['id'] in seen:
-                raise ValueError('inconsistent Ubuntu notices pages')
-            seen.add(notice['id'])
+            code = notice.get('id') if isinstance(notice, dict) else None
+            if (not isinstance(code, str) or not re.fullmatch(r'(?:USN|LSN|SSN)-[0-9]{1,5}-[0-9]{1,2}', code)
+                    or code in seen):
+                raise ValueError('invalid or duplicate Ubuntu notice ID')
+            seen.add(code)
+            releases = notice.get('release_packages')
+            packages = releases.get('noble') if isinstance(releases, dict) else None
+            if not isinstance(packages, list) or not packages:
+                raise ValueError('missing Noble notice packages')
+            for pkg in packages:
+                if (not isinstance(pkg, dict) or type(pkg.get('is_source')) is not bool
+                        or any(not isinstance(pkg.get(k), str) or not pkg[k] or pkg[k] != pkg[k].strip()
+                               for k in ('name', 'version'))):
+                    raise ValueError('invalid Ubuntu notice package')
             yield notice
-        if len(notices) < 20:
+        if len(seen) == coverage:
             return
 
 
+def _alpine_advisories(families):
+    expected = set(families)
+    if not expected or not expected <= SECDB_ORIGINS:
+        raise ValueError('unknown Alpine package coverage')
+    feed = _feed('https://secdb.alpinelinux.org/v3.23/main.json')
+    if (feed.get('distroversion') != 'v3.23' or feed.get('reponame') != 'main'
+            or not isinstance(feed.get('packages'), list)):
+        raise ValueError('unknown Alpine feed')
+    result, seen = {}, set()
+    for row in feed['packages']:
+        pkg = row.get('pkg') if isinstance(row, dict) else None
+        name = pkg.get('name') if isinstance(pkg, dict) else None
+        if not isinstance(name, str) or not name.strip():
+            raise ValueError('invalid Alpine package identity')
+        if name not in expected:
+            continue
+        if name in seen or not isinstance(pkg.get('secfixes'), dict):
+            raise ValueError('inconsistent Alpine package notices')
+        seen.add(name)
+        for version, fixes in pkg['secfixes'].items():
+            if (not version.strip() or not isinstance(fixes, list)
+                    or not all(isinstance(item, str) and item.strip() for item in fixes)):
+                raise ValueError('invalid Alpine advisory list')
+            ids = sorted(set(re.findall(r'\bCVE-\d{4}-\d{4,}\b', ' '.join(fixes))))
+            result[name, version] = [dict(id=c, url='https://security.alpinelinux.org/vuln/' + c) for c in ids]
+    if seen != expected:
+        raise ValueError('incomplete Alpine package coverage')
+    return result
+
+
 def advisories(ecosystem, families):
-    """Index exact vendor fixes separately from the scanner. No inference from counts."""
-    result = {}
+    """Return a vendor index only after the entire bounded scan succeeds."""
     if ecosystem == 'apk':
-        feed = json.loads(get('https://secdb.alpinelinux.org/v3.23/main.json'))
-        if (feed.get('distroversion') != 'v3.23' or feed.get('reponame') != 'main'
-                or not feed.get('packages')):
-            raise ValueError('unknown Alpine feed')
-        seen = set()
-        for row in feed['packages']:
-            pkg = row['pkg']
-            name = pkg['name']
-            if name in families:
-                if name in seen or not isinstance(pkg.get('secfixes'), dict):
-                    raise ValueError('inconsistent Alpine package notices')
-                seen.add(name)
-                for version, fixes in pkg['secfixes'].items():
-                    if not isinstance(fixes, list) or not all(isinstance(item, str) for item in fixes):
-                        raise ValueError('invalid Alpine advisory list')
-                    ids = sorted(set(re.findall(r'\bCVE-\d{4}-\d{4,}\b', ' '.join(fixes))))
-                    result[name, version] = [dict(id=c, url='https://security.alpinelinux.org/vuln/' + c)
-                                             for c in ids]
-    elif ecosystem == 'deb':
-        for notice in _noble_notices():
-            usn = notice['id']
-            if not re.fullmatch(r'USN-\d+-\d+', usn):
-                continue
-            for pkg in notice['release_packages'].get('noble', []):
-                if pkg['name'] in families and type(pkg.get('is_source')) is not bool:
-                    raise ValueError('invalid Ubuntu source identity')
-                if pkg['name'] in families and pkg.get('is_source') is True:
-                    key = (pkg['name'], pkg['version'])
-                    result.setdefault(key, []).append(dict(id=usn, url='https://ubuntu.com/security/notices/' + usn))
-    else:
+        return _alpine_advisories(families)
+    if ecosystem != 'deb':
         raise ValueError('unknown ecosystem')
+    result = {}
+    for notice in _noble_notices():
+        usn = notice['id']
+        for pkg in notice['release_packages']['noble']:
+            if pkg['name'] not in families or not pkg['is_source']:
+                continue
+            if not usn.startswith('USN-') or not re.fullmatch(DEB_VERSION, pkg['version']):
+                raise ValueError('unsupported Ubuntu source advisory')
+            key = (pkg['name'], pkg['version'])
+            result.setdefault(key, []).append(dict(id=usn, url='https://ubuntu.com/security/notices/' + usn))
     return result
 
 
@@ -139,8 +192,7 @@ def _later(ecosystem, version, baseline):
     """Compare only supported package versions. Never guess from string order."""
     if ecosystem == 'apk':
         return apk_version(version) > apk_version(baseline)
-    if ecosystem != 'deb' or any(not re.fullmatch(r'(?:[0-9]+:)?[0-9][0-9a-zA-Z.+~-]{0,127}', v)
-                                 for v in (version, baseline)):
+    if ecosystem != 'deb' or any(not re.fullmatch(DEB_VERSION, v) for v in (version, baseline)):
         raise ValueError('unsupported advisory version')
     try:
         result = subprocess.run(['dpkg', '--compare-versions', version, 'gt', baseline],

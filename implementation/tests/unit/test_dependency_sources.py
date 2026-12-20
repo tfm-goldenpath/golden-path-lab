@@ -10,6 +10,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts/dependenci
 import sources
 
 
+def noble_page(total, offset=0):
+    return dict(total_results=total, offset=offset, limit=20, notices=[
+        dict(id=f'USN-{i}-1', release_packages={'noble': [
+            dict(name='apt', version=f'2.8.4ubuntu0.{i}', is_source=True)]})
+        for i in range(total-offset, max(0, total-offset-20), -1)])
+
+
+def feed(kind, families, *pages):
+    with patch.object(sources, 'get', side_effect=[json.dumps(p).encode() for p in pages]) as get:
+        results = sources.advisories(kind, families)
+    if kind == 'deb':
+        expected = [f'https://ubuntu.com/security/notices.json?release=noble&limit=20&offset={i*20}'
+                    for i in range(len(pages))]
+        if [call.args[0] for call in get.call_args_list] != expected:
+            raise AssertionError('unexpected pagination')
+    return results
+
+
 class TestSources(unittest.TestCase):
     def test_denied_redirect_never_discloses_signed_urls(self):
         url = 'https://ubuntu.com/security/notices.json'
@@ -104,10 +122,11 @@ class TestSources(unittest.TestCase):
 
     def test_noble_notice_must_match_source_and_version(self):
         item = {'name': 'shadow', 'is_source': True, 'version': '1:4.13+dfsg1-4ubuntu3.4'}
-        data = {'notices': [{'id':'USN-9867-1','release_packages':{'noble':[item]}},
-                            {'id':'USN-8888-1','release_packages':{'jammy':[item]}}]}
-        with patch.object(sources, 'get', return_value=json.dumps(data).encode()):
-            notices = sources.advisories('deb', ['shadow'])
+        data = noble_page(2)
+        data['notices'][0].update(id='USN-9867-1', release_packages={'noble': [item]})
+        data['notices'][1]['release_packages']['jammy'] = [item]
+        data['notices'][1]['release_packages']['noble'].append(dict(item, is_source=False))
+        notices = feed('deb', ['shadow'], data)
         self.assertEqual([x['id'] for x in notices['shadow',item['version']]], ['USN-9867-1'])
         self.assertNotIn(('shadow', '1:4.13+dfsg1-4ubuntu3.3'), notices)
 
@@ -125,9 +144,10 @@ class TestSources(unittest.TestCase):
     def test_incomplete_ubuntu_source_identity_cannot_hide_a_later_notice(self):
         for value in ('true', None, 1):
             pkg = dict(name='shadow', is_source=value, version='1:4.13+dfsg1-4ubuntu3.5')
-            data = dict(notices=[dict(id='USN-9999-1', release_packages={'noble': [pkg]})])
-            with patch.object(sources, 'get', return_value=json.dumps(data).encode()), self.assertRaises(ValueError):
-                sources.advisories('deb', ['shadow'])
+            data = noble_page(1)
+            data['notices'][0]['release_packages']['noble'] = [pkg]
+            with self.assertRaises(ValueError):
+                feed('deb', ['shadow'], data)
 
     def test_intermediate_apk_fixes_survive_a_later_revision_and_withdrawal(self):
         old = dict(ecosystem='apk', packages=['busybox'], version='1.37.0-r9')
@@ -179,18 +199,100 @@ class TestSources(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     sources.advisories(kind, ['busybox'])
 
-    def test_noble_notice_pagination_respects_twenty_record_limit(self):
-        def page(url):
-            self.assertIn('release=noble&limit=20&offset=', url)
-            offset = int(url.split('offset=')[1])
-            data = [dict(id=f'USN-{i}-1', release_packages={'noble': [
-                dict(name='apt', version=str(i), is_source=True)]}) for i in range(offset, offset+20)]
-            return json.dumps(dict(notices=data)).encode()
-        with patch.object(sources, 'get', side_effect=page) as get:
-            results = sources.advisories('deb', ['apt'])
-        self.assertIn(('apt', '99'), results)
-        self.assertEqual(len(results), 100)
-        self.assertEqual(get.call_count, 5)
+    def test_noble_coverage_stops_at_total_or_one_hundred(self):
+        for total in (0, 1, 20, 33, 40, 100, 101, 2043):
+            with self.subTest(total=total):
+                coverage = min(total, 100)
+                pages = [noble_page(total, offset) for offset in range(0, max(coverage, 1), 20)]
+                notices = feed('deb', ['apt'], *pages)
+                self.assertEqual([row['id'] for group in notices.values() for row in group],
+                                 [f'USN-{i}-1' for i in range(total, total-coverage, -1)])
+
+    def test_noble_pages_cannot_skip_a_notice_without_duplicates(self):
+        first, shifted = noble_page(101), noble_page(100, 20)
+        self.assertEqual(first['notices'][-1]['id'], 'USN-82-1')
+        self.assertEqual(shifted['notices'][0]['id'], 'USN-80-1')
+        with self.assertRaisesRegex(ValueError, 'pagination'):
+            feed('deb', ['apt'], first, shifted, *(noble_page(100, i) for i in (40, 60, 80)))
+
+    def test_ambiguous_json_or_unrecognized_applicable_notice_is_incomplete(self):
+        for raw in (b'{"notices": [], "offset": 0, "offset": 0, "limit": 20, "total_results": 0}',
+                    b'{"notices":', b'[]'):
+            with patch.object(sources, 'get', return_value=raw), self.assertRaises(ValueError):
+                sources.advisories('deb', ['apt'])
+        page = noble_page(2)
+        for prefix in ('LSN', 'SSN'):
+            page['notices'][0]['id'] = prefix + '-1234-1'
+            pkg = page['notices'][0]['release_packages']['noble'][0]
+            pkg['name'] = 'linux'
+            self.assertEqual(len(feed('deb', ['apt'], page)), 1)
+            pkg['name'] = 'apt'
+            with self.assertRaises(ValueError):
+                feed('deb', ['apt'], page)
+
+    def test_noble_rejects_bad_counts_offsets_types_and_missing_fields(self):
+        page = noble_page(1)
+        for key in page:
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                feed('deb', ['apt'], {k: v for k, v in page.items() if k != key})
+        for fields in (dict(offset=1), dict(offset=False), dict(limit=19), dict(limit=20.0),
+                       dict(total_results=-1), dict(total_results=True), dict(total_results='1'),
+                       dict(total_results=1.0), dict(total_results=101), dict(total_results=0),
+                       dict(notices=[]), dict(notices={}), dict(notices=None)):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                feed('deb', ['apt'], dict(page, **fields))
+
+    def test_noble_rejects_incomplete_or_repeated_later_pages(self):
+        for fields in (dict(offset=0), dict(limit=1), dict(notices=[]),
+                       dict(notices=noble_page(22, 20)['notices'][:1]),
+                       dict(notices=noble_page(22)['notices'][:2])):
+            with self.subTest(fields=fields), self.assertRaises(ValueError):
+                feed('deb', ['apt'], noble_page(22), dict(noble_page(22, 20), **fields))
+
+    def test_malformed_noble_notice_is_not_skipped(self):
+        valid = noble_page(1)['notices'][0]
+        bad = [None, {}, dict(valid, id='invalid'), dict(valid, id=1), dict(valid, release_packages={})]
+        bad.extend(dict(valid, release_packages={'noble': items}) for items in (
+            None, {}, [], [None], [{}], [dict(name='', is_source=True, version='1')],
+            [dict(name='apt ', is_source=True, version='1')], [dict(name='apt', is_source=True)],
+            [dict(name='apt', is_source=True, version=None)],
+            [dict(name='apt', is_source=True, version='bad version')]))
+        for row in bad:
+            page = noble_page(2)
+            page['notices'][-1] = row
+            with self.subTest(row=row), self.assertRaises(ValueError):
+                feed('deb', ['apt'], page)
+
+    def test_alpine_coverage_requires_exactly_the_requested_known_origins(self):
+        old = dict(ecosystem='apk', packages=['busybox'], version='1.37.0-r30')
+        new = dict(old, version='1.37.0-r34', available=True)
+        fixes = {f'1.37.0-r{i}': [f'CVE-2026-10{i}'] for i in range(31, 34)}
+        busy = dict(pkg=dict(name='busybox', secfixes=fixes))
+        ssl = dict(pkg=dict(name='openssl', secfixes={'0': [], '1.1.1l-r0': []}))
+        both = ['openssl', 'busybox']
+        data = dict(distroversion='v3.23', reponame='main', packages=[busy, ssl])
+        result = sources.assess('busybox', old, new, feed('apk', both, data))
+        self.assertEqual((result['classification'], len(result['advisories'])), ('security', 3))
+        for row in (busy, ssl):
+            only = dict(data, packages=[row])
+            self.assertTrue(feed('apk', [row['pkg']['name']], only))
+            for invalid in (only, dict(data, packages=[busy, ssl, row])):
+                with self.subTest(row=row), self.assertRaises(ValueError):
+                    feed('apk', both, invalid)
+        busy['pkg']['secfixes'] = {}
+        self.assertEqual(sources.assess('busybox', old, new, feed('apk', both, data))['classification'],
+                         'functional')
+        busy['pkg']['secfixes'] = {'1.37.0-r32': ['vendor issue only']}
+        self.assertEqual(sources.assess('busybox', old, new, feed('apk', both, data))['classification'],
+                         'unclassified')
+        with self.assertRaises(ValueError):
+            feed('apk', ['future-origin'], data)
+
+    def test_invalid_alpine_package_shape_and_fixes_fail_closed(self):
+        for pkg in (None, {}, dict(name=[]), dict(name='busybox'), dict(name='busybox', secfixes=[]),
+                    dict(name='busybox', secfixes={'': []}), dict(name='busybox', secfixes={'1.37.0-r34': [42]})):
+            with self.subTest(pkg=pkg), self.assertRaises(ValueError):
+                feed('apk', ['busybox'], dict(distroversion='v3.23', reponame='main', packages=[dict(pkg=pkg)]))
 
 
 if __name__ == '__main__':
