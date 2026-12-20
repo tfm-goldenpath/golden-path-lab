@@ -117,7 +117,7 @@ def _run(image, script, *args):
         _retire(owner)
 
 
-def _apk_version(value):
+def apk_version(value):
     match = re.fullmatch(r'([0-9]+)\.([0-9]+)\.([0-9]+)-r([0-9]+)', value)
     if not match:
         raise ValueError('apk: unsupported version')
@@ -155,8 +155,8 @@ def _alpine(image, groups):
         candidates = [versions[name] for name in members]
         if not candidates[0] or any(v != candidates[0] for v in candidates):
             raise ValueError('apk: incomplete source family')
-        version = max(candidates[0], key=_apk_version)
-        if _apk_version(version) < _apk_version(family['version']):
+        version = max(candidates[0], key=apk_version)
+        if apk_version(version) < apk_version(family['version']):
             raise ValueError('apk: downgrade')
         results[origin] = dict(available=family['version'] in candidates[0], version=version, packages=members)
         constraints.extend(f'{name}={version}' for name in members)

@@ -1,6 +1,6 @@
 """Read the pinned Linux AMD64 inventory, verify availability or simulate changes."""
 import argparse
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -29,7 +29,7 @@ def scan(inv, family, *, simulate):
             result['images'][role] = manifest(inv['images'][role])
         date = None
         if simulate and ecosystem == 'deb':
-            date = (datetime.now(timezone.utc) - timedelta(days=1)).strftime('%Y%m%dT000000Z')
+            date = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
         rows = discover(dict(inv, families=groups), ecosystem, snapshot=date)
         if rows.keys() != groups.keys():
             raise ValueError('incomplete package discovery')
@@ -37,6 +37,10 @@ def scan(inv, family, *, simulate):
         for name, current in groups.items():
             observation = rows[name]
             finding = assess(name, current, observation, notices)
+            if date:
+                # This is the authenticated query cutoff, distinct from the pin
+                # retained when the fresh index still has identical payloads.
+                finding['checkedSnapshot'] = max(current['snapshot'], date)
             if not simulate and not observation['available']:
                 raise ValueError(f'{name}: withdrawn pin')
             candidate = {k: v for k, v in observation.items() if k != 'available'}
@@ -64,7 +68,10 @@ def main():
         else:
             report.update(scan(inv, args.family, simulate=args.mode == 'simulate'))
         print(json.dumps(report, sort_keys=True))
-        return 1 if report.get('consumer', {}).get('status') == 'stale' else 0
+        review = any(item.get('pendingAdvisories') or item.get('unattributedFixes')
+                     or item.get('classification') == 'unclassified'
+                     for item in report.get('families', {}).values())
+        return int(review or report.get('consumer', {}).get('status') == 'stale')
     except (ValueError, KeyError, TypeError, AttributeError, OSError) as exc:
         # Keep remote responses, credentials and paths out of CI notices.
         reason = str(exc) if type(exc) is ValueError else 'invalid or inaccessible input'

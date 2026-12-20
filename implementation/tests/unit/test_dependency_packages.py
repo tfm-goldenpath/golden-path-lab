@@ -105,6 +105,11 @@ class Packages(unittest.TestCase):
         self.assertIn('busybox=1.37.0-r33', run.call_args_list[1].args)
         self.assertIn('busybox=1.37.0-r34', run.call_args_list[2].args)
 
+    def test_fresh_snapshot_cannot_change_bytes_at_the_same_version(self):
+        with patch.object(packages, '_run', side_effect=[deb_rows(), deb_rows(digest='b'*64)]), \
+                self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+            packages.discover(inventory(), 'deb', snapshot=LATER)
+
     def test_present_pins_use_dated_ubuntu_hashes_then_new_signed_snapshot(self):
         with patch.object(packages, '_run', side_effect=[deb_rows(), deb_rows(NEW, '4'*64)]) as run:
             result = packages.discover(inventory(), 'deb', snapshot=LATER)['shadow']

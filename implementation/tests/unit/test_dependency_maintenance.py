@@ -35,6 +35,24 @@ class Maintenance(unittest.TestCase):
             self.assertEqual(result['families']['busybox']['candidate']['version'], version)
             self.assertEqual(inv['families']['busybox']['version'], '1.37.0-r33')
 
+    def test_probe_uses_scan_time_and_never_promotes_a_notice_without_signed_hashes(self):
+        from datetime import datetime, timezone
+        clock = datetime(2026, 12, 20, 15, 16, 17, tzinfo=timezone.utc)
+        inv = inventory(ROOT)
+        pinned = inv['families']['shadow']
+        fixed = pinned['version'] + '1'
+        usn = dict(id='USN-9999-1', url='https://ubuntu.com/security/notices/USN-9999-1')
+        with patch.object(maintenance, 'datetime') as dt, patch.object(maintenance, 'manifest', return_value='ok'), \
+                patch.object(maintenance, 'discover', return_value={'shadow': dict(pinned, available=True)}) as query, \
+                patch.object(maintenance, 'advisories', return_value={('shadow', fixed): [usn]}):
+            dt.now.return_value = clock
+            result = maintenance.scan(inv, 'shadow', simulate=True)['families']['shadow']
+            self.assertEqual(query.call_args.kwargs['snapshot'], '20261220T151617Z')
+            self.assertEqual(result['checkedSnapshot'], '20261220T151617Z')
+            self.assertEqual(result['candidate'], pinned)
+            self.assertEqual(result['classification'], 'pending')
+            self.assertEqual(result['pendingAdvisories'][0]['id'], usn['id'])
+
     def test_missing_source_is_incomplete(self):
         with patch.object(maintenance, 'manifest', side_effect=ValueError('bad manifest')), \
              patch.object(maintenance, 'discover') as packages:
