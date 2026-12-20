@@ -28,7 +28,8 @@ class ScopeTests(unittest.TestCase):
         from unittest.mock import patch
         with patch.object(sys, 'path', [str(script.parent / 'dependencies'), *sys.path]):
             from updates import APK, DEB, paths
-        for families, expected in ((APK, 'apk'), (DEB, 'deb'), (APK | DEB, 'all')):
+        for families, expected in ((APK, 'apk'), (('apt',), 'deb'), (('glibc',), 'deb'),
+                                   (('apt', 'glibc'), 'deb'), (DEB, 'deb'), (APK | DEB, 'all')):
             with self.subTest(families=list(families)):
                 changed = sorted(set().union(*(paths(name) for name in families)))
                 jobs = scope.envelope_jobs(changed)

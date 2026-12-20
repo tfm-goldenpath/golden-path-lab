@@ -12,9 +12,10 @@ Technical M2, M3 and GP-RC1 need supported independent admission and exact selec
 
 ### NEXT
 
-1. Review the [M2.7.1 maintenance stack](../docs/EN/maintainers/cloud-execution-plan.md#m271) together before merging. Check one combined patch, intermediate fixes, pending vendor notices and repeat scans over equivalent Ubuntu snapshots. Keep publication simulated until a separate owner decision on GitHub App access. Evaluate `chore/dependabot-coverage-expansion` independently with one updater per input.
+1. Review the [M2.7.1 maintenance stack](../docs/EN/maintainers/cloud-execution-plan.md#m271) together before merging. Check rejection of incomplete feeds, intermediate and pending notices, equivalent snapshots and the eight combinations of independent Ubuntu updates. Keep publication simulated.
 2. Keep [D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) PROPOSED / PENDING_OWNER_APPROVAL. The fixed matrix remains PARTIAL. F13 pre-issuance admission remains NOT_EXECUTED. Prefer option 2 for GP-RC1 and option 4 while support is missing.
 3. Reopen M2.8 on `spike/supported-admission-revalidation` only for a maintained release with a supported patched Kubernetes combination and a credible path to exact selection. Follow the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27) through M2 closure, M3, GP-RC1 and distribution.
+4. Evaluate `chore/dependabot-coverage-expansion` independently with one updater per input. Plan maintenance governance and historical advisory coverage separately. Before enabling publication, obtain owner approval for the writer's identity, GitHub App authentication and minimum permissions.
 
 ### POST_RC1
 
