@@ -22,6 +22,41 @@ def observations():
 
 
 class Automation(unittest.TestCase):
+    def test_incomplete_vendor_scan_never_builds_a_partial_proposal(self):
+        import maintenance
+        import sources
+
+        def signed(inv, ecosystem, *, snapshot):
+            rows = {name: dict(pin, available=True) for name, pin in inv['families'].items()}
+            if ecosystem == 'apk':
+                pin = rows['busybox']
+                base, _, revision = pin['version'].rpartition('-r')
+                pin.update(available=False, version=f'{base}-r{int(revision)+1}')
+            return rows
+
+        alpine = dict(distroversion='v3.23', reponame='main', packages=[
+            dict(pkg=dict(name=name, secfixes={})) for name in ('openssl', 'busybox')])
+        truncated = dict(offset=0, limit=20, total_results=101, notices=[
+            dict(id='USN-101-1', release_packages={'noble': [dict(name='curl', is_source=True, version='1')]})])
+        for family, pages, reason in (
+                ('busybox', [dict(alpine, packages=alpine['packages'][:1])], 'incomplete Alpine package coverage'),
+                ('all', [alpine, truncated], 'incomplete Ubuntu notices page')):
+            pages[-1]['private'] = '/private/path?token=SECRET'
+            with self.subTest(family=family), patch.object(maintenance, 'manifest', return_value='ok'), \
+                    patch.object(maintenance, 'discover', side_effect=signed), \
+                    patch.object(sources, 'get', side_effect=[json.dumps(p).encode() for p in pages]) as get, \
+                    patch.object(auto, 'open_pulls', return_value=[]) as listing, \
+                    patch.object(auto, 'preview', wraps=auto.preview) as preview, \
+                    patch.dict(os.environ, GITHUB_ACTIONS='true'), \
+                    patch.object(sys, 'argv', ['automation.py', '--family', family, '--diff']), \
+                    patch('sys.stdout', new_callable=io.StringIO) as out, patch('sys.stderr', new_callable=io.StringIO) as err:
+                self.assertEqual(auto.main(), 2)
+                self.assertEqual(get.call_count, len(pages))
+                self.assertEqual(json.loads(err.getvalue()), dict(status='incomplete', phase='discovery', reason=reason))
+                self.assertEqual(out.getvalue(), f'::error title=Simulation::{family} discovery {reason}\n')
+                preview.assert_not_called()
+                listing.assert_not_called()
+
     def test_action_distinguishes_the_signed_pin_from_the_later_notice(self):
         shadow = inventory(ROOT)['families']['shadow']
         pending = dict(id='USN-9999-1', fixedVersion=shadow['version'] + '1')
