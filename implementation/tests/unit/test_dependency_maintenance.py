@@ -40,6 +40,7 @@ class Maintenance(unittest.TestCase):
         clock = datetime(2026, 12, 20, 15, 16, 17, tzinfo=timezone.utc)
         inv = inventory(ROOT)
         pinned = inv['families']['shadow']
+        pinned['snapshot'] = '20261217T100000Z'
         fixed = pinned['version'] + '1'
         usn = dict(id='USN-9999-1', url='https://ubuntu.com/security/notices/USN-9999-1')
         with patch.object(maintenance, 'datetime') as dt, patch.object(maintenance, 'manifest', return_value='ok'), \
@@ -52,6 +53,15 @@ class Maintenance(unittest.TestCase):
             self.assertEqual(result['candidate'], pinned)
             self.assertEqual(result['classification'], 'pending')
             self.assertEqual(result['pendingAdvisories'][0]['id'], usn['id'])
+
+    def test_future_pin_cannot_be_reported_as_an_authenticated_cutoff(self):
+        inv = inventory(ROOT)
+        pinned = inv['families']['shadow']
+        pinned['snapshot'] = '29991231T235959Z'
+        with patch.object(maintenance, 'manifest', return_value='ok'), \
+                patch.object(maintenance, 'discover', return_value={'shadow': dict(pinned, available=True)}), \
+                patch.object(maintenance, 'advisories', return_value={}), self.assertRaisesRegex(ValueError, 'future'):
+            maintenance.scan(inv, 'shadow', simulate=True)
 
     def test_missing_source_is_incomplete(self):
         with patch.object(maintenance, 'manifest', side_effect=ValueError('bad manifest')), \

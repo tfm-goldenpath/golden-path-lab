@@ -30,6 +30,8 @@ def scan(inv, family, *, simulate):
         date = None
         if simulate and ecosystem == 'deb':
             date = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+            if any(group['snapshot'] > date for group in groups.values()):
+                raise ValueError('future Ubuntu snapshot')
         rows = discover(dict(inv, families=groups), ecosystem, snapshot=date)
         if rows.keys() != groups.keys():
             raise ValueError('incomplete package discovery')
@@ -40,7 +42,7 @@ def scan(inv, family, *, simulate):
             if date:
                 # This is the authenticated query cutoff, distinct from the pin
                 # retained when the fresh index still has identical payloads.
-                finding['checkedSnapshot'] = max(current['snapshot'], date)
+                finding['checkedSnapshot'] = date
             if not simulate and not observation['available']:
                 raise ValueError(f'{name}: withdrawn pin')
             candidate = {k: v for k, v in observation.items() if k != 'available'}

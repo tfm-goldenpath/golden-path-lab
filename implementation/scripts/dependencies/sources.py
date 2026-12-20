@@ -125,6 +125,8 @@ def advisories(ecosystem, families):
             if not re.fullmatch(r'USN-\d+-\d+', usn):
                 continue
             for pkg in notice['release_packages'].get('noble', []):
+                if pkg['name'] in families and type(pkg.get('is_source')) is not bool:
+                    raise ValueError('invalid Ubuntu source identity')
                 if pkg['name'] in families and pkg.get('is_source') is True:
                     key = (pkg['name'], pkg['version'])
                     result.setdefault(key, []).append(dict(id=usn, url='https://ubuntu.com/security/notices/' + usn))
@@ -157,7 +159,15 @@ def _window(family, current, target, notices):
         raise ValueError('non-increasing package version')
     covered, pending, unknown = {}, {}, []
     for (origin, fixed), entries in notices.items():
-        if family != origin or not _later(ecosystem, fixed, pin):
+        if family != origin:
+            continue
+        # Alpine secdb also retains the zero marker and old OpenSSL 1.1.1
+        # letter releases. Exclude only known history below the numeric pin.
+        if ecosystem == 'apk' and (fixed == '0' or (
+                family == 'openssl' and re.fullmatch(r'1\.1\.1[a-z]-r[0-9]+', fixed)
+                and apk_version(pin)[:3] > (1, 1, 1))):
+            continue
+        if not _later(ecosystem, fixed, pin):
             continue
         ahead = _later(ecosystem, fixed, target)
         if not entries:

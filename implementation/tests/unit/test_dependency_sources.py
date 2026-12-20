@@ -111,6 +111,24 @@ class TestSources(unittest.TestCase):
         self.assertEqual([x['id'] for x in notices['shadow',item['version']]], ['USN-9867-1'])
         self.assertNotIn(('shadow', '1:4.13+dfsg1-4ubuntu3.3'), notices)
 
+    def test_alpine_history_includes_zero_and_legacy_openssl_letters(self):
+        old = dict(ecosystem='apk', packages=['libcrypto3'], version='3.5.8-r0')
+        cve = dict(id='CVE-2026-12345', url='https://security.alpinelinux.org/vuln/CVE-2026-12345')
+        feed = {('openssl', v): [cve] for v in ('0', '1.1.1l-r0', '3.5.9-r1')}
+        observed = dict(old, version='3.5.10-r0', available=True)
+        result = sources.assess('openssl', old, observed, feed)
+        self.assertEqual(result['advisories'], [dict(cve, fixedVersion='3.5.9-r1')])
+        for bad in ['bad', '3.5.9foo-r0', '3.5.9-rx']:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                sources.assess('openssl', old, observed, {('openssl', bad): [cve]})
+
+    def test_incomplete_ubuntu_source_identity_cannot_hide_a_later_notice(self):
+        for value in ('true', None, 1):
+            pkg = dict(name='shadow', is_source=value, version='1:4.13+dfsg1-4ubuntu3.5')
+            data = dict(notices=[dict(id='USN-9999-1', release_packages={'noble': [pkg]})])
+            with patch.object(sources, 'get', return_value=json.dumps(data).encode()), self.assertRaises(ValueError):
+                sources.advisories('deb', ['shadow'])
+
     def test_intermediate_apk_fixes_survive_a_later_revision_and_withdrawal(self):
         old = dict(ecosystem='apk', packages=['busybox'], version='1.37.0-r9')
         candidate = dict(packages=old['packages'], version='1.37.0-r12', available=True)
