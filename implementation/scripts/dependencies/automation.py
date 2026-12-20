@@ -83,8 +83,17 @@ def main():
             for name, result in results.items():
                 print(f"::notice title=Simulation::{name} {result['action']}")
             for name, entry in report['families'].items():
-                if entry.get('pendingAdvisories'):
-                    print(f"::warning title=Pending package::{name} has later security notices awaiting signed packages")
+                # Emit only validated, bounded fields. The JSON retains the full list.
+                cutoff = f" checkedSnapshot={entry['checkedSnapshot']}" if 'checkedSnapshot' in entry else ''
+                print(f"::notice title=Signed package::{name} signed={entry['candidate']['version']}{cutoff}")
+                pending = entry.get('pendingAdvisories', [])
+                if pending:
+                    first = pending[0]
+                    label = f"{first.get('id', 'unattributed')} {first['fixedVersion']}"
+                    if not re.fullmatch(r'[A-Za-z0-9 .:+~-]{1,160}', label):
+                        label = 'see JSON'
+                    print(f"::warning title=Pending package::{name} awaiting signed packages "
+                          f"({len(pending)} notices, first {label})")
         return int(any(r['action'] in ('blocked', 'unclassified', 'pending') for r in results.values())
                    or any(r.get('pendingAdvisories') or r.get('unattributedFixes')
                           for r in report['families'].values()))

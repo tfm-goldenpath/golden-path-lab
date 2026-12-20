@@ -1,5 +1,7 @@
 """Exercise the path from signed observations to a simulated, reviewable change."""
+import io
 import json
+import os
 from pathlib import Path
 import sys
 import unittest
@@ -20,6 +22,24 @@ def observations():
 
 
 class Automation(unittest.TestCase):
+    def test_action_distinguishes_the_signed_pin_from_the_later_notice(self):
+        shadow = inventory(ROOT)['families']['shadow']
+        pending = dict(id='USN-9999-1', fixedVersion=shadow['version'] + '1')
+        entry = dict(candidate=shadow, current=shadow, classification='pending',
+                     pendingAdvisories=[pending], checkedSnapshot='20261220T151617Z')
+        with patch.object(auto, 'scan', return_value=dict(families={'shadow': entry})) as scan, \
+                patch.object(auto, 'get') as get, patch.dict(os.environ, GITHUB_ACTIONS='true'), \
+                patch.object(sys, 'argv', ['automation.py', '--family', 'shadow']), \
+                patch('sys.stdout', new_callable=io.StringIO) as stream:
+            self.assertEqual(auto.main(), 1)
+        get.assert_not_called()
+        self.assertEqual(scan.call_args.args[1], 'deb')
+        annotations = stream.getvalue().splitlines()[1:]
+        self.assertTrue(any(f"signed={shadow['version']} checkedSnapshot=20261220T151617Z" in a
+                            for a in annotations))
+        self.assertTrue(any(a.startswith('::warning') and 'USN-9999-1' in a
+                            and pending['fixedVersion'] in a for a in annotations))
+
     @patch.object(auto, 'get', return_value=b'[]')
     def test_simultaneous_withdrawals_have_one_compatible_patch(self, get):
         report = observations()
