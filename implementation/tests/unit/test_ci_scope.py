@@ -23,6 +23,18 @@ def setUpModule():
 
 
 class ScopeTests(unittest.TestCase):
+    def test_coordinated_patch_triggers_both_migrations_and_full_resolution(self):
+        import sys
+        from unittest.mock import patch
+        with patch.object(sys, 'path', [str(script.parent / 'dependencies'), *sys.path]):
+            from updates import APK, DEB, paths
+        for families, expected in ((APK, 'apk'), (DEB, 'deb'), (APK | DEB, 'all')):
+            with self.subTest(families=list(families)):
+                changed = sorted(set().union(*(paths(name) for name in families)))
+                jobs = scope.envelope_jobs(changed)
+                self.assertTrue({'producer', 'admission'} <= set(jobs))
+                self.assertEqual(scope.dependency_checks(changed, jobs), ('all', expected))
+
     def test_preflight_covers_all_deployments_and_selects_consumer_migrations_by_input(self):
         fixed = 'implementation/services/quotes-node/Dockerfile'
         node = 'templates/node-http/service/Dockerfile'

@@ -62,6 +62,76 @@ class Automation(unittest.TestCase):
                 preview.assert_not_called()
                 listing.assert_not_called()
 
+    def test_one_patch_from_five_candidates_excludes_a_later_unavailable_fix(self):
+        from datetime import datetime, timedelta, timezone
+        from hashlib import sha256
+        import re
+        import subprocess
+        import tempfile
+        import maintenance
+        from inventory import SOURCES
+
+        original = inventory(ROOT)
+        pins = original['families']
+        fmt = '%Y%m%dT%H%M%SZ'
+        latest = max(v.get('snapshot', '') for v in pins.values())
+        clock = datetime.strptime(latest, fmt).replace(tzinfo=timezone.utc) + timedelta(days=1, seconds=17)
+
+        def revision(pin, steps):
+            return re.sub(r'[0-9]+$', lambda m: str(int(m[0]) + steps), pin['version'])
+
+        def discover(inv, ecosystem, *, snapshot):
+            observations = {}
+            for name, pin in inv['families'].items():
+                row = dict(packages=pin['packages'], version=revision(pin, 2), available=ecosystem == 'deb')
+                if ecosystem == 'deb':
+                    row.update(snapshot=snapshot, hashes={
+                        pkg: sha256((pkg + row['version']).encode()).hexdigest() for pkg in pin['packages']})
+                observations[name] = row
+            return observations
+
+        def notices(ecosystem, groups):
+            apk = ecosystem == 'apk'
+            code = 'CVE-2026-12345' if apk else 'USN-9998-1'
+            prefix = 'https://security.alpinelinux.org/vuln/' if apk else 'https://ubuntu.com/security/notices/'
+            feed = {(name, revision(pin, 1)): [dict(id=code, url=prefix + code)] for name, pin in groups.items()}
+            if not apk:
+                feed['shadow', revision(groups['shadow'], 3)] = [dict(id='USN-9999-1', url=prefix + 'USN-9999-1')]
+            return feed
+
+        with patch.object(maintenance, 'manifest', return_value='ok'), patch.object(maintenance, 'datetime') as dt, \
+                patch.object(maintenance, 'discover', side_effect=discover), \
+                patch.object(maintenance, 'advisories', side_effect=notices), \
+                patch.object(auto, 'get', return_value=b'[]') as listing, \
+                patch.object(sys, 'argv', ['automation.py', '--diff']), \
+                patch('sys.stdout', new_callable=io.StringIO) as stream:
+            dt.now.return_value = clock
+            self.assertEqual(auto.main(), 1)
+        listing.assert_called_once()
+        data = json.loads(stream.getvalue().splitlines()[0])
+        self.assertEqual(list(data['proposals']), ['coordinated'])
+        proposal = data['proposals']['coordinated']
+        self.assertEqual(proposal['families'], sorted(pins))
+        self.assertEqual((proposal['action'], proposal['repeat']), ('create', 'unchanged'))
+        self.assertIn('USN-9999-1', proposal['body'])
+        self.assertEqual(data['families']['shadow']['pendingAdvisories'][0]['id'], 'USN-9999-1')
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            for path in set(SOURCES).union(proposal['paths']):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_bytes((ROOT / path).read_bytes())
+            subprocess.run(['git', 'apply', '-'], cwd=root, input=proposal['patch'], text=True, check=True,
+                           env={k: v for k, v in os.environ.items() if not k.startswith('GIT_')})
+            projected = inventory(root)['families']
+            for name, pin in pins.items():
+                entry = data['families'][name]
+                self.assertEqual(entry['advisories'][0]['fixedVersion'], revision(pin, 1))
+                self.assertEqual(projected[name], entry['candidate'])
+                self.assertEqual(projected[name]['version'], revision(pin, 2))
+                if pin['ecosystem'] == 'deb':
+                    self.assertEqual(projected[name]['snapshot'], clock.strftime(fmt))
+        self.assertEqual(inventory(ROOT), original)
+
     def test_action_distinguishes_the_signed_pin_from_the_later_notice(self):
         pins = inventory(ROOT)['families']
         shadow = pins['shadow']
