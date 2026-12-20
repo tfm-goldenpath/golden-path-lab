@@ -263,6 +263,16 @@ class TestSources(unittest.TestCase):
             with self.subTest(row=row), self.assertRaises(ValueError):
                 feed('deb', ['apt'], page)
 
+    def test_broken_package_identity_cannot_hide_a_fix(self):
+        for bad in ('a pt', 'a\npt', 'apt\x00', 'a\u200bpt'):
+            page = noble_page(1)
+            page['notices'][0]['release_packages']['noble'][0]['name'] = bad
+            with self.subTest(name=bad), self.assertRaises(ValueError):
+                feed('deb', ['apt'], page)
+            rows = [dict(pkg=dict(name=name, secfixes={})) for name in ('busybox', bad)]
+            with self.subTest(alpine=bad), self.assertRaises(ValueError):
+                feed('apk', ['busybox'], dict(distroversion='v3.23', reponame='main', packages=rows))
+
     def test_alpine_coverage_requires_exactly_the_requested_known_origins(self):
         old = dict(ecosystem='apk', packages=['busybox'], version='1.37.0-r30')
         new = dict(old, version='1.37.0-r34', available=True)

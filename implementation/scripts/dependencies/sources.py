@@ -104,6 +104,11 @@ def _feed(url):
     return feed
 
 
+def _package_name(name):
+    # Validate before filtering. Broken identities could hide a matching fix.
+    return isinstance(name, str) and re.fullmatch(r'[!-~]+', name) is not None
+
+
 def _noble_notices():
     """Check every observable pagination invariant. Canonical has no snapshot token."""
     seen = set()
@@ -131,8 +136,8 @@ def _noble_notices():
                 raise ValueError('missing Noble notice packages')
             for pkg in packages:
                 if (not isinstance(pkg, dict) or type(pkg.get('is_source')) is not bool
-                        or any(not isinstance(pkg.get(k), str) or not pkg[k] or pkg[k] != pkg[k].strip()
-                               for k in ('name', 'version'))):
+                        or not _package_name(pkg.get('name'))
+                        or not isinstance(pkg.get('version'), str) or not pkg['version'].strip()):
                     raise ValueError('invalid Ubuntu notice package')
             yield notice
         if len(seen) == coverage:
@@ -151,7 +156,7 @@ def _alpine_advisories(families):
     for row in feed['packages']:
         pkg = row.get('pkg') if isinstance(row, dict) else None
         name = pkg.get('name') if isinstance(pkg, dict) else None
-        if not isinstance(name, str) or not name.strip():
+        if not _package_name(name):
             raise ValueError('invalid Alpine package identity')
         if name not in expected:
             continue
