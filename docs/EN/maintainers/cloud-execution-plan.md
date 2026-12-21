@@ -53,6 +53,28 @@ These branches can proceed independently of M2.8 after assignment. These proposa
 
 After owner acceptance of M2.7, implement this independent milestone first, before governance and conditional M2.8 revalidation. A base digest fixes the image contents. Later installs still depend on the package repository. On 17 December 2026 at 16:37 UTC, [the #112 producer](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50091579865/job/154478641475) stopped before producing a digest. Alpine 3.23 offered [BusyBox r34](https://github.com/alpinelinux/aports/commit/f6af83adcb64af9bf1f0cdb7f6955f17775e38d1) while both Node recipes pinned `busybox`, `busybox-binsh` and `ssl_client` to r33. APK exited 4. Earlier builds of the same recipes had passed.
 
+The [owner accepted M2.7](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710). Stack #115 merged at `f22a64d`, matching the reviewed #114 tree. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) passed. D1–D5 remain proposals. The fixed matrix stays PARTIAL and F13 pre-issuance admission stays NOT_EXECUTED.
+
+**Read-only checks from the engine root.** Use Python 3.11+ and set `CONSUMER` to an independent checkout for the optional second command.
+
+```bash
+tool=implementation/scripts/dependencies/maintenance.py
+python3 -B "$tool" inventory
+python3 -B "$tool" inventory --consumer "$CONSUMER"
+python3 -B "$tool" verify --family apk
+python3 -B "$tool" simulate --family shadow
+```
+
+Inventory reads declarations as data. It reports the three OCI references, five runtime package families, sources and repeated pins. A stale consumer exits 1. Review the engine pin and changed template files, commit them together and rerun the [Node](../consumer-quickstart.md#update-an-existing-consumer) or [Java](../java-consumer-quickstart.md#java-runtime-updates-and-consumer-migration) checks. A compatible build context alone does not authorize delivery.
+
+Online modes need HTTPS and Docker with a system installation of Buildx. Select `apk`, `deb`, one source family or the default `all`. Anonymous Buildx checks the image configuration for the same digest as the independently hashed manifest. Verification checks the target platform, signed indexes on the pinned bases and the Noble payload hashes. Temporary containers and Docker configuration are retired after the probe. Docker may cache base images.
+
+Simulation checks the dated Noble indexes at scan time (UTC). `checkedSnapshot` records the query cutoff. Only signed package metadata supplies a candidate and its hashes. An unchanged version retains its existing pin. The comparison uses numeric Alpine releases and Debian's `dpkg --compare-versions` for Noble. It collects fixes strictly after the pin through the candidate, including intermediate versions and withdrawn pins. It reports later notices separately under `pendingAdvisories`, even when no new package is available. Exit 0 permits continuing. Exit 1 requires review of pending, unclassified or unattributed fixes or a stale consumer. Invalid inputs and incomplete checks exit 2 without a proposal.
+
+Alpine secdb must include each requested BusyBox or OpenSSL origin once. A verified entry with no matching fix permits a provisional functional classification. Missing coverage stops the scan. For Noble, check up to 100 notices in pages of 20. Require the requested offset and limit, a stable total, the expected page length, valid records and unique IDs. Stop on inconsistency. The API offers no transactional snapshot, so changes between pages can still hide a notice despite identical totals. Review earlier advisories and scanner coverage separately.
+
+For recurring withdrawals, prefer maintained images containing the fixes where feasible. A signed immutable snapshot would also preserve reproducibility but needs guaranteed retention, expiry review and a process for new fixes. Keep the approved live sources until that trade-off is reviewed.
+
 | Native GitHub stack | Base | Scope and acceptance criteria |
 | --- | --- | --- |
 | 1 · `feat/container-dependency-maintenance` | `main` | Derive one local, read-only inventory from the fixed service and independent templates, Dockerfiles, `implementation/versions.env`, `src/java-toolchain.json` and contracts. Group packages by source and runtime. Locate repeated declarations and flag conflicting pins. Verify OCI digests, signed APK/APT indexes, dated Ubuntu snapshots and expected hashes for the target architecture. A dry run must distinguish retired pins, functional updates and official security fixes, identify stale consumers and propose a coordinated migration without edits. |

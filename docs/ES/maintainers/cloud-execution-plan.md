@@ -53,6 +53,28 @@ Estas ramas pueden avanzar sin M2.8 tras su asignación. Estas propuestas no aut
 
 Tras la aceptación de M2.7 por el propietario, implementar primero este hito independiente, antes de la gobernanza y la revalidación condicional de M2.8. El digest fija el contenido de la imagen base. Las instalaciones posteriores siguen dependiendo del repositorio de paquetes. El 17 de diciembre de 2026 a las 16:37 UTC, [el productor de #112](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50091579865/job/154478641475) se detuvo antes de generar un digest. Alpine 3.23 ofrecía [BusyBox r34](https://github.com/alpinelinux/aports/commit/f6af83adcb64af9bf1f0cdb7f6955f17775e38d1) y ambos Dockerfiles de Node fijaban `busybox`, `busybox-binsh` y `ssl_client` en r33. APK terminó con código 4. Las construcciones anteriores con esos mismos Dockerfiles habían pasado.
 
+El [propietario aceptó M2.7](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710). El stack #115 se integró en `f22a64d` con el árbol revisado de #114. La [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) pasó. D1–D5 siguen propuestas. La matriz fija conserva PARTIAL y la admisión F13 previa a emisión conserva NOT_EXECUTED.
+
+**Comprobaciones de solo lectura desde la raíz del motor.** Usa Python 3.11 o posterior y define `CONSUMER` con la ruta del consumidor independiente para el segundo comando opcional.
+
+```bash
+tool=implementation/scripts/dependencies/maintenance.py
+python3 -B "$tool" inventory
+python3 -B "$tool" inventory --consumer "$CONSUMER"
+python3 -B "$tool" verify --family apk
+python3 -B "$tool" simulate --family shadow
+```
+
+El inventario lee las declaraciones como datos. Informa de tres referencias OCI, cinco familias de paquetes de ejecución, sus orígenes y versiones repetidas. Un consumidor obsoleto devuelve 1. Revisa la versión del motor y los archivos de plantilla que cambiaron, confírmalos juntos y repite las comprobaciones de [Node](../consumer-quickstart.md) o [Java](../java-consumer-quickstart.md). La compatibilidad del contexto por sí sola no autoriza la entrega.
+
+Los modos en línea requieren HTTPS y Docker con Buildx instalado en el sistema. Selecciona `apk`, `deb`, una familia o el valor predeterminado `all`. Buildx anónimo comprueba la configuración de imagen del digest cuyo manifiesto se verifica por separado. La verificación comprueba la plataforma, los índices firmados en las bases fijadas y los hashes de los paquetes de Noble. Tras el sondeo se retiran los contenedores y la configuración temporal de Docker. Docker puede conservar imágenes base en caché.
+
+La simulación consulta los índices fechados de Noble a la hora del análisis (UTC). `checkedSnapshot` registra el instante solicitado. Solo los metadatos firmados aportan candidatos y hashes. Una versión sin cambios conserva su referencia original. La comparación usa versiones numéricas de Alpine y `dpkg --compare-versions` para Noble. Recoge las correcciones posteriores a la versión fijada hasta la candidata inclusive, también las intermedias y las de paquetes retirados. Los avisos posteriores se muestran por separado en `pendingAdvisories` aunque aún no haya un paquete nuevo. La salida 0 permite continuar. La salida 1 exige revisar avisos pendientes, correcciones sin clasificar o atribuir, o un consumidor obsoleto. Las entradas inválidas y las comprobaciones incompletas devuelven 2 sin generar propuestas.
+
+La base secdb de Alpine debe incluir una sola vez cada origen solicitado de BusyBox u OpenSSL. Una entrada válida sin correcciones aplicables permite clasificar el cambio provisionalmente como funcional. La falta de cobertura detiene la consulta. Para Noble se comprueban hasta 100 avisos en páginas de 20. Se exigen el desplazamiento y el límite solicitados, un total estable, la longitud prevista de cada página, registros válidos e identificadores únicos. Cualquier incoherencia detiene el análisis. La API carece de una instantánea transaccional, por lo que un cambio entre páginas puede ocultar un aviso aunque el total coincida. Revisa por separado los avisos anteriores y la cobertura del escáner.
+
+Ante retiradas recurrentes, priorizar imágenes mantenidas que incorporen las correcciones. Una instantánea inmutable firmada también permitiría reproducir la instalación, con garantías de retención, revisión de caducidad y un proceso de actualización. Conservar las fuentes aprobadas mientras se evalúan las alternativas.
+
 | Stack nativo de GitHub | Base | Alcance y criterios de aceptación |
 | --- | --- | --- |
 | 1 · `feat/container-dependency-maintenance` | `main` | Generar un inventario local único de solo lectura a partir del servicio fijo y las plantillas independientes, los Dockerfiles, `implementation/versions.env`, `src/java-toolchain.json` y los contratos. Agrupar paquetes por origen y entorno de ejecución. Localizar declaraciones repetidas y señalar versiones contradictorias. Verificar digests OCI, índices APK/APT firmados, instantáneas fechadas de Ubuntu y hashes esperados para la arquitectura de destino. La simulación debe distinguir versiones retiradas, actualizaciones funcionales y correcciones oficiales de seguridad, identificar consumidores obsoletos y proponer una migración coordinada sin modificar archivos. |

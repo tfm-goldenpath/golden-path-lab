@@ -65,15 +65,15 @@ The optional [context retrieval pilot](context-retrieval.md) records a bounded
 A/B/C comparison; it does not change these navigation or ownership rules.
 
 <!-- inventory-summary:start -->
-877 tracked paths; 520 individually enumerated scripts/helpers/tests.
+922 tracked paths; 563 individually enumerated scripts/helpers/tests.
 
 | Current classification | Paths |
 | --- | ---: |
-| developer | 427 |
+| developer | 449 |
 | generated | 1 |
 | historical | 63 |
-| laboratory | 273 |
-| product | 81 |
+| laboratory | 291 |
+| product | 86 |
 | shared | 32 |
 
 123 entries carry explicit investigation notes; these are unresolved migration/coverage questions, not missing inventory rows.

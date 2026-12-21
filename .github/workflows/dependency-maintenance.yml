@@ -1,0 +1,44 @@
+name: Container dependency maintenance
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/dependency-maintenance.yml'
+      - 'implementation/scripts/dependencies/**'
+      - 'implementation/tests/unit/test_dependency_*.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dependency-maintenance-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [apk, deb]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Check capacity and resolve signed container inputs
+        env:
+          FAMILY: ${{ matrix.family }}
+        run: |
+          set -euo pipefail
+          df -h . /tmp
+          df -i . /tmp
+          docker system df
+          python3 -B implementation/scripts/dependencies/maintenance.py verify --family "$FAMILY"
+          echo "::notice::Verified signed $FAMILY inputs at $GITHUB_SHA"
+      - name: Check for retained probes
+        if: always()
+        run: |
+          set -euo pipefail
+          retained=$(docker ps -aq --filter label=gp.dependency-check)
+          test -z "$retained"

@@ -9,6 +9,7 @@ test-env:
 	node --test tests/environment/probe.test.mjs tests/environment/config.test.mjs
 
 test-unit:
+	python3 -B -I -S -m unittest discover -s tests/unit -p 'test_dependency_*.py'
 	python3 -I -S tests/unit/test_candidate_finalization.py
 	python3 -I -S tests/unit/test_java_quality.py
 	node --test services/quotes-node/test/*.test.js tests/unit/*.test.mjs
