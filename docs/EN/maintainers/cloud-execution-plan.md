@@ -51,6 +51,8 @@ These branches can proceed independently of M2.8 after assignment. These proposa
 <a id="m271"></a>
 #### M2.7.1 — Automated Dependency Maintenance
 
+[Stack #119](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/119) integrated #116–118 on 21 December 2026 at `995ff0f`, matching the reviewed tree `a70eefc`. [Post-merge CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50751170562) passed. Detection is read-only and proposals remain simulated.
+
 This milestone precedes governance and conditional M2.8 revalidation. A base digest fixes the image contents. Later installs still depend on the package repository. On 17 December 2026 at 16:37 UTC, [the #112 producer](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50091579865/job/154478641475) stopped before producing a digest. Alpine 3.23 offered [BusyBox r34](https://github.com/alpinelinux/aports/commit/f6af83adcb64af9bf1f0cdb7f6955f17775e38d1) while both Node recipes pinned `busybox`, `busybox-binsh` and `ssl_client` to r33. APK exited 4. Earlier builds of the same recipes had passed.
 
 The [owner accepted M2.7](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710). Stack #115 merged at `f22a64d`, matching the reviewed #114 tree. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) passed. D1–D5 remain proposals. The fixed matrix stays PARTIAL and F13 pre-issuance admission stays NOT_EXECUTED.
@@ -79,7 +81,7 @@ For recurring withdrawals, prefer maintained images containing the fixes where f
 
 An automation filter such as `busybox` checks its whole ecosystem. The default scans both ecosystems together. All affected families share observations or tests, so simultaneous changes form one Ready proposal with one patch against the same checkout. The single-family branch remains available for an isolated change. A conflicting open automation branch, a change of scope on a coordinated PR, an unknown author or an unclassified change blocks independent publication. A later notice remains visible even if a signed lower update is available. Exit 1 requires review. Incomplete input exits 2.
 
-The simulator compares versions, package hashes, notices, pins and projected edits. A later Ubuntu query returning the same content keeps the original proposal, snapshot and PR number. A separate exact digest detects a stale plan before simulated publication. There is no live writer. Keep npm with Dependabot and signed package pins here. Evaluate Maven, Actions, base images, Dev Containers and tool locks separately before enabling another updater.
+The simulator compares versions, package hashes, notices, pins and projected edits. A later Ubuntu query returning the same content keeps the original proposal, snapshot and PR number. A separate exact digest detects a stale plan before simulated publication. There is no live writer.
 
 APT, glibc and Shadow advance independently. Tests derive the next synthetic UTC snapshot from the latest of the three pins and cover all eight combinations of previous updates. Apply individual and coordinated patches in disposable copies, reread the inventory and rerun the dependency suite there. Unselected families must remain unchanged. Production validation still requires a newer snapshot and version with fresh package hashes.
 
@@ -97,7 +99,9 @@ Replay the r33 conflict with fixtures. Distinguish missing pins from inaccessibl
 
 Isolate writes in a trusted job with minimal permissions. Never execute untrusted PR code with write credentials. Subject to separate owner approval, use a short-lived GitHub App installation token for branch pushes and PR creation so required CI events can fire. Verify push and PR checks actually run for each new head. Stop before writing if permissions are missing. Keep missing checks pending. The scheduled workflow needs only read access.
 
-**Independent PR `chore/dependabot-coverage-expansion`.** [Dependabot](../../../.github/dependabot.yml) currently checks only npm in `implementation/tooling` weekly. Assess Maven in `templates/java-http/service`, Actions in `.github/workflows`, Dockerfiles, Dev Containers and security tools in `implementation/tools.lock.json`. Compare native support with Renovate grouping and custom managers. Accept a path only after fixtures show digest preservation, coordinated edits and one updater per dependency. Keep signed package and snapshot verification in the project adapter. Track missed declarations, conflicting updates and upstream outages as residual risks.
+#### Dependabot coverage · joint review pending
+
+Review the [ownership matrix and bot proposals](dependabot-tooling.md) in `chore/dependabot-coverage-expansion`, then scoped Maven and Actions schedules in `feat/dependabot-maven-actions` and compatibility simulations and CI selection in `ci/dependabot-update-validation`. Observe the new service jobs after integration. Keep maintenance governance, wider historical advisory coverage and authorization of a writer separate. None changes D1–D5 or the M2.8 entry conditions.
 
 #### Other independent maintenance
 

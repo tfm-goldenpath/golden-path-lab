@@ -1,11 +1,36 @@
-# Tooling version-update schedule
+# Dependency updates and ownership
 
-[Español](../../ES/maintainers/dependabot-tooling.md) · [TODO](../../../implementation/TODO.md)
+[Español](../../ES/maintainers/dependabot-tooling.md) · [Roadmap](cloud-execution-plan.md#m271) · [TODO](../../../implementation/TODO.md)
 
-Baseline: merged main `9e68811b13cb202bc0231ba1b9b0de3e8f592ae4`, inspected on
-3 November 2026. Branch `chore/dependabot-tooling`. Repository-local checks found
-no existing Dependabot YAML, Renovate JSON/JSON5/rc configuration or embedded
-package configuration. This adds one updater definition, not another updater.
+## Who proposes each change?
+
+Read versions from the declarations below and use the [container inventory](cloud-execution-plan.md#m271) for repeated image and package pins. Paths starting with `I/` are under `implementation/`. The `implementacion/` compatibility links, test expectations and guide examples follow the canonical source. They never get another updater. Each row assigns one version proposer. Detection can come from several sources. CI verifies the proposal and a person decides.
+
+| Dependency and ecosystem | Canonical declaration → coupled references | Proposer and status | Verification, rationale and remaining risk |
+| --- | --- | --- | --- |
+| npm · AJV, formats, Dev Containers CLI | `I/tooling/package.json` → lock, SBOM and Lane A guards below | Dependabot · active | Check direct pins and transitive integrity with `npm ci`. A valid lock can still fail an independent guard. |
+| npm · quotes-node and Node starter | `I/services/quotes-node/`, `templates/node-http/service/` → package and lock in each | Maintainer · no external packages | Test both on Node 24. Revisit ownership before adding a dependency. |
+| npm · optional Codex | `I/.devcontainer/codex/` → lock, install-tools.sh and image probe | Maintainer · separate | Verify platform packages and CLI offline. Outside delivery, separate from the launcher. |
+| Maven · JUnit Jupiter and five plugins | [Starter POM](../../../templates/java-http/service/pom.xml) → consumer POM, engine pin, Java quality tests | Dependabot · candidate | Keep exact versions and exercise Java 25. Transitives have no complete lock. |
+| Actions · checkout, setup-node, upload-artifact, attest, devcontainers/ci and three Pages actions | [Root workflows](../../../.github/workflows/) → both starter CI files, Lane A tests, Pages policy | Dependabot · candidate | Check official tag and full SHA, F01/F02, templates and packaging. Root discovery misses nested copies. |
+| Docker · service, Java builder/runtime and development bases | `I/versions.env`, `src/java-toolchain.json` → four Dockerfiles, environment probe and independent consumers | Maintainer · coordinated | Verify linux/amd64 tag, index, digest, signed packages, builds, SBOM and Trivy. Docker support alone cannot synchronize JSON and shell pins. |
+| APK · BusyBox/OpenSSL and APT · apt/glibc/shadow | Two Node recipes and Java Dockerfile → Ubuntu snapshots, hashes, experimental observations and tests | [M2.7.1](cloud-execution-plan.md#m271) · simulation | Signed resolution and migrations. Withdrawals, late notices and incomplete advisory history remain possible. |
+| Development OS and Dev Containers | `I/.devcontainer/{Dockerfile,debian.sources}`, three `devcontainer.json` files including `.devcontainer/{defense,implementation}/` → three locks, environment tests | Maintainer · coordinated | Inspect dated Debian sources and installed packages separately. Native Features updates maintain locks but target major pins. Require exact Docker-in-Docker Feature, Docker and Buildx across all three. |
+| Node/npm, Docker/Buildx, kind, kubectl and Kubernetes | `I/versions.env` → install scripts, Feature options, kind image and environment guards | Maintainer · manual | Verify archives, npm integrity, cluster compatibility and image digests together. Retired binaries can prevent rebuilding. |
+| JDK, Maven engine, JaCoCo | `src/java{,-quality}-toolchain.json` → builder/runtime, quality runner, tests and quickstart | Maintainer · manual | Verify downloaded archives, both JARs and coverage behavior. POM updates cannot validate those hashes. |
+| Trivy, Cosign, Kyverno, Conftest, Helm, act, Kyverno chart/images, BuildKit and Zot | `I/tools.lock.json` → installers, `src/check-tool-versions.py`, policies and tests | Maintainer · manual | Review publisher, URL, checksum, platform and signer independently. Verify deployed versions and scanner DB coverage. No separate Syft pin. |
+| Experimental Sigstore controller and tester | `src/envelope-controller.py` → chart, image, CRDs, root, tester installer and trial | Maintainer · isolated | Verify signatures, digests, RBAC and recovery. No adoption implied. |
+| Schema, demo and laboratory controls | `I/schemas/cyclonedx-1.7/lock.json`, `I/demo/pages-source.lock.json`, `I/tests/fixtures/`, scenario fixtures and historical evidence | Excluded from routine updates | Review vendor and demo hashes separately. Preserve intentional vulnerable inputs and their oracles. Triage alerts without rewriting history. |
+
+## Updater choice
+
+[GitHub ecosystems](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories) and [options](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference) cover npm locks, Maven declarations and SHA-based Actions proposals with per-directory limits and grouping. The existing hosted service needs no additional writer here. Neither grouping nor digest support proves compatibility across policies, shell, JSON and checksum files.
+
+[Renovate rules](https://docs.renovatebot.com/configuration-options/) can group managers, filter paths, maintain locks and pin digests. [Custom regex managers](https://docs.renovatebot.com/modules/manager/regex/) could link unusual declarations. A separate trial could test a single binary and checksum against signed upstream metadata. It would need review of extraction and replacement, fixture exclusions, hosted app permissions or self-hosted runner isolation, secrets and upkeep. Transfer ownership first to avoid competing PRs. No Renovate installation or configuration.
+
+## Proposals observed on 21 December 2026
+
+At `995ff0f`, retire [#23](https://github.com/tfm-goldenpath/golden-path-lab/pull/23) and [#72](https://github.com/tfm-goldenpath/golden-path-lab/pull/72) after owner review. Main has AJV 8.20.0 with fast-uri 3.1.9 and CLI 0.92.0. The old locks would restore fast-uri 3.1.8 or older CLI versions. The [npm job](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50751363722) proposed CLI 0.93.0 in [#120](https://github.com/tfm-goldenpath/golden-path-lab/pull/120). The lock agrees with the package but [CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50751483911) rejects the unreviewed launcher pin. Assess CLI version and integrity in `I/scripts/lane-a-validation.py`, all three configurations, launcher tests and the Lane A guide together in a separate change.
 
 ## Scope and operation
 
@@ -45,7 +70,7 @@ parsing/CI or trigger upgrades merely to demonstrate activity.
 2. Check AJV/plugin compatibility together. Current accepted versions are AJV
    **8.20.0**, formats **3.0.1**, international formats **1.6.1**.
 3. Deliberately review/update the independent installed-version guard in
-   [validate-sbom-schema.mjs](../../../implementation/scripts/validate-sbom-schema.mjs),
+   [validate-sbom-schema.mjs](../../../src/validate-sbom-schema.mjs),
    [SBOM tests](../../../implementation/tests/unit/sbom-schema.test.mjs) and
    [CycloneDX guide](../../../implementation/schemas/cyclonedx-1.7/README.md) when needed.
    Preserve offline resolution, schema hashes, mismatch rejection, full/international
