@@ -11,8 +11,8 @@ Read versions from the declarations below and use the [container inventory](clou
 | npm · AJV, formats, Dev Containers CLI | `I/tooling/package.json` → lock, SBOM and Lane A guards below | Dependabot · active | Check direct pins and transitive integrity with `npm ci`. A valid lock can still fail an independent guard. |
 | npm · quotes-node and Node starter | `I/services/quotes-node/`, `templates/node-http/service/` → package and lock in each | Maintainer · no external packages | Test both on Node 24. Revisit ownership before adding a dependency. |
 | npm · optional Codex | `I/.devcontainer/codex/` → lock, install-tools.sh and image probe | Maintainer · separate | Verify platform packages and CLI offline. Outside delivery, separate from the launcher. |
-| Maven · JUnit Jupiter and five plugins | [Starter POM](../../../templates/java-http/service/pom.xml) → consumer POM, engine pin, Java quality tests | Dependabot · candidate | Keep exact versions and exercise Java 25. Transitives have no complete lock. |
-| Actions · checkout, setup-node, upload-artifact, attest, devcontainers/ci and three Pages actions | [Root workflows](../../../.github/workflows/) → both starter CI files, Lane A tests, Pages policy | Dependabot · candidate | Check official tag and full SHA, F01/F02, templates and packaging. Root discovery misses nested copies. |
+| Maven · JUnit Jupiter and five plugins | [Starter POM](../../../templates/java-http/service/pom.xml) → consumer POM, engine pin, Java quality tests | Dependabot · configured | Keep exact versions and exercise Java 25. Transitives have no complete lock. |
+| Actions · checkout, setup-node, upload-artifact, attest, devcontainers/ci and three Pages actions | [Root workflows](../../../.github/workflows/) → both starter CI files, Lane A tests, Pages policy | Dependabot · configured | Check official tag and full SHA, F01/F02, templates and packaging. Root discovery misses nested copies. |
 | Docker · service, Java builder/runtime and development bases | `I/versions.env`, `src/java-toolchain.json` → four Dockerfiles, environment probe and independent consumers | Maintainer · coordinated | Verify linux/amd64 tag, index, digest, signed packages, builds, SBOM and Trivy. Docker support alone cannot synchronize JSON and shell pins. |
 | APK · BusyBox/OpenSSL and APT · apt/glibc/shadow | Two Node recipes and Java Dockerfile → Ubuntu snapshots, hashes, experimental observations and tests | [M2.7.1](cloud-execution-plan.md#m271) · simulation | Signed resolution and migrations. Withdrawals, late notices and incomplete advisory history remain possible. |
 | Development OS and Dev Containers | `I/.devcontainer/{Dockerfile,debian.sources}`, three `devcontainer.json` files including `.devcontainer/{defense,implementation}/` → three locks, environment tests | Maintainer · coordinated | Inspect dated Debian sources and installed packages separately. Native Features updates maintain locks but target major pins. Require exact Docker-in-Docker Feature, Docker and Buildx across all three. |
@@ -32,38 +32,21 @@ Read versions from the declarations below and use the [container inventory](clou
 
 At `995ff0f`, retire [#23](https://github.com/tfm-goldenpath/golden-path-lab/pull/23) and [#72](https://github.com/tfm-goldenpath/golden-path-lab/pull/72) after owner review. Main has AJV 8.20.0 with fast-uri 3.1.9 and CLI 0.92.0. The old locks would restore fast-uri 3.1.8 or older CLI versions. The [npm job](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50751363722) proposed CLI 0.93.0 in [#120](https://github.com/tfm-goldenpath/golden-path-lab/pull/120). The lock agrees with the package but [CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50751483911) rejects the unreviewed launcher pin. Assess CLI version and integrity in `I/scripts/lane-a-validation.py`, all three configurations, launcher tests and the Lane A guide together in a separate change.
 
-## Scope and operation
+## Scheduled version proposals
 
-[dependabot.yml](../../../.github/dependabot.yml) checks npm only in
-[`/implementation/tooling`](../../../implementation/tooling/package.json) every Monday at 08:00
-`Europe/Madrid`, with three open version-update PRs and `versioning-strategy: increase`.
-Only `ajv`, `ajv-formats` and `ajv-formats-draft2019` minor/patch **version updates**
-join `schema-validation`. Majors and all `@devcontainers/cli` updates remain
-individual PRs. No ignore rules, registry credentials, automerge or approval
-workflow is added. Existing exact pins and all dependency files remain unchanged.
+[Configuration](../../../.github/dependabot.yml) · Weekly at 08:00 Europe/Madrid. The limits below apply to open **version** PRs per ecosystem.
 
-The [official options reference](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference),
-checked on 3 November, supports these settings. `increase` raises requirements;
-it does not convert an existing range into an exact pin. Reviewers must preserve
-exact pins. The three-PR limit concerns version updates; security PRs have a
-separate GitHub-managed limit (currently ten). Directory scope bounds this
-schedule, **not repository-wide alerts or pre-existing security-update behavior**.
-No repository settings or security-update configuration were changed.
+| Day | Scope | Limit | Review unit |
+| --- | --- | --- | --- |
+| Monday | npm `/implementation/tooling` | 3 | `increase`, AJV and its two formats plugins grouped only for minor/patch version updates. Keep majors and the CLI separate. |
+| Tuesday | Maven `/templates/java-http/service` | 2 | One declaration at a time. JUnit and build plugins have distinct failure modes. |
+| Wednesday | GitHub Actions `/` | 2 | One action across root workflows. Review attestations and Pages separately from build changes. |
 
-Vulnerability/scenario fixtures, service examples, historical evidence, optional
-Codex manifests and devcontainer configuration lie outside the selected directory.
-No global advisory suppression protects fixtures; their intentional vulnerabilities
-and review requirements remain intact. No Actions/Docker/devcontainer/Codex
-schedule is added; updating the tooling CLI is a separate npm dependency proposal.
+The [Maven parser](https://github.com/dependabot/dependabot-core/blob/f34ccb45913947c899d7bc478b9359c60b2955d8/maven/lib/dependabot/maven/file_parser.rb) selects explicit dependencies and plugins. This POM declares JUnit Jupiter plus clean, resources, compiler, surefire and jar. The [Actions directory](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/auto-update-actions) selects the seven files in `.github/workflows` and would include a root `action.yml` or `action.yaml` if introduced. The [fetcher](https://github.com/dependabot/dependabot-core/blob/f34ccb45913947c899d7bc478b9359c60b2955d8/github_actions/lib/dependabot/github_actions/file_fetcher.rb) does not walk into the two starter directories. Treat the first hosted jobs for both new ecosystems as pending until observed on the default branch.
 
-Merging into the default branch enables version-update proposals. After merge,
-inspect **Insights → Dependency graph → Dependabot** for the npm location, last
-job and update logs, following [GitHub's operation guide](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/configure-version-updates).
-Record the actual job identity, configuration revision, outcome and any generated
-PRs; an empty update set may be legitimate. Do not infer a service run from local
-parsing/CI or trigger upgrades merely to demonstrate activity.
+The dependency graph inventories recognized manifests and resolved dependencies where available. Alerts signal known advisories. Security updates can propose fixes under a separate GitHub limit. Repository settings for alerts and security updates were inaccessible (403), and graph completeness is unknown. Trivy checks the built image. The signed package adapter handles OS pins. No change to administrative settings, ignores or credentials.
 
-## Reviewing a future bot PR
+## Reviewing npm
 
 1. Inspect release notes, advisories and the manifest/lock diff, including resolved
    integrity and transitive changes. Preserve exact pins and the directory boundary.
