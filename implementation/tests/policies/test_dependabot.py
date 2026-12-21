@@ -28,22 +28,30 @@ class DependabotTests(unittest.TestCase):
         # ecosystems/locations and grouping settings from broadening this scope.
         self.assertEqual(set(config), {'version', 'updates'})
         self.assertEqual(config['version'], 2)
-        self.assertEqual(len(config['updates']), 1)
-        update = config['updates'][0]
-        self.assertEqual(set(update), {'package-ecosystem', 'directory', 'schedule',
-                                      'open-pull-requests-limit', 'versioning-strategy', 'groups'})
-        self.assertEqual(update['package-ecosystem'], 'npm')
-        self.assertEqual(update['directory'], '/implementation/tooling')
-        self.assertEqual(update['schedule'], {'interval': 'weekly', 'day': 'monday',
-                                            'time': '08:00', 'timezone': 'Europe/Madrid'})
-        self.assertEqual(update['open-pull-requests-limit'], 3)
-        self.assertEqual(update['versioning-strategy'], 'increase')
-        self.assertEqual(set(update['groups']), {'schema-validation'})
-        group = update['groups']['schema-validation']
-        self.assertEqual(set(group), {'applies-to', 'patterns', 'update-types'})
-        self.assertEqual(group['applies-to'], 'version-updates')
-        self.assertCountEqual(group['patterns'], SCHEMA_PACKAGES)
-        self.assertCountEqual(group['update-types'], ['minor', 'patch'])
+        schedules = {
+            'npm': ('/implementation/tooling', 'monday', 3),
+            'maven': ('/templates/java-http/service', 'tuesday', 2),
+            'github-actions': ('/', 'wednesday', 2),
+        }
+        updates = config['updates']
+        self.assertCountEqual([u['package-ecosystem'] for u in updates], schedules)
+        for update in updates:
+            ecosystem = update['package-ecosystem']
+            directory, day, limit = schedules[ecosystem]
+            expected = {
+                'package-ecosystem': ecosystem,
+                'directory': directory,
+                'schedule': {'interval': 'weekly', 'day': day, 'time': '08:00', 'timezone': 'Europe/Madrid'},
+                'open-pull-requests-limit': limit,
+            }
+            if ecosystem == 'npm':
+                expected['versioning-strategy'] = 'increase'
+                expected['groups'] = {'schema-validation': {
+                    'applies-to': 'version-updates',
+                    'patterns': sorted(SCHEMA_PACKAGES),
+                    'update-types': ['minor', 'patch'],
+                }}
+            self.assertEqual(update, expected)
 
     def test_real_configuration(self):
         self.assert_bounded(self.config())
@@ -71,7 +79,8 @@ class DependabotTests(unittest.TestCase):
         ]
         baseline = self.config()
         for index, mutate in enumerate(mutations):
-            value = copy.deepcopy(baseline); update = value['updates'][0]
+            value = copy.deepcopy(baseline)
+            update = next(u for u in value['updates'] if u['package-ecosystem'] == 'npm')
             mutate(value, update, update['groups']['schema-validation'])
             with self.subTest(index=index), self.assertRaises(AssertionError):
                 self.assert_bounded(value)

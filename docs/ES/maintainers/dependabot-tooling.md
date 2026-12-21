@@ -11,8 +11,8 @@ Consulta las versiones en las declaraciones siguientes y usa el [inventario de c
 | npm · AJV, formatos y CLI de Dev Containers | `I/tooling/package.json` → lock y guardas de SBOM y Lane A descritas abajo | Dependabot · activo | Verificar versiones directas e integridad transitiva con `npm ci`. Un lock válido puede fallar en una guarda independiente. |
 | npm · quotes-node y plantilla Node | `I/services/quotes-node/`, `templates/node-http/service/` → paquete y lock respectivos | Mantenedor · sin paquetes externos | Probar ambos con Node 24. Revisar la asignación antes de añadir dependencias. |
 | npm · Codex opcional | `I/.devcontainer/codex/` → lock, install-tools.sh y prueba de imagen | Mantenedor · independiente | Verificar paquetes de plataforma y CLI sin conexión. Fuera de la entrega y separado del lanzador. |
-| Maven · JUnit Jupiter y cinco plugins | [POM de plantilla](../../../templates/java-http/service/pom.xml) → POM del consumidor, revisión del motor y pruebas de calidad Java | Dependabot · candidato | Mantener versiones exactas y probar Java 25. Falta un lock completo de transitivas. |
-| Actions · checkout, setup-node, upload-artifact, attest, devcontainers/ci y tres acciones de Pages | [Workflows raíz](../../../.github/workflows/) → CI de ambas plantillas, pruebas de Lane A y política de Pages | Dependabot · candidato | Verificar tag oficial y SHA completo, F01/F02, plantillas y empaquetado. El descubrimiento raíz omite las copias anidadas. |
+| Maven · JUnit Jupiter y cinco plugins | [POM de plantilla](../../../templates/java-http/service/pom.xml) → POM del consumidor, revisión del motor y pruebas de calidad Java | Dependabot · configurado | Mantener versiones exactas y probar Java 25. Falta un lock completo de transitivas. |
+| Actions · checkout, setup-node, upload-artifact, attest, devcontainers/ci y tres acciones de Pages | [Workflows raíz](../../../.github/workflows/) → CI de ambas plantillas, pruebas de Lane A y política de Pages | Dependabot · configurado | Verificar tag oficial y SHA completo, F01/F02, plantillas y empaquetado. El descubrimiento raíz omite las copias anidadas. |
 | Docker · servicio, compilador y entorno Java, base de desarrollo | `I/versions.env`, `src/java-toolchain.json` → cuatro Dockerfiles, prueba del entorno y consumidores independientes | Mantenedor · coordinado | Verificar tag linux/amd64, índice, digest, paquetes firmados, construcción, SBOM y Trivy. El soporte Docker por sí solo no sincroniza JSON y shell. |
 | APK · BusyBox/OpenSSL y APT · apt/glibc/shadow | Dos recetas Node y Dockerfile Java → instantáneas de Ubuntu, hashes, observaciones experimentales y pruebas | [M2.7.1](cloud-execution-plan.md#m271) · simulación | Resolución firmada y migraciones. Persisten posibles retiradas, avisos tardíos y lagunas históricas. |
 | SO de desarrollo y Dev Containers | `I/.devcontainer/{Dockerfile,debian.sources}`, tres `devcontainer.json`, incluidos `.devcontainer/{defense,implementation}/` → tres locks y pruebas de entorno | Mantenedor · coordinado | Revisar aparte las fuentes fechadas Debian y los paquetes instalados. Las actualizaciones nativas de Features mantienen locks, pero fijan la versión mayor. Se exigen versiones exactas de la Feature Docker-in-Docker, Docker y Buildx en las tres configuraciones. |
@@ -32,33 +32,21 @@ Las [reglas de Renovate](https://docs.renovatebot.com/configuration-options/) pe
 
 En `995ff0f`, se recomienda retirar [#23](https://github.com/tfm-goldenpath/golden-path-lab/pull/23) y [#72](https://github.com/tfm-goldenpath/golden-path-lab/pull/72) tras revisión del propietario. Main incluye AJV 8.20.0 con fast-uri 3.1.9 y CLI 0.92.0. Los locks antiguos recuperarían fast-uri 3.1.8 o versiones anteriores de la CLI. El [job npm](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50751363722) propuso CLI 0.93.0 en [#120](https://github.com/tfm-goldenpath/golden-path-lab/pull/120). El lock coincide con el paquete, pero la [CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50751483911) rechaza la versión sin revisar. Evaluar en un cambio independiente la versión e integridad de la CLI en `I/scripts/lane-a-validation.py`, las tres configuraciones, las pruebas del lanzador y la guía de Lane A.
 
-## Alcance y operación
+## Propuestas de versiones programadas
 
-[dependabot.yml](../../../.github/dependabot.yml) comprueba npm solo en
-[`/implementation/tooling`](../../../implementation/tooling/package.json) cada lunes a las 08:00 `Europe/Madrid`,
-límite de tres PR de versiones y estrategia `increase`. `schema-validation` agrupa
-solo actualizaciones minor/patch de versiones de `ajv`, `ajv-formats` y
-`ajv-formats-draft2019`. Majors y todas las actualizaciones de `@devcontainers/cli`
-se revisan en PR individuales. No hay ignores, credenciales, automerge ni aprobación
-automática. Los pins exactos, manifiestos y lockfiles no cambian.
+[Configuración](../../../.github/dependabot.yml) · Cada semana a las 08:00 Europe/Madrid. Los límites corresponden a PR abiertas de **versiones** por ecosistema.
 
-La [referencia oficial](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference)
-consultada admite la configuración sin desviaciones. `increase` incrementa requisitos;
-no transforma un rango previo en pin exacto. El límite de tres afecta a PR de versiones;
-las de seguridad tienen otro límite gestionado por GitHub (actualmente diez).
-El directorio acota este calendario, **no las alertas globales ni actualizaciones
-de seguridad preexistentes**. No se modificaron ajustes del repositorio.
+| Día | Alcance | Límite | Unidad de revisión |
+| --- | --- | --- | --- |
+| Lunes | npm `/implementation/tooling` | 3 | `increase`, AJV y sus dos plugins de formatos agrupados solo para versiones minor/patch. Separar las mayores y la CLI. |
+| Martes | Maven `/templates/java-http/service` | 2 | Una declaración por vez. JUnit y los plugins de construcción pueden fallar de distintas formas. |
+| Miércoles | GitHub Actions `/` | 2 | Una acción en los workflows raíz. Revisar atestaciones y Pages por separado de la construcción. |
 
-Fixtures vulnerables y de escenarios, ejemplos de servicio, evidencia histórica,
-manifiestos Codex opcionales y configuración devcontainer quedan fuera del directorio.
-No se suprimen avisos para conservar fixtures vulnerables. No se añaden calendarios
-Actions/Docker/devcontainer/Codex; la CLI de tooling constituye una propuesta npm
-separada. Tras merge, consultar **Insights → Dependency graph → Dependabot**,
-ubicación npm y logs del job, según la [guía operativa](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/configure-version-updates).
-Registrar job, revisión, resultado y PR generadas; puede no haber versiones nuevas.
-No forzar upgrades ni inferir ejecución del servicio a partir de pruebas locales.
+El [parser de Maven](https://github.com/dependabot/dependabot-core/blob/f34ccb45913947c899d7bc478b9359c60b2955d8/maven/lib/dependabot/maven/file_parser.rb) selecciona dependencias y plugins explícitos. El POM declara JUnit Jupiter y los plugins clean, resources, compiler, surefire y jar. El [directorio de Actions](https://docs.github.com/en/code-security/how-tos/secure-your-supply-chain/secure-your-dependencies/auto-update-actions) selecciona los siete archivos de `.github/workflows` y abarcaría un posible `action.yml` o `action.yaml` raíz. El [lector](https://github.com/dependabot/dependabot-core/blob/f34ccb45913947c899d7bc478b9359c60b2955d8/github_actions/lib/dependabot/github_actions/file_fetcher.rb) no recorre las dos plantillas. Mantener pendientes las primeras ejecuciones reales de los dos ecosistemas nuevos hasta observarlas en la rama predeterminada.
 
-## Revisión de futuras PR
+El grafo de dependencias inventaría los manifiestos reconocidos y las dependencias resueltas disponibles. Las alertas señalan avisos conocidos. Las actualizaciones de seguridad pueden proponer correcciones con otro límite de GitHub. No se pudieron consultar los ajustes de alertas ni actualizaciones de seguridad (403). Se desconoce la completitud del grafo. Trivy revisa la imagen construida. El adaptador de paquetes firmados se ocupa del SO. Se mantienen los ajustes administrativos, sin añadir exclusiones ni credenciales.
+
+## Revisión de npm
 
 1. Revisar releases, avisos, diff del manifiesto/lock, integridad y transitivas,
    preservando pins exactos y alcance.
