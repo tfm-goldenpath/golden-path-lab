@@ -15,7 +15,7 @@ TEST = 'implementation/tests/unit/lane_a_validation_test.py'
 CLI = '@devcontainers/cli'
 
 
-class ImpactTests(unittest.TestCase):
+class GitFixture(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -59,6 +59,8 @@ class ImpactTests(unittest.TestCase):
             self.write(path, text)
         return self.commit()
 
+
+class ImpactTests(GitFixture):
     def test_ambiguous_revision_and_lock_root_only_change(self):
         manifest = json.loads((self.root / LOCK).read_text())
         manifest['packages']['']['dependencies'][CLI] = '9.9.9'

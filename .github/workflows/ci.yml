@@ -21,19 +21,67 @@ jobs:
         working-directory: implementation
     steps:
       - name: Check out the source
+        id: checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Summarize dependency impact from trusted Git objects
+        id: impact
+        working-directory: .
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Never import discovery code from the proposed tree.
+          manual_review() {
+            echo "Dependency review · $1 · $2. Full validation and manual review required." >> "$GITHUB_STEP_SUMMARY"
+            echo 'full=true' >> "$GITHUB_OUTPUT"
+            echo "review=$1" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+          trusted=$BASE_SHA
+          args=()
+          if [[ -n "$PR_HEAD" ]]; then
+            args=(--pr-head "$PR_HEAD")
+          else
+            trusted=$(git show-ref --verify --hash refs/remotes/origin/main) || manual_review ERROR 'missing trusted main'
+            if [[ "$BASE_SHA" == 0000000000000000000000000000000000000000 ]]; then
+              BASE_SHA=$(git merge-base --all "$trusted" "$GITHUB_SHA") || manual_review ERROR 'no common ancestor'
+              echo 'New branch push · comparison from the common ancestor with main.' >> "$GITHUB_STEP_SUMMARY"
+            fi
+          fi
+          [[ "$trusted" =~ ^[0-9a-f]{40}$ && "$BASE_SHA" =~ ^[0-9a-f]{40}$ ]] || manual_review ERROR 'ambiguous history'
+          src="$trusted:implementation/scripts"
+          if ! git cat-file -e "$src/dependencies/impact.py"; then
+            manual_review NOT_EXECUTED 'analyzer absent from trusted revision'
+          fi
+          tmp=$(mktemp -d "$RUNNER_TEMP/gp-review.XXXXXXXX")
+          trap 'rm -r --one-file-system -- "$tmp"' EXIT
+          mkdir "$tmp/dependencies"
+          for file in ci-scope.py dependencies/{impact,action_impact,component_impact,inventory,updates}.py; do
+            git --no-replace-objects --no-lazy-fetch cat-file blob "$src/$file" > "$tmp/$file" || manual_review ERROR 'incomplete analyzer'
+          done
+          if python3 -B -I -S "$tmp/dependencies/impact.py" --base "$BASE_SHA" --head "$GITHUB_SHA" "${args[@]}" > "$tmp/summary"; then
+            echo "::notice title=Dependency review::source=$trusted summarySha256=$(sha256sum < "$tmp/summary" | cut -d' ' -f1)"
+          else
+            cat "$tmp/summary" >> "$GITHUB_STEP_SUMMARY"
+            manual_review ERROR 'comparison unavailable'
+          fi
+          cat "$tmp/summary" >> "$GITHUB_STEP_SUMMARY"
       - name: Select validation for this revision
         id: scope
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          REQUIRE_FULL: ${{ steps.impact.outputs.full }}
         run: |
           scope=$(python3 scripts/ci-scope.py "$BASE_SHA" "$GITHUB_SHA")
+          if [[ "$REQUIRE_FULL" == true ]]; then scope=full; fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "Revision \`$GITHUB_SHA\` · profile \`$scope\`" >> "$GITHUB_STEP_SUMMARY"
       - name: Check documentation and repository ownership
+        id: docs
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: |
@@ -56,6 +104,7 @@ jobs:
           source versions.env
           printf 'node=%s\n' "$NODE_VERSION" >> "$GITHUB_OUTPUT"
       - name: Set up Node
+        id: node
         if: steps.scope.outputs.scope != 'docs'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -63,12 +112,14 @@ jobs:
           # Keep cache effects out of privileged delivery and paired timings.
           package-manager-cache: false
       - name: Install tools with checksum verification
+        id: install
         if: steps.scope.outputs.scope != 'docs'
         run: |
           npm ci --prefix tooling --ignore-scripts --no-audit --no-fund
           PREFIX="$HOME/.local" bash scripts/install-security-tools.sh
           printf '%s\n' "$HOME/.local/bin" >> "$GITHUB_PATH"
       - name: Run service, policy and static workflow scenarios
+        id: shared
         if: steps.scope.outputs.scope != 'docs'
         run: |
           python3 scripts/check-tool-versions.py
@@ -89,34 +140,47 @@ jobs:
           if [[ "$status" == 0 ]]; then exit 0; fi
           # Keep check annotations available when full hosted logs have expired.
           python3 - "$GP_CI_DIR/shared-check.log" <<'PYTHON'
-          import re, sys
+          import os, re, sys
+          areas = {'ValidationTests': 'launcher', 'ActionProposalTests': 'actions',
+                   'test_dependabot_maven': 'maven', 'test_dependency_': 'dependency'}
+          area = None
           count = 0
           with open(sys.argv[1], errors='replace') as lines:
               for line in lines:
                   text = re.sub(r'\x1b\[[0-9;]*m', '', line).strip()
                   if re.match(r'^(not ok |✖ |FAIL: |ERROR: |make: \*\*\*)', text):
+                      area = area or next((label for key, label in areas.items() if key in text), None)
                       print('::error title=Shared check::' + text[:500].replace('%', '%25').replace('\r', '%0D'))
                       count += 1
                       if count == 12:
                           break
+          if area:
+              with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
+                  print('area=' + area, file=output)
           PYTHON
           exit "$status"
       - name: Run bounded Java service tests
+        id: java
         if: steps.scope.outputs.scope != 'docs'
         run: python3 tests/unit/test_java_consumer.py --real-service "$GP_CI_DIR/java-service-tests"
       - name: Verify the real Java assertion failure diagnostic
+        id: assertion
         if: steps.scope.outputs.scope != 'docs'
         run: python3 tests/unit/test_java_consumer.py --real-assertion-negative "$GP_CI_DIR/java-assertion-negative"
       - name: Reject a harmless generated link in the real Java container
+        id: link
         if: steps.scope.outputs.scope != 'docs'
         run: python3 tests/unit/test_java_consumer.py --real-link-negative "$GP_CI_DIR/java-generated-link-negative"
       - name: Validate opt-in Node quality in an independent local starter
+        id: node_quality
         if: steps.scope.outputs.scope != 'docs'
         run: node tests/integration/consumer-quality.mjs "$GP_CI_DIR/node-quality-validation"
       - name: Validate opt-in Java quality in an independent committed starter
+        id: java_quality
         if: steps.scope.outputs.scope != 'docs'
         run: node tests/integration/java-quality.mjs "$GP_CI_DIR/java-quality-validation"
       - name: Retire owned validation reports
+        id: retire
         if: always() && steps.scratch.outcome == 'success'
         env:
           JOB_STATUS: ${{ job.status }}
@@ -131,3 +195,57 @@ jobs:
             exit 0
           fi
           rm -r --one-file-system -- "$GP_CI_DIR"
+      - name: Report observed compatibility checks
+        id: outcomes
+        if: always()
+        working-directory: .
+        env:
+          PROFILE: ${{ steps.scope.outputs.scope }}
+          REVIEW: ${{ steps.impact.outputs.review || steps.impact.outcome }}
+          FAILURE_AREA: ${{ steps.shared.outputs.area }}
+          CHECKS: |
+            Source checkout|${{ steps.checkout.outcome }}
+            Validation selection|${{ steps.scope.outcome }}
+            Documentation and inventory|${{ steps.docs.outcome }}
+            Temporary directory|${{ steps.scratch.outcome }}
+            Runtime pin|${{ steps.versions.outcome }}
+            Node setup|${{ steps.node.outcome }}
+            npm install and tool checksums|${{ steps.install.outcome }}
+            Shared suite|${{ steps.shared.outcome }}
+            Java service|${{ steps.java.outcome }}
+            Java assertion diagnostic|${{ steps.assertion.outcome }}
+            Generated link rejection|${{ steps.link.outcome }}
+            Node quality|${{ steps.node_quality.outcome }}
+            Java quality|${{ steps.java_quality.outcome }}
+            Retirement or runner handoff|${{ steps.retire.outcome }}
+        run: |
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+          {
+            echo "### Observed checks · [tests job and diagnostics]($run)"
+            echo
+            echo '| Control | Execution |'
+            echo '| --- | --- |'
+            case "$REVIEW" in
+              success) echo '| Static review | Published above |' ;;
+              NOT_EXECUTED) echo '| Static review | Not executed · trusted analyzer unavailable |' ;;
+              ERROR|failure) echo '| Static review | Error · manual review required |' ;;
+              *) echo '| Static review | Unavailable |' ;;
+            esac
+            while IFS='|' read -r label outcome; do
+              [[ -n "$label" ]] || continue
+              case "$outcome" in
+                success) state=Succeeded ;;
+                failure) state="Failed · inspect $label diagnostics" ;;
+                skipped) state='Blocked · previous step or cancellation'
+                         if [[ "$PROFILE" == docs && "$label" != 'Documentation and inventory' ]]; then state='Skipped · docs profile'; fi ;;
+                cancelled) state=Cancelled ;;
+                *) state=Pending ;;
+              esac
+              printf '| %s | %s |\n' "$label" "$state"
+            done <<< "$CHECKS"
+            echo
+            case "$FAILURE_AREA" in
+              launcher|actions|maven|dependency) echo "Shared failure observed in $FAILURE_AREA tests. Inspect the first failing assertion." ;;
+            esac
+            echo 'Check external integrations separately. Human review pending.'
+          } >> "$GITHUB_STEP_SUMMARY"
