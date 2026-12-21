@@ -23,6 +23,48 @@ def setUpModule():
 
 
 class ScopeTests(unittest.TestCase):
+    def test_coordinated_patch_triggers_both_migrations_and_full_resolution(self):
+        import sys
+        from unittest.mock import patch
+        with patch.object(sys, 'path', [str(script.parent / 'dependencies'), *sys.path]):
+            from updates import APK, DEB, paths
+        for families, expected in ((APK, 'apk'), (('apt',), 'deb'), (('glibc',), 'deb'),
+                                   (('apt', 'glibc'), 'deb'), (DEB, 'deb'), (APK | DEB, 'all')):
+            with self.subTest(families=list(families)):
+                changed = sorted(set().union(*(paths(name) for name in families)))
+                jobs = scope.envelope_jobs(changed)
+                self.assertTrue({'producer', 'admission'} <= set(jobs))
+                self.assertEqual(scope.dependency_checks(changed, jobs), ('all', expected))
+
+    def test_preflight_covers_all_deployments_and_selects_consumer_migrations_by_input(self):
+        fixed = 'implementation/services/quotes-node/Dockerfile'
+        node = 'templates/node-http/service/Dockerfile'
+        java = 'templates/java-http/service/Dockerfile'
+        both = 'implementation/tests/integration/experimental-envelope-observations.py'
+        for paths, jobs, resolution, migrations in (
+                (None, ['selection'], 'none', 'none'), ([], ['controller'], 'none', 'none'),
+                ([], ['producer'], 'apk', 'apk'), ([], ['admission'], 'all', 'all'),
+                ([node, fixed, both], ['producer', 'admission'], 'all', 'apk'),
+                ([java, both], ['producer', 'admission'], 'all', 'deb'),
+                ([fixed, java], ['producer', 'admission'], 'all', 'all'),
+                ([java, 'future-tool'], ['admission'], 'all', 'all'),
+                ([both], ['producer', 'admission'], 'all', 'all'),
+                (None, list(scope.ENVELOPE_JOBS), 'all', 'all')):
+            with self.subTest(paths=paths, jobs=jobs):
+                self.assertEqual(scope.dependency_checks(paths, jobs), (resolution, migrations))
+
+    def test_preflight_gates_expensive_work_and_checks_retirement(self):
+        workflow = (script.parents[2] / '.github/workflows/experimental-envelope.yml').read_text()
+        plan = workflow.split('  scope:\n', 1)[1].split('\n  selection:\n', 1)[0]
+        for item in ('--dependencies', 'maintenance.py verify --family', 'steps.plan.outputs.resolve',
+                     'steps.plan.outputs.migrations', 'consumer-template.test.mjs', 'java-consumer.test.mjs',
+                     'if: always()', 'label=gp.dependency-check'):
+            self.assertIn(item, plan)
+        tooling = 'npm ci --prefix implementation/tooling --ignore-scripts --no-audit --no-fund'
+        self.assertIn(tooling, plan)
+        self.assertLess(plan.index('maintenance.py verify'), plan.index(tooling))
+        self.assertLess(plan.index(tooling), plan.index('node --test'))
+
     def test_envelope_selection_is_independent_of_future_branch_names(self):
         from unittest.mock import patch
         with patch.dict(os.environ, GITHUB_HEAD_REF='fix/controller-startup'):
@@ -65,6 +107,15 @@ class ScopeTests(unittest.TestCase):
                           ['src/envelope-controller.py', path]):
                 with self.subTest(paths=paths):
                     self.assertEqual(scope.envelope_jobs(paths), list(scope.ENVELOPE_JOBS))
+
+    def test_apk_helpers_cover_producer_and_admission(self):
+        profile = 'implementation/tests/integration/experimental-envelope-profile.py'
+        observations = 'implementation/tests/integration/experimental-envelope-observations.py'
+        for helpers in ([profile], [observations], [profile, observations]):
+            for paths in (helpers, ['docs/EN/consumer-quickstart.md', *helpers]):
+                with self.subTest(paths=paths):
+                    self.assertEqual(scope.envelope_jobs(paths), ['producer', 'admission'])
+        self.assertEqual(scope.envelope_jobs([profile, observations, 'future-tool']), list(scope.ENVELOPE_JOBS))
 
     def test_known_experimental_inputs_keep_their_scopes(self):
         for name, jobs in [
@@ -250,6 +301,8 @@ class StackHistoryTests(unittest.TestCase):
     def test_inherited_inputs(self):
         for path, jobs in [
             ('implementation/tests/integration/experimental-envelope-alt-crypto.py', self.all_jobs),
+            ('implementation/tests/integration/experimental-envelope-profile.py', ['producer', 'admission']),
+            ('implementation/tests/integration/experimental-envelope-observations.py', ['producer', 'admission']),
             ('src/other.mjs', ['producer', 'admission']),
             (self.controller, ['controller', 'admission']),
             ('src/contracts.mjs', ['selection', 'producer', 'admission']),

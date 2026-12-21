@@ -161,8 +161,6 @@ ADMISSION_ONLY = {
     'implementation/tests/integration/experimental-envelope-f13.mjs',
     'implementation/tests/integration/experimental-envelope-f13.sh',
     'implementation/tests/integration/experimental-envelope-matrix.py',
-    'implementation/tests/integration/experimental-envelope-observations.py',
-    'implementation/tests/integration/experimental-envelope-profile.py',
     'implementation/tests/integration/experimental-envelope-resilience.py',
     'implementation/tests/integration/experimental-envelope-retirement.py',
     'implementation/tests/integration/experimental-envelope-rotation.mjs',
@@ -181,6 +179,11 @@ def envelope_jobs(paths, requested='auto'):
     selected = set()
     for path in paths:
         if guide(path):
+            continue
+        # The producer's APK preflight imports the same contract as admission.
+        if path in {'implementation/tests/integration/experimental-envelope-profile.py',
+                    'implementation/tests/integration/experimental-envelope-observations.py'}:
+            selected.update(('producer', 'admission'))
             continue
         if path in ADMISSION_ONLY:
             selected.add('admission')
@@ -219,6 +222,26 @@ def envelope_jobs(paths, requested='auto'):
     return [job for job in ENVELOPE_JOBS if job in selected]
 
 
+def dependency_checks(paths, jobs):
+    """Resolve everything a selected job deploys. Narrow only extra migration tests."""
+    if 'admission' not in jobs:
+        return ('apk', 'apk') if 'producer' in jobs else ('none', 'none')
+    # Admission always deploys both consumers, even for an isolated change.
+    inputs = {path for path in paths or () if not guide(path)}
+    shared = {
+        'implementation/tests/integration/experimental-envelope-observations.py',
+        'implementation/tests/policies/test_experimental_envelope_observations.py',
+        'implementation/tests/policies/test_experimental_envelope_matrix.py',
+    }
+    for kind, recipes, test in (
+            ('apk', {'implementation/services/quotes-node/Dockerfile', 'templates/node-http/service/Dockerfile'},
+             'implementation/tests/unit/consumer-template.test.mjs'),
+            ('deb', {'templates/java-http/service/Dockerfile'}, 'implementation/tests/unit/java-consumer.test.mjs')):
+        if inputs & recipes and inputs <= shared | recipes | {test}:
+            return 'all', kind
+    return 'all', 'all'
+
+
 def check_links(root, paths):
     errors = []
     for name in paths or ():
@@ -250,6 +273,7 @@ def main():
     parser.add_argument('--check-links', action='store_true')
     parser.add_argument('--pr-head')
     parser.add_argument('--envelope', choices=('auto','all',*ENVELOPE_JOBS))
+    parser.add_argument('--dependencies', action='store_true', help='include resolution and migration test scopes')
     args = parser.parse_args()
     comparison = None
     if args.pr_head is not None and args.envelope in (None, 'auto'):
@@ -260,6 +284,10 @@ def main():
     if args.envelope:
         selected = envelope_jobs(paths, args.envelope)
         print('lanes=' + json.dumps(selected, separators=(',', ':')))
+        if args.dependencies:
+            resolve, migrations = dependency_checks(paths, selected)
+            print(f'resolve={resolve}')
+            print(f'migrations={migrations}')
         if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
             with open(summary, 'a', encoding='utf-8') as stream:
                 mode = comparison.reason if comparison else 'direct' if args.envelope == 'auto' else 'manual'

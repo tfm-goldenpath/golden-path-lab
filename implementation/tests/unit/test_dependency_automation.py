@@ -62,6 +62,80 @@ class Automation(unittest.TestCase):
                 preview.assert_not_called()
                 listing.assert_not_called()
 
+    def test_cli_applies_independent_and_coordinated_patches_from_complete_feeds(self):
+        original = inventory(ROOT)
+        for selected in (('apt',), ('glibc',), ('apt', 'glibc'), tuple(original['families'])):
+            with self.subTest(selected=selected):
+                self._check_patch(original['families'], selected)
+                self.assertEqual(inventory(ROOT), original)
+
+    def _check_patch(self, pins, selected):
+        import subprocess
+        import tempfile
+        import maintenance
+        import sources
+        from inventory import APK, DEB, SOURCES
+
+        cutoff = next_ubuntu_snapshot(pins)
+        targets = {name: advance(pins[name], cutoff, steps=2) for name in selected}
+        intermediate = {name: advance(pins[name], cutoff)['version'] for name in selected}
+
+        def discover(inv, ecosystem, *, snapshot):
+            self.assertEqual(snapshot, cutoff if ecosystem == 'deb' else None)
+            rows = {}
+            for name, pin in inv['families'].items():
+                row = dict(targets.get(name, pin), available=name not in selected or ecosystem == 'deb')
+                del row['ecosystem']
+                rows[name] = row
+            return rows
+
+        alpine = dict(distroversion='v3.23', reponame='main', packages=[])
+        for name in APK:
+            fixes = {intermediate[name]: ['CVE-2026-12345']} if name in selected else {}
+            alpine['packages'].append(dict(pkg=dict(name=name, secfixes=fixes)))
+        items = [dict(name=name, is_source=True, version=intermediate[name]) for name in DEB if name in selected]
+        notices = [dict(id='USN-9998-1', release_packages={'noble': items})]
+        if 'shadow' in selected:
+            later = advance(pins['shadow'], cutoff, steps=3)['version']
+            notices.insert(0, dict(id='USN-9999-1', release_packages={'noble': [
+                dict(name='shadow', is_source=True, version=later)]}))
+        noble = dict(offset=0, limit=20, total_results=len(notices), notices=notices)
+        feeds = [json.dumps(p).encode() for p in (alpine, noble)]
+        with patch.object(maintenance, 'manifest', return_value='ok'), patch.object(maintenance, 'datetime') as dt, \
+                patch.object(maintenance, 'discover', side_effect=discover), \
+                patch.object(sources, 'get', side_effect=feeds) as vendor, \
+                patch.object(auto, 'get', return_value=b'[]') as listing, \
+                patch.object(sys, 'argv', ['automation.py', '--diff']), \
+                patch('sys.stdout', new_callable=io.StringIO) as stream:
+            dt.now.return_value = datetime.strptime(cutoff, SNAPSHOT_FORMAT).replace(tzinfo=timezone.utc)
+            self.assertEqual(auto.main(), int('shadow' in selected))
+        self.assertEqual(vendor.call_count, 2)
+        listing.assert_called_once()
+        data = json.loads(stream.getvalue().splitlines()[0])
+        proposal, = [p for p in data['proposals'].values() if p['action'] == 'create']
+        self.assertEqual(proposal['families'], sorted(selected))
+        self.assertEqual(proposal['repeat'], 'unchanged')
+        if 'shadow' in selected:
+            self.assertIn('USN-9999-1', proposal['body'])
+            self.assertEqual(data['families']['shadow']['pendingAdvisories'][0]['fixedVersion'], later)
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            for path in set(SOURCES).union(proposal['paths']):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_bytes((ROOT / path).read_bytes())
+            subprocess.run(['git', 'apply', '-'], cwd=root, input=proposal['patch'], text=True, check=True,
+                           env={k: v for k, v in os.environ.items() if not k.startswith('GIT_')})
+            projected = inventory(root)['families']
+            self.assertEqual(projected, pins | targets)
+            for name in selected:
+                entry = data['families'][name]
+                self.assertEqual(entry['advisories'][0]['fixedVersion'], intermediate[name])
+                self.assertEqual(projected[name], entry['candidate'])
+                if name in DEB:
+                    self.assertEqual(entry['checkedSnapshot'], cutoff)
+                    self.assertEqual(entry['source'], f'https://snapshot.ubuntu.com/ubuntu/{cutoff}/')
+                    self.assertEqual(projected[name]['snapshot'], cutoff)
+
     def test_action_distinguishes_the_signed_pin_from_the_later_notice(self):
         pins = inventory(ROOT)['families']
         shadow = pins['shadow']

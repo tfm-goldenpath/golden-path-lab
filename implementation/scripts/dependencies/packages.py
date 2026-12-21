@@ -41,6 +41,8 @@ shift
 apt-get --error-on=any update >&2
 for pin do
     name=${pin%%=*}
+    # --only-upgrade can silently skip a target missing from the base image.
+    [ "$(dpkg-query -W -f='${Status}' "$name")" = 'install ok installed' ] || exit 84
     apt-cache -o Dir::State::status=/tmp/status --no-all-versions show "$name" > /tmp/record
     version=$(awk '/^Version: / {print $2}' /tmp/record)
     dpkg --compare-versions "$version" ge "${pin#*=}" || exit 83
@@ -76,6 +78,8 @@ def _retire(owner):
 
 
 def _failure(code, text):
+    if code == 84:
+        return 'missing-base-package'
     if code == 81 or re.search('exec format error|no matching manifest', text):
         return 'architecture'
     if re.search('signature|no_pubkey|badsig|hash sum mismatch|checksum mismatch|'
@@ -95,14 +99,26 @@ def _failure(code, text):
     return 'repository'
 
 
-def _run(image, script, *args):
+def _launch(image, script, *args):
     owner = 'gp.dependency-check=' + secrets.token_hex(16)
     command = ['docker', 'run', '--rm', '--quiet', '--label', owner, '--platform', 'linux/amd64',
                '--read-only', '--user', '65534:65534', '--cap-drop=ALL', '--security-opt=no-new-privileges',
                '--memory=512m', '--cpus=1', '--pids-limit=64', '--tmpfs', '/tmp:rw,noexec,nosuid,nodev,size=160m,mode=1777',
                '--entrypoint', '/bin/sh', image, '-ec', script, 'package-check', *args]
     try:
-        proc = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=150)
+        return subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=150)
+    finally:
+        _retire(owner)
+
+
+def apk_resolution_probe(image, *pins):
+    """Reuse the solver and cleanup while preserving the producer's diagnostics."""
+    return _launch(image, _SOLVE, *pins)
+
+
+def _run(image, script, *args):
+    try:
+        proc = _launch(image, script, *args)
         # APK may return success on a partial fetch. Never infer absence then.
         if proc.returncode or re.search(r'^WARNING: (?:fetching|opening)', proc.stderr, re.M | re.I):
             reason = _failure(proc.returncode, proc.stderr.lower())
@@ -113,8 +129,6 @@ def _run(image, script, *args):
         raise ValueError('package check: timeout') from None
     except OSError:
         raise ValueError('package check: launcher') from None
-    finally:
-        _retire(owner)
 
 
 def apk_version(value):
