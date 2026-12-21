@@ -64,6 +64,28 @@ The dependency graph inventories recognized manifests and resolved dependencies 
    guards: diagnose the failing contract, add an explicitly reviewed compatibility
    adjustment or reject/defer the upgrade. Do not bypass CI or approve automatically.
 
+## Reviewing Maven and Actions
+
+1. Inspect upstream notes, advisories and the whole diff. Reject an incomplete proposal or complete it in a reviewed change with the coupled files below. Do not remove guards to fix a failed check.
+2. **Maven.** Require exact numeric versions. Preserve Java 25, the build timestamp, executable JAR, Surefire test and memory controls and the JaCoCo transformation. Rebuild and test the independent consumer. Migrate its `service/pom.xml` with the engine commit. The builder, runtime, engine Maven and JaCoCo have separate pins.
+3. **Actions.** Compare the publisher's release, tag (peel annotated tags), commit, `action.yml`, Node runtime and nested actions before editing the [reviewed SHA/tag pairs](../../../implementation/tests/policies/test_dependabot_actions.py). Reject untagged commits. [GitHub](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories) may advance an untagged pin to the latest commit. Keep 40 hex characters, check inline versions and synchronize all occurrences, including both starter workflows for checkout and setup-node and `lane_a_validation_test.py` where pinned. Review token scope and disable checkout credential persistence. The current JS actions use Node 24. Composite upload-pages-artifact v5.0.0 pins its own upload-artifact v7.0.0, independent of the direct v7.0.2.
+4. **Pages.** Dependabot may propose the change. Review configure-pages and deploy-pages against the separate [Rego allowlist](../../../implementation/policies/conftest/workflow.rego) before updating it. Test F01/F02, the real Pages policy and offline packaging. Never dispatch publication for validation.
+
+From the repository root in the pinned environment, run the following checks
+
+```bash
+make -C implementation setup-validation
+python3 -B -I -S -m unittest discover -s implementation/tests/policies -p 'test_dependabot*.py'
+python3 -B -I -S implementation/tests/unit/test_ci_scope.py
+make -C implementation test
+```
+
+The first tests use temporary synthetic patches. They verify the contracts without contacting a resolver. Shared CI checks policies, guards, packaging and real Node/Java quality. An isolated schedule, updater test or Pages workflow edit needs no experimental cluster. A POM change selects producer and admission. Tooling, unknown inputs and mixed configuration with runtime inputs retain full experimental checks. [Dependabot PRs](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-on-actions) use read-only validation without Actions secrets. Never run PR code with deployment permissions.
+
+## After merge and rollback
+
+Check **Insights → Dependency graph → Dependabot** on the default branch. For each directory inspect the job revision, logs, recognized inputs, errors and PRs. Verify every generated diff and its checks. An empty set of proposals may be legitimate. If a scope proves unsafe, revert that schedule and its configuration expectations in a reviewed PR. Keep the independent guards, npm baseline, alerts and existing history. Review outstanding PRs separately.
+
 ## Tooling decision · 14 December 2026
 
 [CLI changes](https://github.com/devcontainers/cli/blob/v0.92.0/CHANGELOG.md) cover tag and digest references and symlinks in 0.90, Docker arguments and OCI diagnostics in 0.91, then dependencies and [Node ≥22.12.0](https://github.com/devcontainers/cli/blob/v0.92.0/package.json) in 0.92. Use 0.92.0 directly. The independent 0.89.0 assertion explains the [#97 test failure](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49235447771/job/151469097701). The separate registry timeout on its older base did not establish a CLI regression.
@@ -97,16 +119,6 @@ Execution-source hashes identify the tested working tree; normal final-commit
 push/PR CI results are recorded in the PR; the first observed service
 job remains pending after merge. Configuration correctness alone establishes
 neither dependency compatibility nor a completed Dependabot run.
-
-## Rollback and review
-
-To retire this schedule, remove `.github/dependabot.yml` in a reviewed PR and
-update its contract test/inventory accordingly, retaining these observations.
-Do not delete evidence, suppress alerts or change security-update settings. Existing
-security PRs and repository-wide alert behavior are a separate concern. No new
-credentials, packages, images or persistent services were created. Codex assisted
-configuration, tests and documentation; human review remains pending. P00/P01,
-admission and experimental acceptance gates remain unchanged.
 
 ## First observed service execution — inspected 4 November 2026
 

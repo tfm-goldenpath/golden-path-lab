@@ -63,6 +63,28 @@ El grafo de dependencias inventaría los manifiestos reconocidos y las dependenc
 5. Fusionar solo tras revisión. Si falla una guarda en una PR limitada a paquetes,
    diagnosticar y proponer compatibilidad revisada o aplazar/rechazar. No eludir CI.
 
+## Revisión de Maven y Actions
+
+1. Revisar notas del proveedor, avisos y todo el diff. Rechazar una propuesta parcial o completarla en un cambio revisado con los archivos vinculados. Conservar las guardas ante un fallo.
+2. **Maven.** Exigir versiones numéricas exactas. Mantener Java 25, fecha de construcción, JAR ejecutable, controles de pruebas y memoria de Surefire y transformación de JaCoCo. Reconstruir y probar el consumidor independiente. Migrar su `service/pom.xml` junto con el commit del motor. El compilador, el entorno de ejecución, Maven del motor y JaCoCo se fijan aparte.
+3. **Actions.** Contrastar release, tag (resolver los anotados hasta el commit), SHA, `action.yml`, versión de Node y acciones anidadas del editor antes de modificar los [pares SHA/tag revisados](../../../implementation/tests/policies/test_dependabot_actions.py). Rechazar commits sin tag. [GitHub](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories) puede avanzar esas referencias al último commit. Conservar 40 dígitos hexadecimales, revisar comentarios de versión y sincronizar las repeticiones, incluidas las dos plantillas para checkout y setup-node y las referencias en `lane_a_validation_test.py`. Revisar permisos y desactivar la persistencia de credenciales de checkout. Las acciones JS actuales usan Node 24. La compuesta upload-pages-artifact v5.0.0 fija su propia upload-artifact v7.0.0, independiente de la directa v7.0.2.
+4. **Pages.** Dependabot puede proponer el cambio. Contrastar configure-pages y deploy-pages con la [lista independiente de Rego](../../../implementation/policies/conftest/workflow.rego) antes de actualizarla. Probar F01/F02, la política real de Pages y el empaquetado local. No lanzar la publicación para validar.
+
+Desde la raíz del repositorio y con el entorno fijado, ejecutar
+
+```bash
+make -C implementation setup-validation
+python3 -B -I -S -m unittest discover -s implementation/tests/policies -p 'test_dependabot*.py'
+python3 -B -I -S implementation/tests/unit/test_ci_scope.py
+make -C implementation test
+```
+
+Las primeras pruebas aplican parches sintéticos temporales. Verifican contratos sin contactar con un resolvedor. La CI compartida comprueba políticas, guardas, empaquetado y calidad real de Node y Java. Modificar aisladamente calendarios, pruebas del actualizador o el workflow de Pages evita preparar un clúster experimental. Cambiar el POM selecciona productor y admisión. Tooling, entradas desconocidas y mezclas de configuración con ejecución conservan todos los controles experimentales. Las [PR de Dependabot](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-on-actions) se validan en solo lectura y sin secretos de Actions. Nunca ejecutar código de PR con permisos de despliegue.
+
+## Tras el merge y reversión
+
+Consultar **Insights → Dependency graph → Dependabot** en la rama predeterminada. Revisar por directorio la revisión del job, logs, entradas reconocidas, errores y PR. Verificar cada diff generado y sus controles. Puede no haber propuestas. Si un alcance resulta inseguro, revertir ese calendario y sus expectativas de configuración en una PR revisada. Mantener guardas independientes, configuración npm original, alertas e históricos. Revisar las PR pendientes por separado.
+
 ## Decisión de herramientas · 14 de diciembre de 2026
 
 Los [cambios de CLI](https://github.com/devcontainers/cli/blob/v0.92.0/CHANGELOG.md) abarcan referencias con tag y digest y enlaces en 0.90, argumentos Docker y diagnóstico OCI en 0.91, y dependencias y [Node ≥22.12.0](https://github.com/devcontainers/cli/blob/v0.92.0/package.json) en 0.92. Usar directamente 0.92.0. La expectativa independiente de 0.89.0 explica el [fallo de #97](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49235447771/job/151469097701). El timeout del registro en su base anterior no demostró una regresión de la CLI.
@@ -92,12 +114,6 @@ Rego/Kyverno, F01/F02 y Cosign local), inventario de 538 rutas, sus 10 pruebas,
 archivo y pasó tras crearlo. Los hashes registran los bytes locales ejecutados;
 la PR conserva resultados de CI ordinaria push/PR sobre el commit final; la primera ejecución observada del servicio queda pendiente tras merge.
 Una configuración correcta no acredita compatibilidad de futuras dependencias.
-
-Para retirar el calendario, eliminar `.github/dependabot.yml` mediante PR revisada
-y ajustar su prueba/inventario; conservar este registro y las evidencias. No
-suprimir alertas ni cambiar ajustes de seguridad. No se crearon credenciales,
-paquetes, imágenes ni servicios persistentes. Asistencia Codex; revisión humana
-pendiente. P00/P01, admisión y límites experimentales permanecen intactos.
 
 ## Primera ejecución observada — consulta del 4 de noviembre de 2026
 
