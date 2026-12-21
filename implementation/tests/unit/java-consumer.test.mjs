@@ -60,6 +60,25 @@ test('Java consumer must commit the refreshed Dockerfile with the engine pin', t
   assert.equal(receipt.binding.engineCommit,sha);
   assert.equal(receipt.commit,refreshed);
 });
+test('Java consumer must migrate the reviewed POM with the engine pin', t => {
+  const {e,c} = fixture(t);
+  const template = join(e,'templates/java-http/service/pom.xml');
+  const original = fs.readFileSync(template,'utf8');
+  const candidate = original.replace(/(<artifactId>junit-jupiter<\/artifactId>\s*<version>\d+\.\d+\.)(\d+)/,
+    (_, prefix, patch) => prefix + (Number(patch) + 1));
+  assert.notEqual(candidate, original);
+  fs.writeFileSync(template,candidate);
+  const next = commit(e);
+  const path = join(c,'golden-path.json'), config = JSON.parse(fs.readFileSync(path));
+  config.engine.commit = next;
+  fs.writeFileSync(path,JSON.stringify(config));
+  commit(c);
+  assert.throws(() => captureConsumer(e,c), /Unsupported build context pom\.xml/);
+  fs.copyFileSync(template,join(c,'service/pom.xml'));
+  const migrated = commit(c), receipt = captureConsumer(e,c);
+  assert.equal(receipt.binding.engineCommit,next);
+  assert.equal(receipt.commit,migrated);
+});
 test('Java fixed configuration rejects mutable POMs, added Maven settings and generated input contamination',t=>{
  const {e,c}=fixture(t),pom=join(c,'service/pom.xml'),bytes=fs.readFileSync(pom,'utf8');
  for(const version of ['1.0-SNAPSHOT','LATEST','[1,2)']) {

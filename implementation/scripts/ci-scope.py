@@ -150,6 +150,18 @@ def profile(paths):
 
 ENVELOPE_JOBS = ('selection', 'producer', 'controller', 'admission')
 
+# Shared CI covers updater contracts, manual Pages packaging and repository
+# inventory. None of these files is consumed by an experimental deployment.
+SHARED_CI_ONLY = {
+    '.github/dependabot.yml',
+    '.github/workflows/demo-pages.yml',
+    'docs/EN/maintainers/repository-inventory.json',
+    'implementation/tests/policies/test_dependabot.py',
+    'implementation/tests/policies/test_dependabot_actions.py',
+    'implementation/tests/policies/test_dependabot_maven.py',
+    'implementation/tests/policies/test_dependabot_proposals.py',
+}
+
 # Only reviewed helpers have a narrow scope. An unfamiliar name falls through
 # to full validation even if it shares a prefix or suffix with one of these.
 ADMISSION_ONLY = {
@@ -176,10 +188,12 @@ def envelope_jobs(paths, requested='auto'):
         if requested not in ENVELOPE_JOBS:
             raise ValueError('Unknown envelope validation profile')
         return [requested]
+    # Apply the exception only to whole changes. Mixed inputs retain full fallback.
+    inputs = {path for path in paths if not guide(path)}
+    if inputs <= SHARED_CI_ONLY:
+        return []
     selected = set()
-    for path in paths:
-        if guide(path):
-            continue
+    for path in inputs:
         # The producer's APK preflight imports the same contract as admission.
         if path in {'implementation/tests/integration/experimental-envelope-profile.py',
                     'implementation/tests/integration/experimental-envelope-observations.py'}:

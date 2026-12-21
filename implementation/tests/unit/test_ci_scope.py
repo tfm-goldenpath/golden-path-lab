@@ -23,6 +23,36 @@ def setUpModule():
 
 
 class ScopeTests(unittest.TestCase):
+    def test_updater_configuration_and_pages_keep_shared_checks_without_deployment(self):
+        config = '.github/dependabot.yml'
+        tests = ['implementation/tests/policies/test_dependabot' + suffix + '.py'
+                 for suffix in ('', '_actions', '_maven', '_proposals')]
+        for paths in ([config], ['.github/workflows/demo-pages.yml'],
+                      [config, *tests, 'docs/EN/maintainers/repository-inventory.json',
+                       'docs/ES/maintainers/dependabot-tooling.md']):
+            with self.subTest(paths=paths):
+                self.assertEqual(scope.profile(paths), 'full')
+                self.assertEqual(scope.envelope_jobs(paths), [])
+                self.assertEqual(scope.dependency_checks(paths, []), ('none', 'none'))
+                self.assertEqual(scope.envelope_jobs(paths, 'all'), list(scope.ENVELOPE_JOBS))
+
+    def test_dependency_changes_preserve_shared_checks_and_runtime_coverage(self):
+        all_jobs = list(scope.ENVELOPE_JOBS)
+        pom = 'templates/java-http/service/pom.xml'
+        for paths, jobs in (
+                ([pom], ['producer', 'admission']),
+                (['templates/node-http/service/package-lock.json'], ['producer', 'admission']),
+                (['implementation/services/quotes-node/package.json'], ['producer', 'admission']),
+                (['implementation/tooling/package.json', 'implementation/tooling/package-lock.json'], all_jobs),
+                (['.github/workflows/ci.yml', 'templates/java-http/.github/workflows/ci.yml'], all_jobs),
+                (['.github/workflows/demo-pages.yml', 'implementation/policies/conftest/workflow.rego'], all_jobs),
+                (['.github/dependabot.yml', pom], all_jobs),
+                (['.github/dependabot.yml', 'implementation/tests/policies/test_dependabot_new.py'], all_jobs)):
+            with self.subTest(paths=paths):
+                self.assertEqual(scope.profile(paths), 'full')
+                self.assertEqual(scope.envelope_jobs(paths), jobs)
+                self.assertEqual(scope.dependency_checks(paths, jobs), ('all', 'all'))
+
     def test_coordinated_patch_triggers_both_migrations_and_full_resolution(self):
         import sys
         from unittest.mock import patch
@@ -300,6 +330,9 @@ class StackHistoryTests(unittest.TestCase):
 
     def test_inherited_inputs(self):
         for path, jobs in [
+            ('.github/dependabot.yml', []),
+            ('templates/java-http/service/pom.xml', ['producer', 'admission']),
+            ('implementation/tooling/package-lock.json', self.all_jobs),
             ('implementation/tests/integration/experimental-envelope-alt-crypto.py', self.all_jobs),
             ('implementation/tests/integration/experimental-envelope-profile.py', ['producer', 'admission']),
             ('implementation/tests/integration/experimental-envelope-observations.py', ['producer', 'admission']),
