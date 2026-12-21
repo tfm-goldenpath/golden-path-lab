@@ -1,11 +1,36 @@
-# Actualizaciones programadas del tooling
+# Actualizaciones y responsables de dependencias
 
-[English](../../EN/maintainers/dependabot-tooling.md) · [TODO](../../../implementation/TODO.md)
+[English](../../EN/maintainers/dependabot-tooling.md) · [Plan](cloud-execution-plan.md#m271) · [TODO](../../../implementation/TODO.md)
 
-Base: main fusionado `9e68811b13cb202bc0231ba1b9b0de3e8f592ae4`, consultado el
-3 de noviembre de 2026; rama `chore/dependabot-tooling`. No se encontró configuración
-previa local de Dependabot YAML, Renovate JSON/JSON5/rc ni configuración embebida
-en paquetes. Se añade una única definición.
+## Quién propone cada cambio
+
+Consulta las versiones en las declaraciones siguientes y usa el [inventario de contenedores](cloud-execution-plan.md#m271) para las imágenes y paquetes repetidos. Las rutas que empiezan por `I/` están bajo `implementation/`. Los enlaces de compatibilidad de `implementacion/`, las expectativas de pruebas y los ejemplos de las guías siguen a la fuente canónica. Cada fila asigna un solo responsable de proponer versiones. Varias fuentes pueden detectar problemas. La CI verifica la propuesta y decide una persona.
+
+| Dependencia y ecosistema | Declaración canónica → referencias vinculadas | Responsable y estado | Verificación, motivo y riesgo residual |
+| --- | --- | --- | --- |
+| npm · AJV, formatos y CLI de Dev Containers | `I/tooling/package.json` → lock y guardas de SBOM y Lane A descritas abajo | Dependabot · activo | Verificar versiones directas e integridad transitiva con `npm ci`. Un lock válido puede fallar en una guarda independiente. |
+| npm · quotes-node y plantilla Node | `I/services/quotes-node/`, `templates/node-http/service/` → paquete y lock respectivos | Mantenedor · sin paquetes externos | Probar ambos con Node 24. Revisar la asignación antes de añadir dependencias. |
+| npm · Codex opcional | `I/.devcontainer/codex/` → lock, install-tools.sh y prueba de imagen | Mantenedor · independiente | Verificar paquetes de plataforma y CLI sin conexión. Fuera de la entrega y separado del lanzador. |
+| Maven · JUnit Jupiter y cinco plugins | [POM de plantilla](../../../templates/java-http/service/pom.xml) → POM del consumidor, revisión del motor y pruebas de calidad Java | Dependabot · candidato | Mantener versiones exactas y probar Java 25. Falta un lock completo de transitivas. |
+| Actions · checkout, setup-node, upload-artifact, attest, devcontainers/ci y tres acciones de Pages | [Workflows raíz](../../../.github/workflows/) → CI de ambas plantillas, pruebas de Lane A y política de Pages | Dependabot · candidato | Verificar tag oficial y SHA completo, F01/F02, plantillas y empaquetado. El descubrimiento raíz omite las copias anidadas. |
+| Docker · servicio, compilador y entorno Java, base de desarrollo | `I/versions.env`, `src/java-toolchain.json` → cuatro Dockerfiles, prueba del entorno y consumidores independientes | Mantenedor · coordinado | Verificar tag linux/amd64, índice, digest, paquetes firmados, construcción, SBOM y Trivy. El soporte Docker por sí solo no sincroniza JSON y shell. |
+| APK · BusyBox/OpenSSL y APT · apt/glibc/shadow | Dos recetas Node y Dockerfile Java → instantáneas de Ubuntu, hashes, observaciones experimentales y pruebas | [M2.7.1](cloud-execution-plan.md#m271) · simulación | Resolución firmada y migraciones. Persisten posibles retiradas, avisos tardíos y lagunas históricas. |
+| SO de desarrollo y Dev Containers | `I/.devcontainer/{Dockerfile,debian.sources}`, tres `devcontainer.json`, incluidos `.devcontainer/{defense,implementation}/` → tres locks y pruebas de entorno | Mantenedor · coordinado | Revisar aparte las fuentes fechadas Debian y los paquetes instalados. Las actualizaciones nativas de Features mantienen locks, pero fijan la versión mayor. Se exigen versiones exactas de la Feature Docker-in-Docker, Docker y Buildx en las tres configuraciones. |
+| Node/npm, Docker/Buildx, kind, kubectl y Kubernetes | `I/versions.env` → instaladores, opciones de Feature, imagen kind y guardas de entorno | Mantenedor · manual | Verificar archivos, integridad de npm, compatibilidad del clúster y digests conjuntamente. La retirada de binarios puede impedir reconstruir. |
+| JDK, Maven del motor y JaCoCo | `src/java{,-quality}-toolchain.json` → compilador, ejecución, calidad, pruebas y guía rápida | Mantenedor · manual | Verificar descargas, ambos JAR y cobertura. Los cambios del POM no validan estos hashes. |
+| Trivy, Cosign, Kyverno, Conftest, Helm, act, chart e imágenes Kyverno, BuildKit y Zot | `I/tools.lock.json` → instaladores, `src/check-tool-versions.py`, políticas y pruebas | Mantenedor · manual | Revisar editor, URL, checksum, plataforma y firmante con fuentes independientes. Verificar versiones desplegadas y cobertura de la base del escáner. Sin versión independiente de Syft. |
+| Controlador y cliente experimental de Sigstore | `src/envelope-controller.py` → chart, imagen, CRD, raíz, instalador y ensayo | Mantenedor · aislado | Verificar firmas, digests, RBAC y recuperación. Sin adoptar el backend. |
+| Esquema, demo y controles de laboratorio | `I/schemas/cyclonedx-1.7/lock.json`, `I/demo/pages-source.lock.json`, `I/tests/fixtures/`, casos de escenarios y evidencias históricas | Excluidos de rutina | Revisar hashes de proveedor y demo aparte. Conservar entradas vulnerables deliberadas y sus oráculos. Evaluar las alertas sin reescribir históricos. |
+
+## Elección de actualizador
+
+Los [ecosistemas de GitHub](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories) y sus [opciones](https://docs.github.com/en/code-security/reference/supply-chain-security/dependabot-options-reference) cubren locks npm, declaraciones Maven y propuestas por SHA de Actions con límites y agrupaciones por directorio. El servicio alojado existente evita otro escritor. Agrupar o conservar digests no garantiza compatibilidad entre políticas, shell, JSON y archivos de sumas.
+
+Las [reglas de Renovate](https://docs.renovatebot.com/configuration-options/) permiten agrupar gestores, filtrar rutas, mantener locks y fijar digests. Los [gestores de expresiones regulares](https://docs.renovatebot.com/modules/manager/regex/) podrían vincular declaraciones especiales. Un ensayo independiente podría comprobar un binario y su suma frente a metadatos firmados del proveedor. Habría que revisar extracción y sustitución, exclusión de fixtures, permisos de la aplicación alojada o aislamiento del runner propio, secretos y mantenimiento. Transferir primero la responsabilidad para evitar PR duplicadas. Sin instalar ni configurar Renovate.
+
+## Propuestas observadas el 21 de diciembre de 2026
+
+En `995ff0f`, se recomienda retirar [#23](https://github.com/tfm-goldenpath/golden-path-lab/pull/23) y [#72](https://github.com/tfm-goldenpath/golden-path-lab/pull/72) tras revisión del propietario. Main incluye AJV 8.20.0 con fast-uri 3.1.9 y CLI 0.92.0. Los locks antiguos recuperarían fast-uri 3.1.8 o versiones anteriores de la CLI. El [job npm](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50751363722) propuso CLI 0.93.0 en [#120](https://github.com/tfm-goldenpath/golden-path-lab/pull/120). El lock coincide con el paquete, pero la [CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50751483911) rechaza la versión sin revisar. Evaluar en un cambio independiente la versión e integridad de la CLI en `I/scripts/lane-a-validation.py`, las tres configuraciones, las pruebas del lanzador y la guía de Lane A.
 
 ## Alcance y operación
 
@@ -40,7 +65,7 @@ No forzar upgrades ni inferir ejecución del servicio a partir de pruebas locale
 2. Comprobar compatibilidad AJV/plugins: versiones aceptadas actuales **8.20.0**,
    **3.0.1** y **1.6.1**.
 3. Revisar deliberadamente guardas de versión de
-   [validate-sbom-schema.mjs](../../../implementation/scripts/validate-sbom-schema.mjs),
+   [validate-sbom-schema.mjs](../../../src/validate-sbom-schema.mjs),
    [pruebas SBOM](../../../implementation/tests/unit/sbom-schema.test.mjs) y
    [guía CycloneDX](../../../implementation/schemas/cyclonedx-1.7/README.md).
    Mantener resolución offline, hashes, rechazo de discrepancias, formatos completos
