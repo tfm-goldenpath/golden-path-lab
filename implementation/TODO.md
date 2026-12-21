@@ -4,7 +4,7 @@
 
 ### CURRENT
 
-[M2.7 owner acceptance](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710) covers stack #115 at `f22a64d`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) passed on the reviewed #114 tree. [M2.7.1](../docs/EN/maintainers/cloud-execution-plan.md#m271) integrated via #119 at `995ff0f` on 21 December 2026. [Post-merge CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50751170562) passed on the reviewed #118 tree. Signed package detection remains read-only.
+[M2.7 owner acceptance](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710) covers stack #115 at `f22a64d`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) passed on the reviewed #114 tree. [M2.7.1](../docs/EN/maintainers/cloud-execution-plan.md#m271) integrated via #119 at `995ff0f` on 21 December 2026. [Post-merge CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50751170562) passed on the reviewed #118 tree. Signed package detection remains read-only. [Dependabot coverage](../docs/EN/maintainers/dependabot-tooling.md) merged in #124 at `8c40068`. Main CI and the first npm, Maven and Actions jobs on that revision passed. #23 and #72 closed without merging.
 
 ### BLOCKED
 
@@ -12,10 +12,11 @@ Technical M2, M3 and GP-RC1 need supported independent admission and exact selec
 
 ### NEXT
 
-1. Review [Dependabot coverage](../docs/EN/maintainers/dependabot-tooling.md) as one stack. Confirm Maven and Actions service jobs after integration. Owner to consider retiring #23 and #72 as superseded and reviewing CLI #120 separately with its independent guard.
+1. Review `chore/devcontainer-cli-compatibility`, `feat/dependency-impact-analysis` and `ci/dependency-review-summary` together. Confirm Lane A development on the final revision. Keep #120 open until its replacement merges and the owner authorizes closure.
 2. Keep [D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) PROPOSED / PENDING_OWNER_APPROVAL. The fixed matrix remains PARTIAL. F13 pre-issuance admission remains NOT_EXECUTED. Prefer option 2 for GP-RC1 and option 4 while support is missing.
 3. Reopen M2.8 on `spike/supported-admission-revalidation` only for a maintained release with a supported patched Kubernetes combination and a credible path to exact selection. Follow the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27) through M2 closure, M3, GP-RC1 and distribution.
-4. Plan maintenance governance and historical advisory coverage separately. Before enabling publication, obtain owner approval for the writer's identity, GitHub App authentication and minimum permissions.
+4. Review #125 separately in `chore/maven-surefire-compatibility`, then #126 and #127 in `chore/github-actions-coordinated-refresh` with separate release checks.
+5. Separate `design/dependency-update-governance` from `feat/advisory-history-coverage`. Before enabling publication, obtain owner approval for the writer's identity, GitHub App authentication and minimum permissions.
 
 ### POST_RC1
 

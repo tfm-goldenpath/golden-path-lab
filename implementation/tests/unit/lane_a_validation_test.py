@@ -214,6 +214,22 @@ class ValidationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'pin'):
             V.check_launcher_pin(tooling, 'v24.22.1')
 
+    def test_previous_cli_remains_unauthorized_even_with_a_matching_lock(self):
+        source, tooling = SCRIPTS.parent / 'tooling', self.root / 'tooling'
+        manifest, lock = E.read(source / 'package.json'), E.read(source / 'package-lock.json')
+        packages = lock['packages']
+        old = '0.92.0'
+        packages['']['dependencies'][V.CLI] = old
+        packages['node_modules/' + V.CLI].update(
+            version=old, resolved=f'https://registry.npmjs.org/@devcontainers/cli/-/cli-{old}.tgz',
+            integrity='sha512-rk3jJsealrtyrS7gl3tRFamgWHY9NHGxBcrHbszrJtJuT0rpXPaM+/Ko9fc1uJAv+yhq/BODW/OZupCJd7+pCA==')
+        E.write(tooling / 'package-lock.json', lock)
+        for version in (manifest['dependencies'][V.CLI], old):
+            manifest['dependencies'][V.CLI] = version
+            E.write(tooling / 'package.json', manifest)
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, 'pin'):
+                V.check_launcher_pin(tooling, 'v24.22.1')
+
     def test_external_launcher_survives_reinstallation_and_refuses_global_fallback(self):
         # A synthetic install creates the locked entry point, without contacting npm.
         tooling = self.root / 'tooling'
@@ -229,7 +245,7 @@ class ValidationTests(unittest.TestCase):
                 self.assertEqual(command[2], '--prefix')
                 self.assertEqual(command[4:], ['--ignore-scripts', '--no-audit', '--no-fund'])
                 target = Path(command[3]) / 'node_modules/@devcontainers/cli/devcontainer.js'
-                executable(target, 'echo 0.92.0')
+                executable(target, 'echo 0.93.0')
                 return subprocess.CompletedProcess(command, 0)
             return subprocess.run(command, **kwargs)
         with tempfile.TemporaryDirectory() as runner, patch.dict(os.environ, {
@@ -237,7 +253,7 @@ class ValidationTests(unittest.TestCase):
             outside = Path(runner)
             executable(outside / 'node', 'echo v24.22.1')
             executable(outside / 'npm', 'echo 12.2.2')
-            executable(outside / 'devcontainer', 'echo 0.92.0')
+            executable(outside / 'devcontainer', 'echo 0.93.0')
             os.environ['PATH'] = runner + os.pathsep + os.environ['PATH']
             V.install_launcher(V.Validation(self.out, 'demo', self.root, install))
             launcher = (outside / 'path').read_text().strip()
@@ -252,10 +268,10 @@ class ValidationTests(unittest.TestCase):
                 with self.subTest(attempt=attempt), patch('builtins.print') as notices:
                     executable(tooling / 'node_modules/.bin/devcontainer', 'exit 1')
                     V.verify_launcher()
-                    notices.assert_called_once_with('::notice title=Host launcher::node=v24.22.1 devcontainer=0.92.0 outsideCheckout=true')
+                    notices.assert_called_once_with('::notice title=Host launcher::node=v24.22.1 devcontainer=0.93.0 outsideCheckout=true')
                     shutil.rmtree(tooling / 'node_modules')
             entry = Path(launcher) / 'node_modules/@devcontainers/cli/devcontainer.js'
-            executable(entry, 'if [ "$1" = --help ]; then exit 19; fi; echo 0.92.0')
+            executable(entry, 'if [ "$1" = --help ]; then exit 19; fi; echo 0.93.0')
             with self.assertRaises(subprocess.CalledProcessError):
                 V.verify_launcher()
             executable(entry, 'echo 0.91.0')
@@ -357,7 +373,7 @@ class ValidationTests(unittest.TestCase):
                 self.assertEqual(step['if'], 'always()')
                 self.assertNotIn('.tmp', step['with']['path'])
         lock = E.read(SCRIPTS.parent / 'tooling/package-lock.json')
-        self.assertEqual(lock['packages']['node_modules/@devcontainers/cli']['version'], '0.92.0')
+        self.assertEqual(lock['packages']['node_modules/@devcontainers/cli']['version'], '0.93.0')
         self.assertEqual(lock['packages']['node_modules/@devcontainers/cli']['integrity'], V.CLI_INTEGRITY)
 
     def test_main_preparation_records_explicit_ref_and_preserves_source(self):

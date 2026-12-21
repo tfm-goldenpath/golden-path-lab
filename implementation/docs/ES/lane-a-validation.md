@@ -95,7 +95,9 @@ La revisión automatizada del lanzador examinó entradas, ejecución CLI, public
 y variables de [devcontainers/ci](https://github.com/devcontainers/ci/tree/513af61f4de4f75d37e4438f184ba4358f0fc1ca),
 fijado en `513af61f4de4f75d37e4438f184ba4358f0fc1ca` (v0.3; padre fuente
 `00115d9fb3fc4a15dc9b460cce0af467b77dbe21`). Revisión humana pendiente.
-Lane A y los jobs experimentales seleccionan Node del host desde `implementation/versions.env` antes de instalar CLI 0.92.0 (Node ≥22.12.0). El lanzador comprueba manifiesto, URL del registro, SHA-512 y requisito de Node y ejecuta `npm ci` con una copia privada de las entradas de tooling en `RUNNER_TEMP`. Verifica ruta, ayuda y versión antes de iniciar la acción. La instalación alternativa mediante npm del host solo dispone de una caché vacía sin red. El contenedor ejecuta su propio `postCreateCommand` en el checkout. El job de desarrollo verifica ambas instalaciones, la integridad de la entrega y la retirada.
+Lane A y los jobs experimentales seleccionan Node del host desde `implementation/versions.env` antes de instalar CLI 0.93.0 (Node ≥22.12.0). El lanzador comprueba manifiesto, URL del registro, SHA-512 y requisito de Node y ejecuta `npm ci` con una copia privada de las entradas de tooling en `RUNNER_TEMP`. Verifica ruta, ayuda y versión antes de iniciar la acción. La instalación alternativa mediante npm del host solo dispone de una caché vacía sin red. El contenedor ejecuta su propio `postCreateCommand` en el checkout. El job de desarrollo verifica ambas instalaciones, la integridad de la entrega y la retirada.
+
+Al actualizar la CLI, comprobar el paquete npm frente al SHA-512 publicado antes de cambiar la autorización independiente. Ejecutar `devcontainer read-configuration` con la raíz del repositorio para las dos configuraciones de nivel superior y con `implementation` para su configuración interna. Revisar los tres locks de Features y probar el lanzador externo tras reinstalar el tooling del checkout.
 
 `inheritEnv: false` solicita únicamente `CI=true`. La acción también monta y
 transfiere sus cuatro archivos de comandos GitHub (`GITHUB_OUTPUT`, `GITHUB_ENV`,
