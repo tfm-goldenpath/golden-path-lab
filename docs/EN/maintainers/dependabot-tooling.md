@@ -66,6 +66,8 @@ For #126, add `--suggest-action actions/setup-node` to the two-ref command. This
 
 ### Reading the CI summary
 
+On a PR, shared tests and link validation use the event base, head and tested merge. A documentation-only top layer inherits functional changes below it, including changes reverted in another layer. Only a proven editorial scope qualifies for `docs`. Uncertain history triggers full tests and link checks across tracked guides. Pushes compare directly with the previous revision. A new branch receives full checks.
+
 [Golden Path tests](../../../.github/workflows/ci.yml) writes a [job summary](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#adding-a-job-summary) before running tests. Discovery uses only the PR base's analyzer, or the one on `origin/main` for pushes. A new branch compares from the common ancestor. If the trusted version lacks the analyzer, expect `NOT_EXECUTED`, full CI and manual review. Comparison errors also require full CI. The diagnostic never grants approval or changes enforcement.
 
 For example, #120 shows `@devcontainers/cli | 0.92.0 | 0.93.0 | INCOMPLETE` with the launcher and its test pending. A coordinated proposal can show `CONSISTENT` under **Cumulative stack** even when the current PR only edits CI. **Observed checks** lists the current job's actual outcomes, including documented skips or blocks after failures. Follow its run link for the first failure. Confirm experimental verification and Lane A independently.

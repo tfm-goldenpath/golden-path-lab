@@ -74,9 +74,12 @@ jobs:
         id: scope
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
           REQUIRE_FULL: ${{ steps.impact.outputs.full }}
         run: |
-          scope=$(python3 scripts/ci-scope.py "$BASE_SHA" "$GITHUB_SHA")
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then args=(--pr-head "$PR_HEAD"); fi
+          scope=$(python3 scripts/ci-scope.py "$BASE_SHA" "$GITHUB_SHA" "${args[@]}")
           if [[ "$REQUIRE_FULL" == true ]]; then scope=full; fi
           echo "scope=$scope" >> "$GITHUB_OUTPUT"
           echo "Revision \`$GITHUB_SHA\` · profile \`$scope\`" >> "$GITHUB_STEP_SUMMARY"
@@ -84,12 +87,15 @@ jobs:
         id: docs
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           python3 tests/unit/test_ci_scope.py
           python3 ../docs/EN/maintainers/check_inventory.py
           python3 -m unittest discover -s ../docs/EN/maintainers -p 'test_inventory.py'
           python3 -m unittest discover -s tests/defense_demo -p 'test_documentation.py'
-          python3 scripts/ci-scope.py "$BASE_SHA" "$GITHUB_SHA" --check-links
+          args=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then args=(--pr-head "$PR_HEAD"); fi
+          python3 scripts/ci-scope.py "$BASE_SHA" "$GITHUB_SHA" "${args[@]}" --check-links
       - name: Create exclusive temporary validation directory
         id: scratch
         if: steps.scope.outputs.scope != 'docs'
