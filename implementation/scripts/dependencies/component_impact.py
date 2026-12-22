@@ -15,9 +15,10 @@ PROFILES = {f'{root}/devcontainer.json': f'{root}/devcontainer-lock.json' for ro
 CONTAINERS = frozenset(PROFILES) | frozenset(PROFILES.values())
 STARTERS = ('templates/node-http/.github/workflows/ci.yml', 'templates/java-http/.github/workflows/ci.yml')
 CONTROLLER = 'src/envelope-controller.py'
+CONFIG_TEST = 'implementation/tests/environment/config.test.mjs'
 INSTALL_TEST = 'implementation/tests/unit/tool-installer.test.mjs'
 COSIGN = ('src/envelope-authorization.mjs', 'implementation/tests/integration/experimental-envelope-authentication.mjs')
-GUARDS = frozenset({CONTROLLER, INSTALL_TEST, *COSIGN, *STARTERS})
+GUARDS = frozenset({CONTROLLER, CONFIG_TEST, INSTALL_TEST, *COSIGN, *STARTERS})
 INPUTS = frozenset({POM, LOCK, QUALITY, DEV, ENV, FIXED, JAVA, NODE, TOOLCHAIN}) | CONTAINERS
 ADAPTER = 'implementation/scripts/dependencies/maintenance.py'
 JAVA_REVIEW = ['src/consumer.mjs', 'src/java-quality-contract.py', 'src/java-quality-runner.py',
@@ -28,8 +29,7 @@ JAVA_CHECKS = ['maven-verify', 'java-assertion-negative', 'java-link-negative', 
                'jacoco-coverage', 'consumer-migration', 'java-delivery']
 TOOLS = ['implementation/scripts/install-security-tools.sh', 'src/check-tool-versions.py',
          INSTALL_TEST, 'implementation/tests/policies/test_tool_versions.py']
-ENVIRONMENT = ['implementation/.devcontainer/install-tools.sh', 'implementation/tests/environment/config.test.mjs',
-               'src/check-environment.sh']
+ENVIRONMENT = ['implementation/.devcontainer/install-tools.sh', CONFIG_TEST, 'src/check-environment.sh']
 BUILD_CHECKS = ['dependency-inventory', 'signed-resolution', 'consumer-migration', 'image-build', 'sbom', 'trivy',
                 'admission']
 TOOL_NAMES = {'cosign', 'trivy', 'kyverno', 'conftest', 'act', 'helm'}
@@ -162,13 +162,15 @@ def _profile(text):
         return {}, {}
 
 
-def _docker_missing(files, engine):
+def _docker_missing(before, files, engine):
     """The feature package is locked separately from its Docker Engine option."""
     family = 'ghcr.io/devcontainers/features/docker-in-docker'
-    missing, configs, locks = set(), {}, {}
+    missing, configs, locks, keys = set(), {}, {}, set()
     for config, lock in PROFILES.items():
         features, _ = _profile(files.get(config, ''))
         key, options = next(iter(features.items()), ('', {}))
+        if key:
+            keys.add(key)
         if (len(features) != 1 or not re.fullmatch(re.escape(family) + ':' + VERSION, key)
                 or not isinstance(options, dict) or options.get('version') != engine
                 or options.get('installDockerBuildx') is not False or options.get('dockerDashComposeVersion') != 'none'):
@@ -188,6 +190,17 @@ def _docker_missing(files, engine):
             missing.add(lock)
         else:
             locks[lock] = pins
+            previous, _ = _profile(before.get(lock, ''))
+            if key not in previous and any(isinstance(pin, dict) and pin.get('integrity') == value['integrity']
+                                           for pin in previous.values()):
+                missing.add(lock)
+    if len(keys) == 1 and (CONFIG_TEST in before or CONFIG_TEST in files):
+        # Both independent assertions pin the Feature, regardless of the Engine option.
+        key, = keys
+        for field, expected in (('feature', key), ('lock.features[feature].version', key.partition(':')[2])):
+            pattern = rf"^  assert\.equal\({re.escape(field)}, '([^'\n]+)'\);$"
+            if re.findall(pattern, files.get(CONFIG_TEST, ''), re.M) != [expected]:
+                missing.add(CONFIG_TEST)
     for group in (configs, locks):
         if group and any(item != next(iter(group.values())) for item in group.values()):
             missing.update(group)
@@ -284,13 +297,13 @@ def _tool_rows(before, after, old, new, changed):
                     if versions != [candidate] and (edited or starter in changed):
                         missing.add(starter)
                         issues.append('starter Node pin')
-        if name == 'docker' and (edited or changed & CONTAINERS):
-            stale = _docker_missing(after, candidate)
+        if name == 'docker' and (edited or changed & CONTAINERS or CONFIG_TEST in changed):
+            stale = _docker_missing(before, after, candidate)
             if stale or any(_profile(before.get(p, ''))[0] != _profile(after.get(p, ''))[0] for p in changed & CONTAINERS):
                 edited = True
             if stale:
                 missing.update(stale)
-                issues.append('Docker Engine option or feature lock')
+                issues.append('Docker Engine option, Feature lock or environment pin')
         if name == 'kubernetes' and (CONTROLLER in before or CONTROLLER in after):
             checks = re.findall(r"""(?:\['(?:kubeletVersion|gitVersion)'\] == |'kubernetes': )'v([0-9.]+)'""",
                                 after.get(CONTROLLER, ''))

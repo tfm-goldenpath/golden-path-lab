@@ -49,7 +49,7 @@ Markdown is the default. JSON includes changed, added and removed paths, consume
 Three cases need special attention during review.
 
 - A child PR can finish an Actions update across workflows and both starters. A mixed base has multiple `baseShas` and no single current release. Check the final root tag, SHA, remaining calls and independent pins. Even with no pending files the result is `REVIEW_REQUIRED`. Mechanical suggestions require an unambiguous original release.
-- Check the environment against unchanged consumers. Development and service Node images use different distributions. Docker Engine is an option of a separately locked Feature. The kind node image follows Kubernetes. The Java builder uses Maven and the JDK major, while the runtime uses the full JDK build. Verify checksums and publisher identities separately.
+- Check the environment against unchanged consumers. Development and service Node images use different distributions. Docker Engine is an option of a separately locked Feature. When the Feature changes, check the fresh digest in all three locks and both version assertions in `config.test.mjs`. The kind node image follows Kubernetes. The Java builder uses Maven and the JDK major, while the runtime uses the full JDK build. Verify checksums and publisher identities separately.
 - A known Maven version bump can also change the build. An additional `UNSUPPORTED` POM row calls for inspection of configuration, coordinates and execution order. The analyzer ignores indentation and comments. The independent build and consumer checks still apply.
 
 | Static result | Next step |

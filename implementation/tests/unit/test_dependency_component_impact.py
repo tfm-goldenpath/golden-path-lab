@@ -116,6 +116,34 @@ class ToolchainChanges(unittest.TestCase):
         self.after[self.locks[1]] = self.before[self.locks[1]].replace('sha256:', 'sha512:')
         self.check('docker', [self.locks[1]])
 
+    def test_feature_update_needs_fresh_locks_and_both_environment_assertions(self):
+        guard = 'implementation/tests/environment/config.test.mjs'
+        self.before[guard] = self.after[guard] = (ROOT / guard).read_text()
+        feature, = json.loads(self.before[self.configs[0]])['features']
+        version = feature.rsplit(':', 1)[1]
+        target = '4.99.1'
+        for path in self.configs + self.locks:
+            self.after[path] = self.before[path].replace(version, target)
+        self.check('docker', [guard, *self.locks])
+        for path in self.locks:
+            self.after[path] = re.sub(r'sha256:[a-f0-9]{64}', 'sha256:' + 'c' * 64, self.after[path])
+        self.check('docker', [guard])
+        self.after[guard] = self.before[guard].replace(feature, feature.replace(version, target))
+        self.check('docker', [guard])
+        self.after[guard] = self.before[guard].replace(version, target)
+        self.check('docker')
+        row = report(self.before, self.after)['docker']
+        self.assertEqual(row['proposed'], self.env['DOCKER_VERSION'])
+        self.assertIn('test-env', row['requiredChecks'])
+
+    def test_environment_pin_changed_or_removed_without_a_feature_update(self):
+        guard = 'implementation/tests/environment/config.test.mjs'
+        self.before[guard] = (ROOT / guard).read_text()
+        self.after[guard] = self.before[guard].replace('docker-in-docker:', 'docker-in-docker:9.')
+        self.check('docker', [guard])
+        del self.after[guard]
+        self.check('docker', [guard])
+
     def test_changed_configuration_alone_and_invalid_or_missing_config(self):
         path = self.configs[0]
         for text in [self.before[path].replace(self.env['DOCKER_VERSION'], '29.99.1'), '{', '{}', None]:
