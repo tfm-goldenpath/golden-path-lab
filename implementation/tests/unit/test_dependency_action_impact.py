@@ -1,6 +1,9 @@
 """Offline GitHub Actions proposal fixtures and release lookups."""
+import json
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -9,6 +12,7 @@ import action_impact as actions
 
 CI = '.github/workflows/ci.yml'
 TEMPLATE = 'templates/node-http/.github/workflows/ci.yml'
+JAVA = 'templates/java-http/.github/workflows/ci.yml'
 NODE = 'actions/setup-node'
 OLD, NEW = 'a' * 40, 'b' * 40
 
@@ -39,6 +43,88 @@ class ActionImpactTests(unittest.TestCase):
         self.assertEqual(diff, f'--- a/{TEMPLATE}\n+++ b/{TEMPLATE}\n@@ -4 +4 @@\n'
                                f'-      - uses: {NODE}@{OLD}\n+      - uses: {NODE}@{NEW}\n')
         self.assertIn(OLD, self.head[TEMPLATE])
+
+    def test_child_and_cumulative_git_comparisons_agree_on_final_pins(self):
+        # A parent updates just the tagged root. Both starters omit comments.
+        original = {**self.base, JAVA: workflow(NODE, OLD)}
+        parent = {**original, CI: self.head[CI]}
+        child = {p: text.replace(OLD, NEW).replace('v7.1.0', 'v7.2.0') for p, text in parent.items()}
+        with tempfile.TemporaryDirectory() as directory:
+            def commit(files):
+                for path, content in files.items():
+                    target = Path(directory) / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_text(content)
+                subprocess.run(['git', 'add', '.'], cwd=directory, check=True)
+                subprocess.run(['git', '-c', 'user.name=Fixture', '-c', 'user.email=test@example.invalid',
+                                'commit', '-qm', 'fixture'], cwd=directory, check=True)
+
+            subprocess.run(['git', 'init', '-q', '-b', 'main'], cwd=directory, check=True)
+            for files in (original, parent, child):
+                commit(files)
+            script = Path(actions.__file__).with_name('impact.py')
+            report = json.loads(subprocess.check_output(
+                [sys.executable, '-B', '-I', '-S', str(script), '--base', 'HEAD^', '--head', 'HEAD',
+                 '--stack-base', 'HEAD~2', '--format', 'json'], cwd=directory, timeout=15))
+        layer, = report['dependencies']
+        cumulative, = report['cumulative']['dependencies']
+        for row in (layer, cumulative):
+            self.assertEqual((row['status'], row['missing']), ('REVIEW_REQUIRED', []))
+            self.assertEqual((row['proposedSha'], row['proposed']), (NEW, '7.2.0'))
+            self.assertTrue(row['humanReviewRequired'])
+        self.assertEqual((layer['currentSha'], layer['current']), (None, None))
+        self.assertEqual(layer['baseShas'], [OLD, NEW])
+        self.assertEqual((cumulative['currentSha'], cumulative['current']), (OLD, '7.1.0'))
+
+    def test_partial_child_identifies_only_remaining_template_and_guards(self):
+        parent = {**self.head, JAVA: workflow(NODE, OLD)}
+        first = {**parent, JAVA: workflow(NODE, NEW)}
+        child = {**first, TEMPLATE: workflow(NODE, NEW)}
+        row, = actions.analyze(parent, first, {JAVA})
+        self.assertEqual(row['status'], 'INCOMPLETE')
+        self.assertCountEqual(row['missing'], [TEMPLATE, actions.LANE, actions.PINS])
+        row, = actions.analyze(parent, child, {JAVA, TEMPLATE})
+        self.assertEqual(row['status'], 'REVIEW_REQUIRED')
+        self.assertCountEqual(row['missing'], [actions.LANE, actions.PINS])
+        with patch.object(actions, '_api') as request, self.assertRaises(ValueError):
+            actions.patch(parent, first, {JAVA}, NODE)
+        request.assert_not_called()
+
+    def test_reverting_parent_and_removing_a_template_are_distinct(self):
+        self.assertEqual(actions.analyze(self.base, self.base, set()), [])
+        reverted, = actions.analyze(self.head, self.base, {CI})
+        self.assertEqual((reverted['status'], reverted['proposedSha'], reverted['missing']),
+                         ('REVIEW_REQUIRED', OLD, []))
+        removed = self.head.copy()
+        del removed[TEMPLATE]
+        deleted, = actions.analyze(self.head, removed, {TEMPLATE})
+        self.assertEqual(deleted['status'], 'INCOMPLETE')
+        self.assertIn(TEMPLATE, deleted['missing'])
+        self.assertNotIn(CI, deleted['missing'])
+
+    def test_template_label_alone_cannot_establish_a_release_for_suggestions(self):
+        candidate = {**self.base, TEMPLATE: workflow(NODE, NEW, '7.2.0')}
+        parent = {**self.base, TEMPLATE: workflow(NODE, OLD, '7.1.0')}
+        with patch.object(actions, '_api') as request:
+            with self.assertRaises(ValueError):
+                actions.patch(parent, candidate, {TEMPLATE}, NODE)
+            request.assert_not_called()
+
+    def test_conflicting_versions_shas_and_missing_identity_are_conservative(self):
+        for before, after in (
+            (self.base, {**self.base, CI: workflow(NODE, OLD, '7.2.0')}),
+            (self.head, {**self.head, CI: workflow(NODE, NEW, '7.3.0'), TEMPLATE: workflow(NODE, NEW)}),
+            (self.head, {**self.head, CI: workflow(NODE, 'c' * 40, '7.2.0'), TEMPLATE: workflow(NODE, 'c' * 40)}),
+            (self.head, {**self.head, CI: workflow(NODE, NEW), TEMPLATE: workflow(NODE, NEW)}),
+            (self.head, {**self.head, JAVA: workflow(NODE, 'c' * 40, '7.3.0')}),
+        ):
+            with self.subTest(root=after[CI]):
+                row, = actions.analyze(before, after, {CI, TEMPLATE, JAVA})
+                self.assertEqual(row['status'], 'INCOMPLETE')
+                self.assertTrue(row['missing'])
+                with patch.object(actions, '_api') as request, self.assertRaises(ValueError):
+                    actions.patch(before, after, {CI, TEMPLATE, JAVA}, NODE)
+                request.assert_not_called()
 
     def test_release_mismatch_or_ambiguous_pin_stops_suggestions(self):
         for result in ([['v7.2.0', False, False], ['commit', OLD]], [['v7.2.0', False, True]]):

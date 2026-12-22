@@ -24,8 +24,8 @@ LAUNCHER = 'implementation/scripts/lane-a-validation.py'
 SBOM = 'src/validate-sbom-schema.mjs'
 SBOM_TEST = 'implementation/tests/unit/sbom-schema.test.mjs'
 FORMATS = {'ajv': 'version', 'ajv-formats': 'formats', 'ajv-formats-draft2019': 'internationalFormats'}
-PROBES = ['.devcontainer/implementation', '.devcontainer/defense', 'implementation/.devcontainer']
-INPUTS = components.INPUTS | {MANIFEST, LOCK, LAUNCHER, SBOM, SBOM_TEST, actions.PINS, actions.LANE, actions.REGO}
+INPUTS = components.INPUTS | components.GUARDS | {
+    MANIFEST, LOCK, LAUNCHER, SBOM, SBOM_TEST, actions.PINS, actions.LANE, actions.REGO}
 REPO = 'https://github.com/tfm-goldenpath/golden-path-lab'
 SEMVER = re.compile(r'[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}')
 
@@ -180,7 +180,7 @@ def npm_changes(before, after, changed):
         if (not version or root.get(name) != version or entry.get('version') != version
                 or entry.get('integrity') == previous
                 or entry.get('resolved') != f"https://registry.npmjs.org/{name}/-/{name.split('/')[-1]}-{version}.tgz"
-                or not re.fullmatch(r'sha512-[A-Za-z0-9+/]{85}[AQgw]==', entry.get('integrity') or '')):
+                or not re.fullmatch(components.SRI, entry.get('integrity') or '')):
             missing.add(LOCK)
         if auth != version or not auth:
             missing.add(guard)
@@ -193,7 +193,7 @@ def npm_changes(before, after, changed):
             if (entry.get('bin') != {'devcontainer': 'devcontainer.js'}
                     or entry.get('engines') != {'node': '>=22.12.0'}):
                 missing.add(LOCK)
-            related = [f'{folder}/{p}' for folder in PROBES for p in ('devcontainer.json', 'devcontainer-lock.json')]
+            related = sorted(components.CONTAINERS)
             checks += ['launcher-integrity', 'launcher-isolation', 'devcontainer-configuration', 'lane-a-development']
             advice = 'Check registry bytes, independent authorization, PATH isolation and all three container configurations.'
             consumers = ['Lane A', 'experimental envelope', 'development']
@@ -242,7 +242,8 @@ def report(base, head):
     rows = [*npm_changes(before, after, changed), *actions.analyze(before, after, changed),
             *components.analyze(before, after, changed)]
     seen = {path for row in rows for path in row['changed']}
-    unclassified = {p for p in changed - seen if p in components.INPUTS | {MANIFEST, LOCK} or
+    # The POM comparison also handles semantic no-ops (whitespace and comments).
+    unclassified = {p for p in changed - seen - {components.POM} if p in components.INPUTS | {MANIFEST, LOCK} or
                     (not actions.WORKFLOW.fullmatch(p) and
                      (p.endswith(('.lock', '.lock.json', 'Dockerfile', 'pom.xml', 'package.json',
                                   'package-lock.json', 'devcontainer.json', 'devcontainer-lock.json',

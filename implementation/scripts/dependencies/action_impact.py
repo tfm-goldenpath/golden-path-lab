@@ -107,16 +107,27 @@ def _impact(name, left, right, before, after, changed):
 
     old = [p for path in left for p in pins(left, path)]
     new = [p for path in right for p in pins(right, path)]
-    current = _one(sha for sha, _ in old)
-    proposed = _one({sha for sha, _ in new} - {current}) if new else None
-    if new and all(sha == current for sha, _ in new):
-        proposed = current
-    version = _one(tag for _, tag in old if tag)
-    target = _one(tag for sha, tag in new if sha == proposed and tag)
+    origins = {sha for sha, _ in old if sha}
+    current = _one(origins)
+    # A single label on a mixed parent describes only one of its commits.
+    version = _one(tag for _, tag in old if tag) if current else None
+    destinations = {sha for sha, _ in new if sha}
+    labelled_roots = {sha for path in right if path.startswith('.github/')
+                      for sha, tag in pins(right, path) if tag}
+    proposed = _one(destinations)
+    if len(destinations) == 2:
+        # Diagnose stale copies using a unique replacement or a single labelled
+        # root release. A split candidate always remains incomplete.
+        proposed = _one(destinations - origins) if current else _one(labelled_roots)
+    target = None
+    if proposed in labelled_roots:
+        target = _one(tag for sha, tag in new if sha == proposed and tag)
     pending = {p for p in paths if len(right.get(p, [])) < len(left.get(p, []))
                or any(sha != proposed or (tag and tag != target) for sha, tag in pins(right, p))}
-    # A tag and immutable SHA must change together for routine updates.
-    if not proposed or not target or (current == proposed) != (version == target):
+    # Compare only observed pairs. An unlabelled starter has no release tag
+    # of its own. Never reuse a previous tag with a different SHA or vice versa.
+    conflict = any((sha == proposed) != (tag == target) for sha, tag in old if tag)
+    if not target or conflict:
         pending.update(right)
     missing = {p for p, values in reviewed.items()
                if not values or set(values) != ({(proposed, target)} if p == PINS else {proposed})}
@@ -136,10 +147,13 @@ def _impact(name, left, right, before, after, changed):
     status = 'INCOMPLETE' if pending else 'REVIEW_REQUIRED'
     reason = ('Missing or conflicting workflow pins or version comments.' if pending else
               'Independent authorization pending.' if missing else 'Release compatibility requires review.')
+    if len(origins) > 1:
+        reason = 'Mixed base pins. ' + reason
     if name == UNKNOWN:
         status, reason = 'UNSUPPORTED', 'Unrecognized action or ambiguous workflow syntax.'
     return dict(ecosystem='github-actions', dependency=name, current=version, proposed=target,
-                currentSha=current, proposedSha=proposed, status=status, changed=sorted(edited),
+                currentSha=current, baseShas=sorted(origins), proposedSha=proposed,
+                status=status, changed=sorted(edited),
                 canonical=[p for p in paths if p.startswith('.github/')], related=sorted(related | set(paths)),
                 missing=sorted(pending | missing), requiredChecks=checks,
                 consumers=sorted({p.split('/')[1] if p.startswith('templates/') else 'repository' for p in paths}),

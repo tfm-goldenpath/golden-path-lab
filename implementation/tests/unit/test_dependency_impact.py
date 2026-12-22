@@ -96,6 +96,25 @@ class ImpactTests(unittest.TestCase):
         self.assertIn(LOCK, next(i for i in report['dependencies'] if i['dependency'] == CLI)['missing'])
         self.assertNotIn('private-data', str(report))
 
+    def test_pom_mixed_change_is_visible_but_raw_build_arguments_never_are(self):
+        pom = 'templates/java-http/service/pom.xml'
+        original = (ROOT / pom).read_text()
+        self.write(pom, original)
+        self.base = self.commit()
+        self.write(pom, original.replace('<build>', '<build>\n<!-- whitespace -->'))
+        self.commit()
+        self.assertEqual(self.cli()['dependencies'], [])
+        start = original.index('<version>', original.index('<artifactId>maven-surefire-plugin')) + len('<version>')
+        bumped = original[:start] + '9.9.9' + original[original.index('</version>', start):]
+        self.write(pom, bumped.replace('</argLine>', ' -Dprivate=canary</argLine>'))
+        self.commit()
+        report = self.cli()
+        self.assertEqual([row['status'] for row in report['dependencies']], ['REVIEW_REQUIRED', 'UNSUPPORTED'])
+        markdown = self.cli(fmt='markdown')
+        self.assertIn('UNSUPPORTED', markdown)
+        self.assertIn('build configuration', markdown)
+        self.assertNotIn('canary', str(report) + markdown)
+
     def test_guard_edits_are_read_as_data_and_wrong_integrity_is_not_consistent(self):
         self.bump((MANIFEST, LOCK, PIN, TEST))
         self.write(PIN, "raise SystemExit('must never execute')\n" +

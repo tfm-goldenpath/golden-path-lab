@@ -46,6 +46,12 @@ python3 -B -I -S "$review" --base HEAD^ --head HEAD --stack-base origin/main --f
 
 La salida predeterminada es Markdown. JSON incluye rutas cambiadas, añadidas y retiradas, consumidores, guardas y pruebas. La comparación acumulada muestra el cambio neto desde la base del stack. Para merges sintéticos indica la base del evento en `--base`, el merge probado en `--head` y la punta del evento en `--pr-head`. Conserva el selector conservador de CI para cambios intermedios.
 
+Tres casos requieren especial atención durante la revisión.
+
+- Una PR hija puede completar una actualización de Actions entre workflows y ambas plantillas. Una base mixta tiene varios `baseShas` y carece de una versión de origen única. Comprueba etiqueta raíz, SHA, llamadas restantes y pins independientes. Incluso sin archivos pendientes, el resultado es `REVIEW_REQUIRED`. Las sugerencias mecánicas exigen una versión de origen inequívoca.
+- Contrasta el entorno con los consumidores sin modificar. Las imágenes de desarrollo y servicio de Node usan distribuciones distintas. Docker Engine es una opción de una Feature con su propio lock. La imagen de nodo de kind sigue a Kubernetes. La imagen de construcción de Java usa Maven y la versión mayor del JDK, mientras que la de ejecución usa la compilación completa del JDK. Verifica por separado checksums e identidades de los editores.
+- Una subida de versión Maven reconocida también puede cambiar la construcción. Una fila adicional `UNSUPPORTED` del POM exige inspeccionar configuración, coordenadas y orden de ejecución. El analizador ignora sangría y comentarios. Se mantienen los controles independientes de construcción y consumidor.
+
 | Resultado estático | Siguiente paso |
 | --- | --- |
 | `CONSISTENT` | Las declaraciones reconocidas concuerdan. Verifica por separado procedencia, avisos y ejecución. |

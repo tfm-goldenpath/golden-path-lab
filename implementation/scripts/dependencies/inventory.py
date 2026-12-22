@@ -82,6 +82,19 @@ def _contract(text):
     return result
 
 
+def image_contract(node, java, maven):
+    """Canonical service tags and archive URLs for both inventory and static review."""
+    major = java.split('.')[0]
+    build = java.replace('+', '_')
+    tags = {'node': f'node:{node}-alpine3.23', 'builder': f'maven:{maven}-eclipse-temurin-{major}-noble',
+            'runtime': f'eclipse-temurin:{build}-jre-noble'}
+    jdk_url = (f'https://github.com/adoptium/temurin{major}-binaries/releases/'
+               f'download/jdk-{java.replace("+", "%2B")}/OpenJDK{major}U-jdk_x64_linux_hotspot_{build}.tar.gz')
+    maven_url = (f'https://dlcdn.apache.org/maven/maven-{maven.split(".")[0]}/'
+                 f'{maven}/binaries/apache-maven-{maven}-bin.tar.gz')
+    return tags, {'jdk': jdk_url, 'maven': maven_url}
+
+
 def _images(root):
     env_lines = [line for line in read_source(root, ENV).decode().splitlines() if line and not line.startswith('#')]
     _require(all(re.fullmatch(r'[A-Z][A-Z0-9_]*=[a-zA-Z0-9./+@:_=-]+', line) for line in env_lines), ENV)
@@ -95,17 +108,10 @@ def _images(root):
              re.fullmatch(r'\d+\.\d+\.\d+', maven or '') and
              re.fullmatch('[a-f0-9]{64}', tool.get('jdkSha256', '')) and
              re.fullmatch('[a-f0-9]{128}', tool.get('mavenSha512', '')), TOOLCHAIN)
-    major = java.split('.')[0]
-    build = java.replace('+', '_')
-    jdk_url = (f'https://github.com/adoptium/temurin{major}-binaries/releases/'
-               f'download/jdk-{java.replace("+", "%2B")}/OpenJDK{major}U-jdk_x64_linux_hotspot_{build}.tar.gz')
-    maven_url = (f'https://dlcdn.apache.org/maven/maven-{maven.split(".")[0]}/'
-                 f'{maven}/binaries/apache-maven-{maven}-bin.tar.gz')
-    _require(tool.get('jdkUrl') == jdk_url and tool.get('mavenUrl') == maven_url, TOOLCHAIN)
+    tags, urls = image_contract(node, java, maven)
+    _require(tool.get('jdkUrl') == urls['jdk'] and tool.get('mavenUrl') == urls['maven'], TOOLCHAIN)
     images = {'node': env.get('SERVICE_NODE_IMAGE', ''), 'builder': tool.get('builderImage', ''),
               'runtime': tool.get('runtimeImage', '')}
-    tags = {'node': f'node:{node}-alpine3.23', 'builder': f'maven:{maven}-eclipse-temurin-{major}-noble',
-            'runtime': f'eclipse-temurin:{build}-jre-noble'}
     for key, tag in tags.items():
         _require(re.fullmatch(re.escape(tag) + '@sha256:[a-f0-9]{64}', images[key]), key)
     return images, {'node': node, 'java': java, 'maven': maven}
