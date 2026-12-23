@@ -4,6 +4,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import unittest
 from unittest.mock import patch
@@ -70,7 +71,6 @@ class Automation(unittest.TestCase):
                 self.assertEqual(inventory(ROOT), original)
 
     def _check_patch(self, pins, selected):
-        import subprocess
         import tempfile
         import maintenance
         import sources
@@ -175,7 +175,7 @@ class Automation(unittest.TestCase):
                 self.assertIn(package + '=' + new['version'], plan['patch'])
         report['families'] = dict(reversed(list(report['families'].items())))
         self.assertEqual(results, auto.preview(report, diff=True))
-        get.return_value = b'[{"head":{"ref":"automation/dependencies/busybox"}}]'
+        get.return_value = b'[{"number":1,"head":{"ref":"automation/dependencies/busybox"}}]'
         self.assertEqual(auto.preview(report)['coordinated']['action'], 'blocked')
         get.reset_mock()
         report['families']['openssl']['classification'] = 'unclassified'
@@ -218,22 +218,62 @@ class Automation(unittest.TestCase):
                 self.assertEqual(auto.preview(report)['busybox']['action'], state)
             get.assert_not_called()
 
-    def test_untrusted_or_truncated_listing_prevents_creation(self):
-        pages = [json.dumps([{'head': {'ref': 'other'}}] * 100).encode(),
-                 b'[{"head":{"ref":"automation/dependencies/busybox"}}]']
-        with patch.object(auto, 'get', side_effect=pages):
-            self.assertEqual(auto.preview(observations())['busybox']['action'], 'blocked')
-        for data in [pages[0], b'{}', b'[{}]']:
-            with patch.object(auto, 'get', return_value=data), self.assertRaises(ValueError):
-                auto.preview(observations())
+    def test_cli_requires_a_complete_unambiguous_open_pull_listing(self):
+        def page(first, count):
+            return json.dumps([dict(number=n, head=dict(ref=f'other/{n}'))
+                               for n in range(first, first + count)]).encode()
+
+        full = page(1, 100)
+        match = b'[{"number":101,"head":{"ref":"automation/dependencies/busybox"}}]'
+        ambiguous = b'[{"number":1,"head":{"ref":"automation/dependencies/busybox","ref":"other"}}]'
+        for label, pages, code in (
+                ('complete', [full, page(101, 1)], 0),
+                ('collision', [full, match], 1),
+                ('overlap', [full, page(100, 2)], 2),
+                ('exhausted', [page(i, 100) for i in range(1, 1001, 100)], 2),
+                ('forbidden', [ValueError('metadata HTTP 403')], 2),
+                ('rate limit', [full, ValueError('metadata HTTP 429')], 2),
+                ('object', [b'{}'], 2), ('oversize', [page(1, 101)], 2),
+                ('invalid JSON', [b'['], 2), ('missing head', [b'[{"number":1}]'], 2),
+                ('missing number', [b'[{"head":{"ref":"other"}}]'], 2), ('zero', [page(0, 1)], 2),
+                ('boolean', [b'[{"number":true,"head":{"ref":"other"}}]'], 2),
+                ('duplicate field', [ambiguous], 2), ('nesting', [b'[' * 10000 + b']' * 10000], 2)):
+            with self.subTest(case=label), patch.object(auto, 'scan', return_value=observations()), \
+                    patch.object(auto, 'get', side_effect=pages) as get, \
+                    patch.dict(os.environ, GITHUB_ACTIONS='false'), \
+                    patch.object(sys, 'argv', ['automation.py', '--diff']), \
+                    patch('sys.stdout', new_callable=io.StringIO) as out, \
+                    patch('sys.stderr', new_callable=io.StringIO) as err:
+                self.assertEqual(auto.main(), code)
+                self.assertEqual(get.call_count, len(pages))
+                if code == 2:
+                    self.assertEqual(out.getvalue(), '')
+                    error = json.loads(err.getvalue())
+                    self.assertEqual((error['status'], error['phase']), ('incomplete', 'proposal'))
+                else:
+                    proposal = json.loads(out.getvalue())['proposals']['busybox']
+                    self.assertEqual(proposal['action'], 'blocked' if code else 'create')
+                    self.assertEqual('patch' in proposal, code == 0)
 
     def test_scheduled_and_on_demand_job_has_no_mutation_capabilities(self):
-        workflow = (ROOT / '.github/workflows/dependency-maintenance.yml').read_text()
-        for token in ('cron:', 'workflow_dispatch:', 'resolution-failure', 'automation.py',
-                      'contents: read', 'persist-credentials: false', 'if: always()'):
-            self.assertIn(token, workflow)
-        for token in ('pull_request_target', 'write', 'secrets.', 'github.token', 'upload-artifact'):
-            self.assertNotIn(token, workflow)
+        path = ROOT / '.github/workflows/dependency-maintenance.yml'
+        workflow = json.loads(subprocess.check_output(
+            ['conftest', 'parse', '--parser', 'yaml', str(path)], timeout=20))
+        events = workflow.get('on', workflow.get('true'))
+        self.assertEqual(set(events), {'schedule', 'workflow_dispatch', 'pull_request'})
+        self.assertTrue(any('cron' in entry for entry in events['schedule']))
+        self.assertIn('resolution-failure', events['workflow_dispatch']['inputs']['reason']['options'])
+        self.assertEqual(workflow['permissions'], {'contents': 'read'})
+        self.assertEqual(set(workflow['jobs']), {'verify'})
+        job = workflow['jobs']['verify']
+        self.assertEqual(job.get('permissions', workflow['permissions']), {'contents': 'read'})
+        self.assertNotRegex(json.dumps(workflow), r'(?i)\b(?:secrets|token|github_token|gh_token|write)\b|upload-artifact')
+        checkout, = [step for step in job['steps'] if 'uses' in step]
+        self.assertTrue(checkout['uses'].startswith('actions/checkout@'))
+        self.assertEqual(checkout['with'], {'persist-credentials': False})
+        self.assertIs(checkout['with']['persist-credentials'], False)
+        self.assertTrue(any('automation.py' in step.get('run', '') for step in job['steps']))
+        self.assertTrue(any(step.get('if') == 'always()' for step in job['steps']))
 
 
 if __name__ == '__main__':

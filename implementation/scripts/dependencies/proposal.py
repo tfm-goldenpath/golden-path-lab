@@ -189,7 +189,17 @@ class Simulation:
         return self.preview_many(_single(family, current, candidate, findings), files)
 
     def preview_many(self, changes, files):
-        return plan_many(changes, files, self.pulls, trusted_bot_id=1, published=self._published)
+        proposal = plan_many(changes, files, self.pulls, trusted_bot_id=1, published=self._published)
+        if proposal['action'] == 'blocked':
+            return proposal
+        # A simulation owns at most one coordinated PR and its current head.
+        if len(self._published) > 1 or (self._published and proposal['action'] == 'create'):
+            return dict(proposal, action='blocked', reason='orphaned-publication')
+        # Number allocation and replacement both depend on the entire list.
+        numbers = [p.get('number') for p in self.pulls]
+        if any(type(n) is not int or n < 1 for n in numbers) or len(set(numbers)) != len(numbers):
+            return dict(proposal, action='blocked', reason='invalid-pr-numbers')
+        return proposal
 
     def publish(self, expected, family, current, candidate, files, findings, *, authorized=False):
         return self.publish_many(expected, _single(family, current, candidate, findings), files,
@@ -199,7 +209,8 @@ class Simulation:
         if authorized is not True:
             return dict(action='blocked', reason='missing-authority')
         proposal = self.preview_many(changes, files)
-        if proposal != expected:
+        # Dictionary equality alone treats booleans and equal numbers as interchangeable.
+        if proposal != expected or any(type(expected[k]) is not type(v) for k, v in proposal.items()):
             return dict(action='blocked', reason='stale-plan')
         if proposal['action'] not in ('create', 'update'):
             return proposal

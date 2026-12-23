@@ -15,12 +15,28 @@ from updates import render_many
 
 def open_pulls():
     """Bound anonymous reads. An incomplete listing cannot establish absence."""
+    def unique(pairs):
+        record = dict(pairs)
+        if len(record) != len(pairs):
+            raise ValueError('duplicate field in pull request listing')
+        return record
+
     pulls = []
+    seen = set()
     for page in range(1, 11):
-        data = json.loads(get(f'https://api.github.com/repos/{REPOSITORY}/pulls?state=open&per_page=100&page={page}'))
+        raw = get(f'https://api.github.com/repos/{REPOSITORY}/pulls?state=open&per_page=100&page={page}')
+        try:
+            data = json.loads(raw, object_pairs_hook=unique)
+        except (UnicodeError, json.JSONDecodeError, RecursionError):
+            raise ValueError('invalid open pull request JSON') from None
         if not isinstance(data, list) or len(data) > 100:
             raise ValueError('invalid open pull requests')
-        pulls.extend(data)
+        for pull in data:
+            number = pull.get('number') if isinstance(pull, dict) else None
+            if type(number) is not int or number < 1 or number in seen:
+                raise ValueError('invalid or duplicate pull request number')
+            seen.add(number)
+            pulls.append(pull)
         if len(data) < 100:
             return pulls
     raise ValueError('incomplete open pull requests')
