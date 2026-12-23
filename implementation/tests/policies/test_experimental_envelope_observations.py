@@ -241,6 +241,7 @@ def success(profile):
         cases, summary = sample(profile)
         rows = cases + [summary]
         if profile == 'java':
+            report['consumerCheck'] = 'PASS'
             for material, key, date in (('apt','runnerSnapshotRequest','20261109T000000Z'),
                                          ('glibc','runnerGlibcSnapshotRequest','20261210T150000Z'),
                                          ('shadow','runnerShadowSnapshotRequest','20261217T100000Z')):
@@ -309,6 +310,16 @@ class ProfileIntegrityTests(unittest.TestCase):
                 self.assertNotEqual(self.report(profile, [], status=None)[0], 0)
                 self.assertNotEqual(self.report(profile, [])[0], 0)
                 self.assertNotEqual(self.report(profile, success(profile)[1:])[0], 0)
+
+    def test_java_public_check_is_required_and_bounded(self):
+        rows = success('java')
+        self.assertIn('"consumerCheck":"PASS"', self.report('java', rows)[1])
+        del rows[-1]['consumerCheck']
+        self.assertNotEqual(self.report('java', rows)[0], 0)
+        rows[-1]['consumerCheck'] = 'PASS PRIVATE'
+        code, output, _ = self.report('java', rows)
+        self.assertNotEqual(code, 0)
+        self.assertNotIn('PRIVATE', output)
 
     def test_java_shadow_diagnostics_are_required_and_bounded(self):
         message = 'Java APT diagnostic phase=index exit=100 cause=http-503 attempt=1/2 material=shadow'

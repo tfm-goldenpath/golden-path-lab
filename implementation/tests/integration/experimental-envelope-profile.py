@@ -489,6 +489,8 @@ def project(group, name, line):
                       'producerExit','exitStatus','integrity','admissionMatrix')
             report = {k:v for k,v in doc.items() if k in fields}
             if name == 'java':
+                if doc.get('consumerCheck') == 'PASS':
+                    report['consumerCheck'] = 'PASS'
                 for material, field in JAVA_SNAPSHOTS.items():
                     if field in doc:
                         report[field] = snapshot_projection(material, doc[field])
@@ -573,6 +575,8 @@ def report_ci(note, selected=None):
                 rows.validate(revision, supervisor=True)
                 if name == 'java':
                     report = group.get('experimental-envelope-profile', {})
+                    if report.get('consumerCheck') != 'PASS':
+                        raise ValueError('Missing successful public Java consumer check')
                     for material, field in JAVA_SNAPSHOTS.items():
                         if field not in report or 'Java APT verified material=' + material not in group.get('apt', []):
                             raise ValueError('Missing Java APT observation for ' + material)
@@ -637,6 +641,10 @@ def main():
             prepare(profile, work, sha)
             report['fixture'] = profile
             if profile == 'java':
+                # Check the initialized consumer and installed tools before its only delivery.
+                subprocess.run(['bash', str(ENGINE / 'bin/deliver'), 'check', '--consumer', str(work / 'consumer')],
+                               check=True, timeout=90, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                report['consumerCheck'] = 'PASS'
                 for material, key in JAVA_SNAPSHOTS.items():
                     try:
                         report[key] = java_snapshot_status(material)

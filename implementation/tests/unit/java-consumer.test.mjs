@@ -60,11 +60,11 @@ test('Java consumer must commit the refreshed Dockerfile with the engine pin', t
   assert.equal(receipt.binding.engineCommit,sha);
   assert.equal(receipt.commit,refreshed);
 });
-test('Java consumer must migrate the reviewed POM with the engine pin', t => {
+for (const component of ['junit-jupiter','maven-surefire-plugin']) test(`Java consumer must migrate the reviewed POM with the engine pin for ${component}`, t => {
   const {e,c} = fixture(t);
   const template = join(e,'templates/java-http/service/pom.xml');
   const original = fs.readFileSync(template,'utf8');
-  const candidate = original.replace(/(<artifactId>junit-jupiter<\/artifactId>\s*<version>\d+\.\d+\.)(\d+)/,
+  const candidate = original.replace(new RegExp(`(<artifactId>${component}</artifactId>\\s*<version>\\d+\\.\\d+\\.)(\\d+)`),
     (_, prefix, patch) => prefix + (Number(patch) + 1));
   assert.notEqual(candidate, original);
   fs.writeFileSync(template,candidate);
@@ -73,7 +73,7 @@ test('Java consumer must migrate the reviewed POM with the engine pin', t => {
   config.engine.commit = next;
   fs.writeFileSync(path,JSON.stringify(config));
   commit(c);
-  assert.throws(() => captureConsumer(e,c), /Unsupported build context pom\.xml/);
+  assert.throws(() => captureConsumer(e,c), /Unsupported build context pom\.xml.*service\/pom\.xml.*engine\.commit/);
   fs.copyFileSync(template,join(c,'service/pom.xml'));
   const migrated = commit(c), receipt = captureConsumer(e,c);
   assert.equal(receipt.binding.engineCommit,next);
@@ -81,8 +81,15 @@ test('Java consumer must migrate the reviewed POM with the engine pin', t => {
 });
 test('Java fixed configuration rejects mutable POMs, added Maven settings and generated input contamination',t=>{
  const {e,c}=fixture(t),pom=join(c,'service/pom.xml'),bytes=fs.readFileSync(pom,'utf8');
- for(const version of ['1.0-SNAPSHOT','LATEST','[1,2)']) {
-  fs.writeFileSync(pom,bytes.replace('<version>1.0.0</version>',`<version>${version}</version>`));commit(c);
+ for(const candidate of [
+  ...['1.0-SNAPSHOT','LATEST','[1,2)'].map(version=>bytes.replace('<version>1.0.0</version>',`<version>${version}</version>`)),
+  bytes.replace('</plugins>','<plugin><artifactId>extra-plugin</artifactId></plugin></plugins>'),
+  bytes.replace('</project>','<repositories><repository><id>extra</id><url>https://example.invalid</url></repository></repositories></project>'),
+  bytes.replace('<argLine>','<argLine>-javaagent:extra.jar '),
+  bytes.replace('<failIfNoTests>true','<failIfNoTests>false'),
+ ]) {
+  assert.notEqual(candidate,bytes);
+  fs.writeFileSync(pom,candidate);commit(c);
   assert.throws(()=>captureConsumer(e,c),/build context/);
   fs.writeFileSync(pom,bytes);commit(c);
  }

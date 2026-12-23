@@ -89,7 +89,7 @@ The runner counts assertions from fresh Surefire XML after producer retirement. 
 ```bash
 TEST_OUTPUT=/absolute/fresh-java-test-evidence
 python3 "$ENGINE/src/java-tests.py" "$CONSUMER/service" "$TEST_OUTPUT"
-bash "$ENGINE/bin/deliver" local --consumer "$CONSUMER"
+bash "$ENGINE/bin/deliver" local --consumer "$CONSUMER" --evidence-mode development
 ```
 
 Delivery repeats tests and rechecks sources before build and authorization. The
@@ -160,13 +160,25 @@ checks pinned SHA-256 hashes of the official `.deb` files before installation
 and verifies installed versions. Only transient download failures allow a
 second attempt with a fresh cache. Signature and hash failures stop the build.
 
-For an existing consumer, set `engine.commit` in `golden-path.json` to the
-reviewed engine SHA. In the same commit, copy `.github/workflows/ci.yml` and
-`service/Dockerfile` from that revision's `templates/java-http/` into the
-corresponding consumer paths. Preserve your sources, tests and resources.
-`check` rejects a Dockerfile that differs from the pinned template, even if
-only the engine pin changed. Run `check` and the development delivery above
-from the committed revision to repeat tests and build the updated image.
+The Surefire update from 3.6.1 to 3.7.0 changes the reviewed POM. Consumers
+can keep the previous engine and POM together. With either mixed pair,
+`check` rejects the POM before running consumer code.
+
+1. Record the current consumer commit and engine SHA. Compare
+   `templates/java-http/` at the old and new reviewed engine revisions.
+   Review local differences before editing. Preserve service identity,
+   sources, tests, resources and any `service/quality-gate.json`.
+2. In one dedicated consumer commit, update `engine.commit` in
+   `golden-path.json` to the new full SHA and match `service/pom.xml`,
+   `service/Dockerfile` and `service/.dockerignore` byte for byte to the new
+   template. Review any changes to `.github/workflows/ci.yml` alongside them.
+   If customizations conflict, keep the old pair until you resolve them.
+3. Use a clean engine checkout at the new SHA. Run `check` and the development
+   delivery above against the committed consumer. Repeat `quality` if enabled.
+
+**Rollback.** Revert the dedicated migration commit in the consumer, including
+the pin, POM and any other contract changes together. Switch `ENGINE` back to
+the recorded SHA and repeat the same checks. Keep unrelated service changes.
 
 ## Optional Java test and coverage gate
 

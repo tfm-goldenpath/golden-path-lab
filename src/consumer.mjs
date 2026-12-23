@@ -89,7 +89,12 @@ export function captureConsumer(engine,consumer) {
   const engineSnapshot=verifyEngine(engine,config.engine);
   const source=snapshot(consumer,['service','.github/workflows','golden-path.json'],false,commit,config.schema);
   const adapter=consumerProfile(config.schema);
-  for(const name of ['Dockerfile','.dockerignore',...(config.schema===JAVA_PROFILE?['pom.xml']:[])]) if(!fs.readFileSync(path.join(consumer,'service',name)).equals(fs.readFileSync(path.join(engine,'templates',adapter.template,'service',name)))) throw new Error('Unsupported build context '+name+'; use the fixed consumer template');
+  for(const name of ['Dockerfile','.dockerignore',...(config.schema===JAVA_PROFILE?['pom.xml']:[])]) {
+    const template=path.join(engine,'templates',adapter.template,'service',name);
+    if(fs.readFileSync(path.join(consumer,'service',name)).equals(fs.readFileSync(template))) continue;
+    if(name==='pom.xml') throw new Error('Unsupported build context pom.xml. Commit the reviewed service/pom.xml and golden-path.json engine.commit together.');
+    throw new Error('Unsupported build context '+name+'; use the fixed consumer template');
+  }
   if(config.schema===JAVA_PROFILE) {
     const allowed=['Dockerfile','.dockerignore','pom.xml','src','target','quality-gate.json'];
     if(fs.readdirSync(path.join(consumer,'service')).some(n=>!allowed.includes(n))) throw new Error('Unsupported Java build configuration');
