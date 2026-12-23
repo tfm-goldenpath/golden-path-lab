@@ -34,10 +34,24 @@ class PagesWorkflowTests(unittest.TestCase):
         result = E.evaluate(self.path, ROOT/'policies/conftest/workflow.rego')
         self.assertEqual(result['classification'], 'ACCEPT', result)
 
+    def assert_reviewed_checkout(self, checkout):
+        self.assertEqual(set(checkout), {'name', 'uses', 'with'})
+        self.assertRegex(checkout['uses'], r'^actions/checkout@[0-9a-f]{40}\Z')
+        self.assertEqual(checkout['with'], {'persist-credentials': False})
+        self.assertIs(checkout['with']['persist-credentials'], False)
+
+    def test_checkout_rejects_source_overrides_and_extra_configuration(self):
+        checkout = self.workflow['jobs']['validate']['steps'][0]
+        for inputs in ({'ref': 'other'}, {'repository': 'other/repo'}, {'path': 'nested'},
+                       {'persist-credentials': 0}):
+            with self.subTest(inputs=inputs), self.assertRaises(AssertionError):
+                self.assert_reviewed_checkout({**checkout, 'with': {**checkout['with'], **inputs}})
+        with self.assertRaises(AssertionError):
+            self.assert_reviewed_checkout({**checkout, 'env': {'EXTRA': '1'}})
+
     def test_only_verified_site_reaches_the_composite(self):
         checkout, verify, upload = self.workflow['jobs']['validate']['steps']
-        self.assertTrue(checkout['uses'].startswith('actions/checkout@'))
-        self.assertIs(checkout['with']['persist-credentials'], False)
+        self.assert_reviewed_checkout(checkout)
         self.assertEqual(set(verify), {'name', 'run', 'env'})
         self.assertEqual(verify['env'], {'GH_TOKEN': '${{ github.token }}'})
         tool = 'python3 implementation/scripts/defense-demo/pages.py'

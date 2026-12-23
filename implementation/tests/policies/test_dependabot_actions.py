@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 REPO = Path(__file__).resolve().parents[3]
+VERSIONS = Path('implementation/versions.env')
 POLICY = Path('implementation/policies/conftest/workflow.rego')
 PAGES = Path('.github/workflows/demo-pages.yml')
 # Independently review upstream tag -> commit before admitting a new pair.
@@ -34,16 +35,25 @@ class ActionProposalTests(unittest.TestCase):
     def proposal(self, *changed):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            files = [*workflows(REPO), POLICY]
+            files = [*workflows(REPO), POLICY, VERSIONS]
             for path in files:
                 (root/path).parent.mkdir(parents=True, exist_ok=True)
-                (root/path).write_bytes((REPO/path).read_bytes())
+                with (root/path).open('xb') as copy:
+                    copy.write((REPO/path).read_bytes())
             yield root
             self.assertEqual({p for p in files if (root/p).read_bytes() != (REPO/p).read_bytes()},
                              {Path(p) for p in changed})
 
     def test_current_releases_and_permissions(self):
         self.check_actions(REPO)
+
+    def test_proposed_node_version_detects_stale_starters(self):
+        with self.proposal(VERSIONS) as root:
+            path = root/VERSIONS
+            self.assertFalse(path.samefile(REPO/VERSIONS))
+            path.write_text(re.sub(r'^NODE_VERSION=.*$', 'NODE_VERSION=99.0.0', path.read_text(), flags=re.M))
+            with self.assertRaisesRegex(AssertionError, 'setup-node inputs in templates/'):
+                self.check_actions(root)
 
     def test_setup_node_inputs_exclude_unreviewed_resolution_options(self):
         ci = Path('templates/node-http/.github/workflows/ci.yml')
@@ -146,8 +156,7 @@ class ActionProposalTests(unittest.TestCase):
             ['conftest', 'parse', '--combine', '--parser', 'yaml', *files], cwd=root,
             text=True, timeout=30))
         self.assertCountEqual([Path(item['path']) for item in parsed], files)
-        node_version, = re.findall(r'^NODE_VERSION=(\d+\.\d+\.\d+)$',
-                                   (REPO/'implementation/versions.env').read_text(), re.M)
+        node_version, = re.findall(r'^NODE_VERSION=(\d+\.\d+\.\d+)$', (root/VERSIONS).read_text(), re.M)
         labelled = set()
         for item in parsed:
             path, doc = Path(item['path']), item['contents']

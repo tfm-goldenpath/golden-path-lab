@@ -97,6 +97,10 @@ def _impact(name, left, right, before, after, changed):
     def pins(group, path):
         return [r[1:] for r in group.get(path, [])]
 
+    def labelled_roots(group):
+        return {(sha, tag) for path in group if path.startswith('.github/')
+                for sha, tag in pins(group, path) if tag}
+
     guards, reviewed = _controls(name, before), _controls(name, after)
     edited = {p for p in paths if pins(left, p) != pins(right, p)}
     edited.update(p for p in guards if guards[p] != reviewed[p])
@@ -109,11 +113,11 @@ def _impact(name, left, right, before, after, changed):
     new = [p for path in right for p in pins(right, path)]
     origins = {sha for sha, _ in old if sha}
     current = _one(origins)
-    # A single label on a mixed parent describes only one of its commits.
-    version = _one(tag for _, tag in old if tag) if current else None
+    previous_labels = labelled_roots(left)
+    # Suggestions still require a single original pin and agreement across all labels.
+    version = _one(tag for _, tag in old if tag) if current and previous_labels else None
     destinations = {sha for sha, _ in new if sha}
-    root_labels = {(sha, tag) for path in right if path.startswith('.github/')
-                   for sha, tag in pins(right, path) if tag}
+    root_labels = labelled_roots(right)
     proposed = _one(destinations)
     if len(destinations) == 2:
         # A starter-only change cannot nominate a replacement for unchanged
@@ -123,9 +127,9 @@ def _impact(name, left, right, before, after, changed):
     target = _one(tag for sha, tag in root_labels if sha == proposed)
     pending = {p for p in paths if len(right.get(p, [])) < len(left.get(p, []))
                or any(sha != proposed or (tag and tag != target) for sha, tag in pins(right, p))}
-    # Compare only observed pairs. An unlabelled starter has no release tag
-    # of its own. Never reuse a previous tag with a different SHA or vice versa.
-    conflict = any((sha == proposed) != (tag == target) for sha, tag in old if tag)
+    # Only root workflows establish historical release pairs. A stale starter
+    # label must fail while present, without invalidating its own repair.
+    conflict = any((sha == proposed) != (tag == target) for sha, tag in previous_labels)
     if not target or conflict:
         pending.update(right)
     missing = {p for p, values in reviewed.items()
