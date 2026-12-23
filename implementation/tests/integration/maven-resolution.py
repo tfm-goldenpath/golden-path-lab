@@ -74,12 +74,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             site.current[kind] += 1
             site.peaks[kind] = max(site.peaks[kind], site.current[kind])
             request = len(site.requests)
+            gate = site.gates.get(kind) if self.path.startswith('/lab/item') else None
+            if gate and site.current[kind] >= site.batch:
+                gate.set()
         try:
             if site.name == 'timeout':
                 time.sleep(1)  # Socket inactivity, not a slow external server.
                 return
             if site.name.startswith('graph-'):
-                time.sleep(.06)  # Same overlap window for both cold repositories.
+                # The extension descriptor itself is serial. Hold only the first
+                # independent batch of each kind, then simulate identical latency.
+                if gate and not gate.wait(timeout=2):
+                    site.inconclusive = True
+                    gate.set()
+                time.sleep(.06)
             data = site.files.get(self.path)
             if self.path.endswith('.sha1') and self.path[:-5] in site.files:
                 data = hashlib.sha1(site.files[self.path[:-5]]).hexdigest().encode()
@@ -97,7 +105,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 site.current[kind] -= 1
         self.send_response(status)
         if status >= 400 and site.after:
-            header = formatdate(time.time() + 4, usegmt=True) if site.after == 'date' else site.after
+            header = formatdate(time.time() + 6, usegmt=True) if site.after == 'date' else site.after
             self.send_header('Retry-After', header)
         self.send_header('Content-Length', str(len(data or b'')))
         self.end_headers()
@@ -115,6 +123,10 @@ class Site(http.server.ThreadingHTTPServer):
         self.active = self.peak = 0
         self.current, self.peaks = collections.Counter(), collections.Counter()
         self.other_method = False
+        self.gates = {kind: threading.Event() for kind in ('pom', 'xml', 'jar')} if name.startswith('graph-') else {}
+        self.batch = 3 if name == 'graph-original' else 2
+        self.inconclusive = False
+        self.sleeps = []
 
     def get_request(self):
         connection, address = super().get_request()
@@ -151,6 +163,9 @@ def validate(root, site, deadline):
            'MAVEN_OPTS': '-Xmx256m -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Duser.home=. -Djava.io.tmpdir=.'}
     if 'JAVA_HOME' in os.environ:
         env['JAVA_HOME'] = os.environ['JAVA_HOME']
+    if site.errors:
+        # HttpClient 4.5.14 logs only positive delays immediately before sleeping.
+        env['MAVEN_OPTS'] += ' -Dorg.slf4j.simpleLogger.log.org.apache.http.impl.execchain.ServiceUnavailableRetryExec=trace'
     args = ['mvn', '-gs', 'empty.xml', '-s', 'settings.xml']
     for arg in RUNNER['MAVEN_ARGS']:
         if site.name == 'graph-original' and arg in CAPS:
@@ -165,6 +180,9 @@ def validate(root, site, deadline):
         result = subprocess.run([*args, 'validate'], cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT,
                                 timeout=min(35, deadline - start))
         elapsed = round(1000 * (time.monotonic() - start))
+        if site.errors:
+            log.seek(0)
+            site.sleeps = [int(n) for n in re.findall(rb'(?m)^\[TRACE\] Wait for ([0-9]{1,6})$', log.read(262144))]
         if site.name == 'immediate':
             log.seek(0)
             output = log.read(262144).decode(errors='replace')
@@ -178,6 +196,20 @@ def validate(root, site, deadline):
                     diagnosis['category'] == 'dependency-resolution', site.name + ' classification')
             return diagnosis['diagnostic'], elapsed
     return {}, elapsed
+
+
+def check_waits(name, delays, waits, sleeps):
+    require(len(delays) == len(waits), name + ' retry count')
+    if name == 'date':
+        # HTTP dates truncate fractional seconds. Keep this range separate
+        # from both default backoffs and the explicit three-second case.
+        require(len(sleeps) == 1 and waits[0] - 1100 <= sleeps[0] <= waits[0], 'HTTP date schedule')
+        waits = sleeps
+    require(sleeps == [ms for ms in waits if ms], name + ' programmed waits')
+    for actual, expected in zip(delays, waits):
+        require(actual >= expected - 100, name + ' early retry')
+        if not expected and actual >= 1900:
+            raise SystemExit('Maven loopback INCONCLUSIVE: ' + name + ' zero delay indistinguishable from backoff')
 
 
 def probe(deadline, name, errors=(), *, after=None, waits=(), expected=None):
@@ -194,6 +226,8 @@ def probe(deadline, name, errors=(), *, after=None, waits=(), expected=None):
                     site.shutdown()
                     thread.join()
     require(not root.exists() and not site.active, name + ' cleanup')
+    if site.inconclusive:
+        raise SystemExit('Maven loopback INCONCLUSIVE: ' + name + ' first batch timed out')
     require(not site.other_method, name + ' unexpected method')
     require(bool(diagnostic) == bool(expected) and diagnostic.get('failureKind') == expected,
             name + ' failure kind')
@@ -216,9 +250,7 @@ def probe(deadline, name, errors=(), *, after=None, waits=(), expected=None):
     else:
         require(paths == {PARENT: len(errors) or 1}, name + ' failure request count')
     if errors:
-        # Allow for HTTP date rounding and hosted runner scheduling.
-        require(len(delays) == len(waits) and all(minimum <= d <= minimum + 3000 for d, minimum in zip(delays, waits)),
-                name + ' retry schedule')
+        check_waits(name, delays, waits, site.sleeps)
     counts = collections.Counter(path.rsplit('.', 1)[-1] for path, _ in site.requests)
     return dict(case=name, result=expected or 'success', requests=len(site.requests), peak=site.peak,
                 repeated=len(site.requests)-len(paths), statusRetries=len(delays) if errors else 0,
@@ -231,12 +263,12 @@ def main():
     deadline = time.monotonic() + 210
     cases = [
         probe(deadline, 'immediate'),
-        probe(deadline, 'recover', (429,), waits=(1900,)),
-        probe(deadline, 'persistent', (429, 429, 429), waits=(1900, 3900), expected='http-rate-limit'),
-        probe(deadline, 'seconds', (429,), after='3', waits=(2900,)),
-        probe(deadline, 'date', (429,), after='date', waits=(2850,)),
+        probe(deadline, 'recover', (429,), waits=(2000,)),
+        probe(deadline, 'persistent', (429, 429, 429), waits=(2000, 4000), expected='http-rate-limit'),
+        probe(deadline, 'seconds', (429,), after='3', waits=(3000,)),
+        probe(deadline, 'date', (429,), after='date', waits=(6000,)),
         probe(deadline, 'excessive', (429,), after='11', expected='http-rate-limit'),
-        probe(deadline, 'invalid', (429,), after='invalid', waits=(1900,)),
+        probe(deadline, 'invalid', (429,), after='invalid', waits=(2000,)),
         *(probe(deadline, str(code), (code,), after='0', waits=(0,)) for code in (502, 503, 504)),
         *(probe(deadline, str(code), (code,), expected='http-access-denied') for code in (401, 403)),
         probe(deadline, '404', (404,), expected='unresolved-artifact'),

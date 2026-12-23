@@ -84,6 +84,39 @@ class WorkRecovery(unittest.TestCase):
                 J.cleanup_work(self.output)
         self.assertTrue(work.exists())
 
+class MavenLoopback(unittest.TestCase):
+    transport = load('../implementation/tests/integration/maven-resolution.py')
+
+    def test_programmed_waits_distinguish_backoff_from_scheduling_delays(self):
+        check = self.transport.check_waits
+        check('persistent', [4010, 4100], (2000, 4000), [2000, 4000])
+        check('502', [13], (0,), [])
+        check('date', [5432], (6000,), [5420])
+        for case, observed, expected, programmed in (
+                ('502', [2000], (0,), [2000]),
+                ('persistent', [4000, 4000], (2000, 4000), [4000, 4000]),
+                ('seconds', [4000], (3000,), [4000]),
+                ('recover', [2000], (2000,), []),
+                ('date', [5010], (6000,), [2000]),
+                ('recover', [120], (2000,), [2000])):
+            with self.subTest(case=case), self.assertRaises(SystemExit):
+                check(case, observed, expected, programmed)
+        with self.assertRaisesRegex(SystemExit, 'INCONCLUSIVE'):
+            check('502', [2000], (0,), [])
+
+    def test_first_batch_timeout_is_bounded_and_inconclusive(self):
+        from unittest.mock import Mock
+        with self.transport.Site('graph-original', {}, (), None) as site:
+            gate = site.gates['pom']
+            request = Mock(server=site, path='/lab/item0/1/item0-1.pom')
+            with patch.object(gate, 'wait', return_value=False) as wait, patch('time.sleep'):
+                self.transport.Handler.do_GET(request)
+            wait.assert_called_once_with(timeout=2)
+            self.assertTrue(site.inconclusive)
+            self.assertTrue(gate.is_set())
+            self.assertEqual(site.active, 0)
+
+
 class Reports(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='synthetic java reports ')
