@@ -14,7 +14,7 @@ PAGES = Path('.github/workflows/demo-pages.yml')
 # Independently review upstream tag -> commit before admitting a new pair.
 PINS = {
     'actions/checkout': ('3d3c42e5aac5ba805825da76410c181273ba90b1', 'v7.0.1'),
-    'actions/setup-node': ('949feb2413d6458794dcd2491c4babbbce0c15c1', 'v7.1.0'),
+    'actions/setup-node': ('8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce', 'v7.2.0'),
     'actions/upload-artifact': ('cf430e030ddbb5b0abf93d22962f4752f3646cd9', 'v7.0.2'),
     'actions/attest': ('1e69f48acb82d1966a394da916b4c1698aa569d6', 'v4.2.2'),
     'actions/upload-pages-artifact': ('fc324d3547104276b827a68afc52ff2a11cc49c9', 'v5.0.0'),
@@ -44,6 +44,15 @@ class ActionProposalTests(unittest.TestCase):
 
     def test_current_releases_and_permissions(self):
         self.check_actions(REPO)
+
+    def test_setup_node_inputs_exclude_unreviewed_resolution_options(self):
+        ci = Path('templates/node-http/.github/workflows/ci.yml')
+        with self.proposal(ci) as root:
+            path = root/ci
+            path.write_text(path.read_text().replace('package-manager-cache: false',
+                                                    'package-manager-cache: false\n          allow-alpha: true'))
+            with self.assertRaisesRegex(AssertionError, 'setup-node inputs'):
+                self.check_actions(root)
 
     def test_root_action_requires_explicit_review(self):
         for name in ('action.yml', 'action.yaml'):
@@ -121,6 +130,8 @@ class ActionProposalTests(unittest.TestCase):
             ['conftest', 'parse', '--combine', '--parser', 'yaml', *files], cwd=root,
             text=True, timeout=30))
         self.assertCountEqual([Path(item['path']) for item in parsed], files)
+        node_version, = re.findall(r'^NODE_VERSION=(\d+\.\d+\.\d+)$',
+                                   (REPO/'implementation/versions.env').read_text(), re.M)
         labelled = set()
         for item in parsed:
             path, doc = Path(item['path']), item['contents']
@@ -146,9 +157,13 @@ class ActionProposalTests(unittest.TestCase):
                         self.assertIs(step.get('with', {}).get('persist-credentials'), False,
                                       f'persist-credentials must be false in {path}')
                     if name == 'actions/setup-node':
+                        version = node_version if path.parts[0] == 'templates' else '${{ steps.versions.outputs.node }}'
+                        self.assertEqual(step['with'], {'node-version': version, 'package-manager-cache': False},
+                                         f'setup-node inputs in {path}')
                         self.assertIs(step['with'].get('package-manager-cache'), False, path)
-                        self.assertNotIn('cache', step['with'], path)
                     uses.add(ref)
+            if path.parts[0] == 'templates' and path.name == 'ci.yml':
+                self.assertIn('actions/setup-node@' + pins['actions/setup-node'][0], uses, path)
             # YAML drops comments and expands aliases. Check the original plain
             # declarations too and require one version label per root action.
             lines = re.findall(r'^ *(?:- +)?uses: +(\S+) *(?:# *([^\n;]*)(?:;[^\n]*)?)?$',

@@ -299,7 +299,7 @@ class ValidationTests(unittest.TestCase):
                     self.assertEqual(version['id'], 'versions')
                     self.assertIn('source implementation/versions.env', version['run'])
                     self.assertIn('node=$NODE_VERSION', version['run'])
-                    self.assertEqual(setup['uses'], 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1')
+                    self.assertEqual(setup['uses'], 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce')
                     self.assertEqual(setup['with'], {'node-version': '${{ steps.versions.outputs.node }}',
                                                      'package-manager-cache': False})
                     self.assertIn('lane-a-validation.py launcher ', install['run'])
