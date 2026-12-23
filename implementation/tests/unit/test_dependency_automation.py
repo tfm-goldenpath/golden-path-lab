@@ -237,6 +237,10 @@ class Automation(unittest.TestCase):
                 ('invalid JSON', [b'['], 2), ('missing head', [b'[{"number":1}]'], 2),
                 ('missing number', [b'[{"head":{"ref":"other"}}]'], 2), ('zero', [page(0, 1)], 2),
                 ('boolean', [b'[{"number":true,"head":{"ref":"other"}}]'], 2),
+                ('blank ref', [b'[{"number":1,"head":{"ref":" "}}]'], 2),
+                ('invalid ref', [b'[{"number":1,"head":{"ref":" automation/dependencies/busybox"}}]'], 2),
+                ('control', [b'[{"number":1,"head":{"ref":"other\\u0000"}}]'], 2),
+                ('non-JSON constant', [b'[{"number":1,"head":{"ref":"other"},"x":NaN}]'], 2),
                 ('duplicate field', [ambiguous], 2), ('nesting', [b'[' * 10000 + b']' * 10000], 2)):
             with self.subTest(case=label), patch.object(auto, 'scan', return_value=observations()), \
                     patch.object(auto, 'get', side_effect=pages) as get, \

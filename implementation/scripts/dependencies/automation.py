@@ -21,12 +21,15 @@ def open_pulls():
             raise ValueError('duplicate field in pull request listing')
         return record
 
+    def reject_constant(_):
+        raise ValueError('invalid open pull request JSON')
+
     pulls = []
     seen = set()
     for page in range(1, 11):
         raw = get(f'https://api.github.com/repos/{REPOSITORY}/pulls?state=open&per_page=100&page={page}')
         try:
-            data = json.loads(raw, object_pairs_hook=unique)
+            data = json.loads(raw, object_pairs_hook=unique, parse_constant=reject_constant)
         except (UnicodeError, json.JSONDecodeError, RecursionError):
             raise ValueError('invalid open pull request JSON') from None
         if not isinstance(data, list) or len(data) > 100:

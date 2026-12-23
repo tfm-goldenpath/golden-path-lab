@@ -76,8 +76,9 @@ def _matches(existing, branch):
         if not isinstance(pull, dict) or not isinstance(pull.get('head'), dict):
             raise ValueError('Invalid pull request')
         ref = pull['head'].get('ref')
-        if not isinstance(ref, str) or not ref:
-            raise ValueError('Missing pull request branch')
+        # Reject malformed names rather than trimming a possible collision.
+        if not isinstance(ref, str) or not ref or re.search(r'[\x00-\x20\x7f\ud800-\udfff]', ref):
+            raise ValueError('Invalid pull request branch')
         if ref == branch:
             yield pull
 
