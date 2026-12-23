@@ -2,9 +2,11 @@
 
 ## Surefire compatibility
 
-The reviewed POM uses [Surefire 3.7.0](https://github.com/apache/maven-surefire/releases/tag/surefire-3.7.0) with Maven 3.10.0, JDK 25.0.5+8, release 25 and Jupiter 6.1.3. The built-in JUnit Platform provider needs no custom provider API. Keep the two JVM options as separate arguments. The fork uses ProcessBuilder directly, so avoid shell expansion. Require tests, one reusable fork and the complete suite. Keep last-failure selection and reruns disabled. Both report readers reject flaky and rerun markers even with zero failures in suite totals.
+The reviewed POM uses [Surefire 3.7.0](https://github.com/apache/maven-surefire/releases/tag/surefire-3.7.0) with Maven 3.10.0, JDK 25.0.5+8, release 25 and Jupiter 6.1.3. The built-in JUnit Platform provider needs no custom provider API. Keep the two JVM options as separate arguments. The fork uses ProcessBuilder directly, so avoid shell expansion. Require the full suite and keep `forkCount=1` and `reuseForks=true` in the reviewed POM. Keep last-failure selection and reruns disabled. Both report readers reject flaky and rerun markers even with zero failures in suite totals.
 
 Only quality derives a POM after exact input validation, adding JaCoCo 0.8.16 and allowing the evaluator to classify JUnit assertions from XML. A failed Maven process remains an error. Verify the [seven cases](consumer-quality-validation.md#java-fixture-verification) before accepting changes to the fork or agent.
+
+With full Git history, run `node implementation/tests/integration/java-migration.mjs` to compare the current checkout with `7516ad359732`. The two matching pairs must preserve custom sources and opt out of quality by default. Both mixed pairs must fail before tool execution. Rollback must restore the consumer tree. For a real delivery, also require `consumerCheck=PASS` and the checked consumer commit in the Java observations.
 
 ## Maven resolution
 
@@ -14,7 +16,7 @@ The test and quality adapters share `MAVEN_ARGS` in `src/java-tests.py`. Each ru
 
 Cap both `aether.connector.basic.downstreamThreads` and `aether.dependencyCollector.bf.threads` at two. The first limits batch downloads per connector, the second limits breadth-first descriptor collection. With eight version ranges on one repository the pair reduces simultaneous JAR, POM and metadata requests and can slow cold resolution. Total requests were unchanged. Changing `aether.metadataResolver.threads` alone showed no benefit here. This is no global rate limit or guarantee against 429.
 
-Run `python3 -B -I -S implementation/tests/integration/maven-resolution.py` with the pinned JDK and Maven on PATH and OpenSSL installed. CI uses `--from-builder` after the service test to copy both tools from its local image by digest. The fixture mirrors every repository to loopback, uses fresh models, checks native waits, rejects TLS and checksum faults and compares two cold graphs. Only the timeout case shortens read inactivity to 300 ms.
+Run `python3 -B -I -S implementation/tests/integration/maven-resolution.py` with Maven 3.10.0 and OpenSSL on PATH. Set `JAVA_HOME` to Temurin 25.0.5+8 before running. Check `mvn -v` and `"$JAVA_HOME/bin/java" -version` to confirm the same runtime and build. Maven prefers `JAVA_HOME` over PATH. CI uses `--from-builder` after the service test to copy both tools from its local image by digest. The fixture mirrors every repository to loopback, uses fresh models, checks native waits, rejects TLS and checksum faults and compares two cold graphs. Only the timeout case shortens read inactivity to 300 ms.
 
 Compile and test in one quality run reuse the private repository. A cached miss can suppress a new GET and lose the original HTTP status. Keep separate repositories across fixture revisions, CI jobs, independent consumers, experimental deliveries and the image build. Keep the starter workflow's choice between ordinary tests and quality. Avoid adding a preliminary download pass or reusing writable consumer output.
 

@@ -79,7 +79,7 @@ El ejecutor cuenta aserciones en XML recientes de Surefire tras retirar el produ
 ```bash
 TEST_OUTPUT=/absolute/fresh-java-test-evidence
 python3 "$ENGINE/src/java-tests.py" "$CONSUMER/service" "$TEST_OUTPUT"
-bash "$ENGINE/bin/deliver" local --consumer "$CONSUMER"
+bash "$ENGINE/bin/deliver" local --consumer "$CONSUMER" --evidence-mode development
 ```
 
 La entrega repite pruebas y verifica fuentes antes de construir y autorizar. Usa
@@ -145,13 +145,27 @@ de instalarlos y verifica las versiones instaladas. Solo los fallos transitorios
 de descarga admiten un segundo intento con caché nueva. Los errores de firma o
 de hash detienen la construcción.
 
-Para migrar un consumidor, fije `engine.commit` en `golden-path.json` al SHA
-revisado del motor. En el mismo commit, copie `.github/workflows/ci.yml` y
-`service/Dockerfile` desde `templates/java-http/` de esa revisión a las rutas
-correspondientes del consumidor. Conserve sus fuentes, pruebas y recursos.
-`check` rechaza un Dockerfile distinto del de la plantilla fijada, incluso si
-solo cambió el SHA del motor. Tras el commit, ejecute `check` y la entrega de
-desarrollo indicados arriba para repetir las pruebas y construir la imagen actualizada.
+La actualización de Surefire de 3.6.1 a 3.7.0 cambia el POM revisado. Los
+consumidores pueden mantener juntos el motor y el POM anteriores. Si mezcla
+las revisiones en cualquier sentido, `check` rechaza el POM antes de ejecutar
+código del consumidor.
+
+1. Anote el commit actual del consumidor y el SHA del motor. Compare
+   `templates/java-http/` en las revisiones anterior y nueva del motor.
+   Revise las diferencias locales antes de editar. Conserve la identidad del
+   servicio, fuentes, pruebas, recursos y, si existe, `service/quality-gate.json`.
+2. En un único commit dedicado del consumidor, actualice `engine.commit` en
+   `golden-path.json` al nuevo SHA completo y haga coincidir `service/pom.xml`,
+   `service/Dockerfile` y `service/.dockerignore` byte a byte con la plantilla
+   nueva. Revise también los cambios de `.github/workflows/ci.yml`. Si hay
+   conflictos con personalizaciones, mantenga la pareja anterior hasta resolverlos.
+3. Utilice un checkout limpio del motor en el nuevo SHA. Ejecute `check` y la
+   entrega de desarrollo anteriores sobre el commit del consumidor. Repita
+   `quality` si está habilitado.
+
+**Reversión.** Revierta el commit de migración del consumidor con el SHA,
+el POM y los demás cambios de contrato juntos. Vuelva a apuntar `ENGINE` al
+SHA anotado y repita los controles. Conserve los cambios ajenos a la migración.
 
 ## Puerta optativa de calidad Java
 

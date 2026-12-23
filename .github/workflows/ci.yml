@@ -165,6 +165,10 @@ jobs:
                   print('area=' + area, file=output)
           PYTHON
           exit "$status"
+      - name: Verify coordinated Java consumer migration and rollback
+        id: migration
+        if: steps.scope.outputs.scope != 'docs'
+        run: TMPDIR="$GP_CI_DIR" node tests/integration/java-migration.mjs
       - name: Run bounded Java service tests
         id: java
         if: steps.scope.outputs.scope != 'docs'
@@ -222,6 +226,7 @@ jobs:
             Node setup|${{ steps.node.outcome }}
             npm install and tool checksums|${{ steps.install.outcome }}
             Shared suite|${{ steps.shared.outcome }}
+            Java consumer migration|${{ steps.migration.outcome }}
             Java service|${{ steps.java.outcome }}
             Maven loopback|${{ steps.resolution.outcome }}
             Java assertion diagnostic|${{ steps.assertion.outcome }}
