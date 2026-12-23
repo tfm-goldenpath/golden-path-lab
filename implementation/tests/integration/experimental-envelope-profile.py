@@ -64,6 +64,29 @@ def prepare(profile, work, sha):
             raise ValueError('Expected consecutive consumer revisions')
 
 
+def check_java_consumer(work, sha):
+    # check writes a JSON capture followed by tool diagnostics. Only publish the
+    # validated commit after both capture and environment checks have succeeded.
+    command = ['bash', str(ENGINE / 'bin/deliver'), 'check', '--consumer', str(work / 'consumer')]
+    try:
+        result = subprocess.run(command, check=True, timeout=90, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+        decoder = json.JSONDecoder(object_pairs_hook=contract['unique_fields'])
+        receipt, _ = decoder.raw_decode(result.stdout.decode('utf-8'))
+        contract['require'](receipt, 'consumer', schema='java-http-consumer/v1',
+                            repository='https://example.invalid/envelope-probe-java')
+        contract['require'](receipt.get('binding'), 'engine pin', engineCommit=sha)
+        return contract['token'](contract['REVISION'], receipt.get('commit'), 'consumer commit')
+    except InterruptedError:
+        raise
+    except (OSError, ValueError, RecursionError, subprocess.SubprocessError):
+        raise ValueError('Public Java consumer check failed') from None
+
+
+def validate_java_check(report, records):
+    contract['require'](report, 'public Java consumer check', consumerCheck='PASS',
+                        checkedConsumerCommit=records.one('checks')['source'])
+
+
 def apk_resolution(code, output):
     """Classify retrieval first. A missing index can also cause solver errors."""
     text = output.lower()
@@ -197,6 +220,8 @@ def supervise(profile, work, report):
                 return code
             try:
                 run_id = records.validate(report['engineSha'])
+                if profile == 'java':
+                    validate_java_check(report, records)
                 if not report.get('lifecycle') or run_id != report['lifecycle']['runId']:
                     raise ValueError('M1 identity differs from the active producer')
             except ValueError as error:
@@ -489,8 +514,11 @@ def project(group, name, line):
                       'producerExit','exitStatus','integrity','admissionMatrix')
             report = {k:v for k,v in doc.items() if k in fields}
             if name == 'java':
-                if doc.get('consumerCheck') == 'PASS':
-                    report['consumerCheck'] = 'PASS'
+                if doc.get('consumerCheck') in ('PASS', 'ERROR'):
+                    report['consumerCheck'] = doc['consumerCheck']
+                if doc.get('consumerCheck') == 'PASS' and 'checkedConsumerCommit' in doc:
+                    report['checkedConsumerCommit'] = contract['token'](
+                        contract['REVISION'], doc['checkedConsumerCommit'], 'consumer commit')
                 for material, field in JAVA_SNAPSHOTS.items():
                     if field in doc:
                         report[field] = snapshot_projection(material, doc[field])
@@ -575,8 +603,7 @@ def report_ci(note, selected=None):
                 rows.validate(revision, supervisor=True)
                 if name == 'java':
                     report = group.get('experimental-envelope-profile', {})
-                    if report.get('consumerCheck') != 'PASS':
-                        raise ValueError('Missing successful public Java consumer check')
+                    validate_java_check(report, rows)
                     for material, field in JAVA_SNAPSHOTS.items():
                         if field not in report or 'Java APT verified material=' + material not in group.get('apt', []):
                             raise ValueError('Missing Java APT observation for ' + material)
@@ -642,8 +669,8 @@ def main():
             report['fixture'] = profile
             if profile == 'java':
                 # Check the initialized consumer and installed tools before its only delivery.
-                subprocess.run(['bash', str(ENGINE / 'bin/deliver'), 'check', '--consumer', str(work / 'consumer')],
-                               check=True, timeout=90, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                report['consumerCheck'] = 'ERROR'
+                report['checkedConsumerCommit'] = check_java_consumer(work, sha)
                 report['consumerCheck'] = 'PASS'
                 for material, key in JAVA_SNAPSHOTS.items():
                     try:

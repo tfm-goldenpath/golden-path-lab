@@ -10,13 +10,19 @@ import {JAVA_PROFILE} from '../../../src/consumer-profiles.mjs';
 const source=resolve(import.meta.dirname,'../../..');
 const previous='7516ad3597321eb829a6d3ca6b8a7549085d9e86';
 const repository='https://example.invalid/java-migration';
-const gitBytes=(cwd,...args)=>execFileSync('git',['--no-replace-objects','-c','core.hooksPath=/dev/null',...args],
-  {cwd,stdio:'pipe',timeout:30000,env:{...process.env,GIT_ALLOW_PROTOCOL:'file',GIT_NO_LAZY_FETCH:'1'}});
-const git=(...args)=>gitBytes(...args).toString('utf8').trim();
 const read=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 let stage='history';
 
 function matrix(work) {
+  // Both direct Git commands and Git inside deliver must ignore caller indexes,
+  // worktrees, configuration, shell startup files and credential helpers.
+  const env={PATH:process.env.PATH,HOME:join(work,'home'),TMPDIR:work,LC_ALL:'C',
+    GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0',
+    GIT_ALLOW_PROTOCOL:'file',GIT_NO_LAZY_FETCH:'1',GIT_NO_REPLACE_OBJECTS:'1'};
+  fs.mkdirSync(env.HOME,{mode:0o700});
+  const gitBytes=(cwd,...args)=>execFileSync('git',['-c','core.hooksPath=/dev/null',...args],
+    {cwd,stdio:'pipe',timeout:30000,env});
+  const git=(...args)=>gitBytes(...args).toString('utf8').trim();
   const current=git(source,'rev-parse','HEAD');
   assert.match(current,/^[a-f0-9]{40}$/);
   if(process.env.GITHUB_ACTIONS==='true') assert.equal(current,process.env.GITHUB_SHA);
@@ -35,7 +41,7 @@ function matrix(work) {
     fs.writeFileSync(join(work,tool),'#!/bin/sh\n: > "$MARKER"\nexit 91\n',{mode:0o700});
   }
   const options={cwd:work,encoding:'utf8',stdio:'pipe',timeout:30000,
-    env:{...process.env,PATH:work+':'+process.env.PATH,MARKER:marker}};
+    env:{...env,PATH:work+':'+env.PATH,MARKER:marker}};
   const invoke=(...args)=>execFileSync('bash',[deliver,...args],options);
   const select=sha=>git(checkout,'checkout','--quiet','--detach',sha);
   stage='init';

@@ -242,6 +242,7 @@ def success(profile):
         rows = cases + [summary]
         if profile == 'java':
             report['consumerCheck'] = 'PASS'
+            report['checkedConsumerCommit'] = checks['source']
             for material, key, date in (('apt','runnerSnapshotRequest','20261109T000000Z'),
                                          ('glibc','runnerGlibcSnapshotRequest','20261210T150000Z'),
                                          ('shadow','runnerShadowSnapshotRequest','20261217T100000Z')):
@@ -320,6 +321,47 @@ class ProfileIntegrityTests(unittest.TestCase):
         code, output, _ = self.report('java', rows)
         self.assertNotEqual(code, 0)
         self.assertNotIn('PRIVATE', output)
+
+    def test_java_public_check_reads_only_matching_capture(self):
+        import subprocess
+        receipt = dict(schema='java-http-consumer/v1', repository='https://example.invalid/envelope-probe-java',
+                       binding={'engineCommit': SHA}, commit='9'*40)
+        with patch.object(subprocess, 'run') as check:
+            check.return_value.stdout = (json.dumps(receipt, indent=2) + '\nTools: PRIVATE\n').encode()
+            self.assertEqual(self.module.check_java_consumer(Path('/tmp'), SHA), receipt['commit'])
+            for change in (dict(repository='PRIVATE'), dict(binding={'engineCommit':'1'*40}), dict(commit='PRIVATE')):
+                check.return_value.stdout = json.dumps({**receipt, **change}).encode()
+                with self.assertRaisesRegex(ValueError, '^Public Java consumer check failed$'):
+                    self.module.check_java_consumer(Path('/tmp'), SHA)
+
+    def test_java_public_check_commits_must_match_delivery(self):
+        rows = success('java')
+        self.assertIn('"checkedConsumerCommit":"' + rows[-3]['source'] + '"', self.report('java', rows)[1])
+        del rows[-1]['checkedConsumerCommit']
+        self.assertNotEqual(self.report('java', rows)[0], 0)
+        for value in (SHA, 'PRIVATE'):
+            rows[-1]['checkedConsumerCommit'] = value
+            code, output, errors = self.report('java', rows)
+            self.assertNotEqual(code, 0)
+            self.assertNotIn('PRIVATE', output + errors)
+
+    def test_java_public_check_failure_stops_before_delivery_without_raw_output(self):
+        from contextlib import redirect_stderr
+        import subprocess
+        for failure in (subprocess.CalledProcessError(1, 'PRIVATE'), subprocess.TimeoutExpired('PRIVATE', 90)):
+            with patch('sys.argv', ['profile', 'java']), patch.object(self.module, 'git', return_value=SHA), \
+                    patch.object(self.module, 'prepare'), patch.object(self.module, 'supervise') as run, \
+                    patch.object(subprocess, 'run', side_effect=failure), redirect_stdout(io.StringIO()) as out, \
+                    redirect_stderr(io.StringIO()) as errors:
+                status = self.module.main()
+            run.assert_not_called()
+            self.assertNotEqual(status, 0)
+            self.assertNotIn('PRIVATE', errors.getvalue() + out.getvalue())
+            report = json.loads(out.getvalue())
+            self.assertEqual(report['admissionMatrix'], 'NOT_EXECUTED')
+            code, output, _ = self.report('java', [report], status=status)
+            self.assertNotEqual(code, 0)
+            self.assertIn('"consumerCheck":"ERROR"', output)
 
     def test_java_shadow_diagnostics_are_required_and_bounded(self):
         message = 'Java APT diagnostic phase=index exit=100 cause=http-503 attempt=1/2 material=shadow'
@@ -489,12 +531,16 @@ class ProfileIntegrityTests(unittest.TestCase):
             (work / 'run-id').write_text(RUN)
             for profile in ('f13','pair','node','fixed','java'):
                 rows = success(profile)
-                for records, code, expected in ((rows[:-1], 0, 0), (rows[-3:-1], 0, 1),
-                                                (rows[-3:-1], 17, 17), (rows[:-1], 27, 27)):
+                attempts = [(rows[:-1], 0, 0), (rows[-3:-1], 0, 1), (rows[-3:-1], 17, 17), (rows[:-1], 27, 27)]
+                if profile == 'java':
+                    attempts.append(([*rows[:-3], dict(rows[-3], source=SHA), rows[-2]], 0, 1))
+                for records, code, expected in attempts:
                     proc = Mock()
                     proc.wait.return_value = code
                     proc.stdout = io.BytesIO(('\n'.join(serialize(records))+'\n').encode())
                     report = dict(engineSha=SHA, matrixComplete=False)
+                    if profile == 'java':
+                        report.update(consumerCheck='PASS', checkedConsumerCommit=rows[-3]['source'])
                     with patch.object(self.module, 'ENGINE', work), patch.object(self.module.subprocess, 'Popen') as popen, \
                             redirect_stdout(Mock()), redirect_stderr(io.StringIO()):
                         popen.return_value.__enter__.return_value = proc
