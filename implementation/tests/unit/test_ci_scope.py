@@ -321,6 +321,13 @@ class StackHistoryTests(unittest.TestCase):
                 self.git('read-tree', '--reset', '-u', self.trunk)
                 self.assert_scope(self.stack(path), [path], jobs, profile, 'ordinary')
 
+    def test_direct_merge_cannot_drop_a_fast_forward_heads_functional_input(self):
+        head = self.edit(self.trunk, self.controller)
+        self.git('read-tree', '--reset', '-u', self.trunk)
+        docs = self.edit(self.trunk, self.guide)
+        merge = self.commit(self.git('rev-parse', docs + '^{tree}'), self.trunk, head)
+        self.fallback((self.trunk, merge, head), 'invalid-chain')
+
     def test_three_and_four_editorial_layers(self):
         paths = [self.guide, 'README.es.md', 'implementation/TODO.md', 'docs/EN/legitimate-delivery.md']
         for depth in (3, 4):
@@ -367,6 +374,26 @@ class StackHistoryTests(unittest.TestCase):
                 first = self.merge(self.merge(self.trunk, lower), base)
                 paths = [self.controller, self.guide] + (['README.es.md'] if rename else [])
                 self.assert_scope((base, self.merge(first, head), head), paths, ['controller', 'admission'])
+
+    def test_direct_merge_also_preserves_changes_reverted_within_the_lower_branch(self):
+        lower = self.edit(self.trunk, '.github/workflows/ci.yml')
+        self.git('read-tree', '--reset', '-u', self.trunk)
+        base = self.commit(self.git('write-tree'), lower)
+        head = self.edit(base, self.guide)
+        tested = self.merge(base, head)
+        self.assertEqual(scope.changed(self.trunk, tested), [self.guide])
+        self.assert_scope((base, tested, head), [self.guide, '.github/workflows/ci.yml'],
+                          self.all_jobs, reason='ordinary')
+
+    def test_direct_documentation_layers_are_bounded(self):
+        base = self.trunk
+        for _ in range(scope.MAX_STACK_DEPTH - 1):
+            base = self.edit(base, self.guide)
+        head = self.edit(base, 'README.es.md')
+        self.assert_scope((base, self.merge(base, head), head), [self.guide, 'README.es.md'],
+                          [], 'docs', 'ordinary')
+        upper = self.edit(head, self.guide)
+        self.fallback((head, self.merge(head, upper), upper), 'depth-limit')
 
     def test_direct_deletion_and_rename_out_of_trunk(self):
         self.trunk = self.edit(self.trunk, self.controller)

@@ -87,6 +87,20 @@ def stack_layers(first, base, head, ancestor):
     return layers
 
 
+def direct_layers(base, ancestor):
+    """A direct parent can also be a lower PR tip. Bound its linear history."""
+    layers = []
+    while base != ancestor:
+        if len(layers) >= MAX_STACK_DEPTH - 1:
+            raise UncertainHistory('depth-limit')
+        _, parents = commit(base)
+        if len(parents) != 1:
+            raise UncertainHistory('invalid-chain')
+        layers.append((parents[0], base))
+        base = parents[0]
+    return layers
+
+
 def compare_stack(base, tested, head):
     """Bound the scope of the exact PR checkout. Uncertainty requires all jobs."""
     if not all(map(valid_sha, (base, tested, head))):
@@ -104,7 +118,10 @@ def compare_stack(base, tested, head):
         ancestor = common_base(trunk, tested)
         comparisons = [(base, tested), (ancestor, tested)]
         if first == base:
-            common_base(base, head)
+            # A fast-forwardable synthetic merge cannot legitimately drop head inputs.
+            if common_base(base, head) == base and tested_tree != commit(head)[0]:
+                raise UncertainHistory('invalid-chain')
+            comparisons.extend(direct_layers(base, ancestor))
             reason = 'ordinary'
         else:
             if tested_tree != commit(head)[0]:
@@ -315,11 +332,18 @@ def main():
                     print(f"- {job} — {'selected' if job in selected else 'NOT_EXECUTED (outside selected inputs)'}", file=stream)
     elif args.check_links:
         root = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True).strip())
-        # An unavailable baseline selects full CI and the canonical documentation suite.
+        # A missing baseline still requires link checks, including on a new branch.
+        if paths is None:
+            paths = git('ls-files', '--full-name', '-z', '--', ':/').decode(errors='surrogateescape').split('\0')
         errors = check_links(root, paths)
         if errors:
             raise SystemExit('\n'.join(errors))
     else:
+        if summary := os.environ.get('GITHUB_STEP_SUMMARY'):
+            reason = comparison.reason if comparison else 'direct' if paths is not None else 'unavailable baseline'
+            fallback = ' · full validation and all tracked guides' if paths is None else ''
+            with open(summary, 'a', encoding='utf-8') as stream:
+                print(f'Shared comparison · {reason}{fallback}', file=stream)
         print(profile(paths))
 
 

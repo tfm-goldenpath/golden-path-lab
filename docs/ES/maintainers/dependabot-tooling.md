@@ -64,6 +64,14 @@ Los demás resultados devuelven 0 y requieren decisión humana. La lectura offli
 
 Para #126 añade `--suggest-action actions/setup-node` al comando con dos referencias. Esta opción explícita usa GitHub CLI en lectura para comprobar la versión estable oficial y el commit de la etiqueta. Solo imprime un diff sin contexto de llamadas desfasadas reconocidas en workflows. Inspecciónalo manualmente. Revisa las dos plantillas, Node y la política de caché y autoriza por separado los pins de las pruebas de Actions y Lane A. La ambigüedad detiene la propuesta. Nunca copies un SHA propuesto a una lista de autorización basándote únicamente en esta comprobación.
 
+### Leer el resumen de CI
+
+En una PR, las pruebas compartidas y la validación de enlaces usan la base y la punta del evento y el merge evaluado. Una capa superior documental hereda los cambios funcionales inferiores, incluidos los revertidos en otra capa. Solo un alcance editorial demostrado permite `docs`. Un historial incierto activa las pruebas completas y los enlaces de todas las guías versionadas. Los pushes se comparan directamente con la revisión anterior. Una rama nueva recibe las comprobaciones completas.
+
+[Golden Path tests](../../../.github/workflows/ci.yml) escribe un [resumen del job](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#adding-a-job-summary) antes de ejecutar pruebas. Para descubrir dependencias solo usa el analizador de la base de la PR o el de `origin/main` en pushes. Una rama nueva se compara desde el ancestro común. Si falta el analizador de confianza, se indica `NOT_EXECUTED`, se ejecuta la CI completa y se requiere revisión manual. Los errores de comparación también exigen la CI completa. El diagnóstico no concede aprobación ni modifica los controles.
+
+Por ejemplo, #120 muestra `@devcontainers/cli | 0.92.0 | 0.93.0 | INCOMPLETE` con el lanzador y su prueba pendientes. Una propuesta coordinada puede aparecer como `CONSISTENT` en **Cumulative stack** aunque la PR actual solo edite la CI. **Observed checks** recoge los resultados reales de ese job, incluidas omisiones justificadas o bloqueos tras fallos. El enlace a la ejecución permite localizar el primer fallo. Confirma la verificación experimental y Lane A por separado.
+
 ## Propuestas de versiones programadas
 
 [Configuración](../../../.github/dependabot.yml) · Cada semana a las 08:00 Europe/Madrid. Los límites corresponden a PR abiertas de **versiones** por ecosistema.
