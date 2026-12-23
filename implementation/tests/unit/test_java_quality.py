@@ -379,7 +379,8 @@ class FixtureAcceptance(unittest.TestCase):
         tests = Path(req['output'])/'tests'
         log = tests/'unit-tests.log'
         original = log.read_text()
-        for text in ('HTTP 429', 'Process Exit Code: 73', original.replace('73','730')):
+        for text in ('HTTP 429', 'Process Exit Code: 73', original.replace('73','730'),
+                     original + '[ERROR] Process Exit Code: 137\n'):
             log.write_text(text)
             self.reject(req)
         log.write_text(original)

@@ -172,7 +172,7 @@ def accept(request, progress):
         # A controlled fork exit is distinct from Maven failing before it launched tests.
         log = Q.safe_read(out/'tests/unit-tests.log', config['limits']['maxOutputBytes'])
         require(b'The forked VM terminated without properly saying goodbye.' in log
-                and re.search(rb'Process Exit Code: 73(?:\s|$)', log)
+                and set(re.findall(rb'Process Exit Code: (\S+)', log)) == {b'73'}
                 and read(errors) == [dict(stage='execution', type='ValueError',
                                           message='Java test process failed with exit status 1')]
                 and not (out/'report').exists() and result['metrics'] is None
