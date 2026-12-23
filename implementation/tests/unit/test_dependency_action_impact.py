@@ -110,6 +110,19 @@ class ActionImpactTests(unittest.TestCase):
                 actions.patch(parent, candidate, {TEMPLATE}, NODE)
             request.assert_not_called()
 
+    def test_one_stale_starter_does_not_invalidate_the_other_or_the_root(self):
+        original = {**self.base, JAVA: workflow(NODE, OLD)}
+        parent = {p: text.replace(OLD, NEW).replace('v7.1.0', 'v7.2.0') for p, text in original.items()}
+        for path in (TEMPLATE, JAVA):
+            with self.subTest(path=path), patch.object(actions, '_api') as request:
+                child = {**parent, path: original[path]}
+                row, = actions.analyze(parent, child, {path})
+                self.assertEqual((row['status'], row['missing']), ('INCOMPLETE', [path]))
+                self.assertTrue(row['humanReviewRequired'])
+                with self.assertRaises(ValueError):
+                    actions.patch(parent, child, {path}, NODE)
+                request.assert_not_called()
+
     def test_conflicting_versions_shas_and_missing_identity_are_conservative(self):
         for before, after in (
             (self.base, {**self.base, CI: workflow(NODE, OLD, '7.2.0')}),

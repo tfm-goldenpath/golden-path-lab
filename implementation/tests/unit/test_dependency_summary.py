@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 
 from test_dependency_impact import GitFixture, ROOT, CLI, MANIFEST
+from test_dependency_action_impact import CI, JAVA, NODE, TEMPLATE, actions, workflow
 
 
 class SummaryTests(GitFixture):
@@ -83,6 +84,45 @@ class SummaryTests(GitFixture):
                            ('README.md', 'documentation'))
         self.assert_profile('full', **event)
         self.assertIn('Cumulative stack', self.summary.read_text())
+
+    def test_validation_layer_inherits_both_coordinated_actions(self):
+        # Historical proposals on a synthetic stack, independent of live authorizations.
+        pages = 'actions/upload-pages-artifact'
+        node_old = ('949feb2413d6458794dcd2491c4babbbce0c15c1', '7.1.0')
+        node_new = ('8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce', '7.2.0')
+        pages_old = ('fc324d3547104276b827a68afc52ff2a11cc49c9', '5.0.0')
+        pages_new = ('184611a949513b20f61dfa428290541c8711cfdf', '5.0.1')
+
+        def pins(node, upload):
+            self.write(CI, workflow(NODE, *node))
+            for path in (JAVA, TEMPLATE):
+                self.write(path, workflow(NODE, node[0]))
+            self.write('.github/workflows/demo-pages.yml', workflow(pages, *upload))
+            self.write(actions.LANE, f"self.assertEqual(step, '{NODE}@{node[0]}')\n")
+            self.write(actions.PINS, ''.join(f"    '{name}': ('{sha}', 'v{tag}'),\n"
+                                             for name, (sha, tag) in [(NODE, node), (pages, upload)]))
+
+        pins(node_old, pages_old)
+        self.trusted_base(replace_analyzer=False)
+        merged = self.base
+        for upload in (pages_old, pages_new):
+            pins(node_new, upload)
+            base = self.commit()
+            merged = self.merge(merged, base)
+        self.write('README.md', 'Review the coordinated releases')
+        head = self.commit()
+        self.git('update-ref', 'HEAD', self.merge(merged, head))
+        report = self.cli('--pr-head', head, base=base)
+        self.assertEqual(report, self.cli('--stack-base', self.base, base=base))
+        self.assertEqual(report['dependencies'], [])
+        self.assertTrue(report['humanReviewRequired'])
+        rows = report['cumulative']['dependencies']
+        self.assertCountEqual([row['dependency'] for row in rows], [NODE, pages])
+        for row in rows:
+            self.assertEqual((row['status'], row['missing']), ('REVIEW_REQUIRED', []))
+            self.assertTrue(row['humanReviewRequired'])
+        self.assert_profile('full', BASE_SHA=base, PR_HEAD=head)
+        self.assertEqual(self.summary.read_text().count('REVIEW_REQUIRED'), 2)
 
     def test_readme_layer_inherits_intermediate_ci_change_even_if_reverted(self):
         workflow = '.github/workflows/ci.yml'

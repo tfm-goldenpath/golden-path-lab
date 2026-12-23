@@ -100,6 +100,22 @@ class ActionProposalTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, 'unreviewed.*templates/'):
                 self.check_actions(root, {**PINS, action: ('2'*40, 'v99.0.0')})
 
+    def test_single_stale_starter_or_mismatched_release_is_rejected(self):
+        node, version = PINS['actions/setup-node']
+        pages, label = PINS['actions/upload-pages-artifact']
+        for path, old, new, cause in (
+            ('templates/node-http/.github/workflows/ci.yml', node, '1'*40, 'unreviewed'),
+            ('templates/java-http/.github/workflows/ci.yml', node, '1'*40, 'unreviewed'),
+            ('.github/workflows/ci.yml', version, 'v99.0.0', 'version comment'),
+            (PAGES, pages, '2'*40, 'unreviewed'),
+            (PAGES, label, 'v99.0.0', 'version comment'),
+        ):
+            with self.subTest(path=path, cause=cause), self.proposal(path) as root:
+                target = root/path
+                target.write_text(target.read_text().replace(old, new, 1))
+                with self.assertRaisesRegex(AssertionError, cause):
+                    self.check_actions(root)
+
     def test_pages_full_sha_update_without_policy_review(self):
         evaluate = runpy.run_path(REPO/'implementation/scripts/workflow-evaluation.py')['evaluate']
         with self.proposal(PAGES) as root:

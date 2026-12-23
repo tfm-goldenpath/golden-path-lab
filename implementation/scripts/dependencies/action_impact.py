@@ -116,9 +116,10 @@ def _impact(name, left, right, before, after, changed):
                       for sha, tag in pins(right, path) if tag}
     proposed = _one(destinations)
     if len(destinations) == 2:
-        # Diagnose stale copies using a unique replacement or a single labelled
-        # root release. A split candidate always remains incomplete.
-        proposed = _one(destinations - origins) if current else _one(labelled_roots)
+        # A starter-only change cannot nominate a replacement for unchanged
+        # root workflows. A split candidate always remains incomplete.
+        root_edited = any(p.startswith('.github/') for p in edited)
+        proposed = _one(destinations - origins) if current and root_edited else _one(labelled_roots)
     target = None
     if proposed in labelled_roots:
         target = _one(tag for sha, tag in new if sha == proposed and tag)
