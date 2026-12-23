@@ -146,6 +146,7 @@ class Reports(unittest.TestCase):
             entry.findtext('{*}groupId')+':'+entry.findtext('{*}artifactId')
             for kind in ('dependency','plugin') for entry in project.findall('.//{*}'+kind)})
         self.assertEqual(J.MAVEN_ARGS, ('-B', '-ntp', '--strict-checksums', '-Dmaven.repo.local=/work/repository',
+            '-Daether.connector.basic.downstreamThreads=2', '-Daether.dependencyCollector.bf.threads=2',
             '-Daether.transport.http.retryHandler.count=2', '-Daether.transport.http.retryHandler.interval=2000',
             '-Daether.transport.http.retryHandler.intervalMax=10000',
             '-Daether.transport.http.retryHandler.serviceUnavailable=429,502,503,504',
@@ -162,6 +163,7 @@ class Reports(unittest.TestCase):
             with self.subTest(status=status):
                 result = self.diagnose((log+f'HTTP Status: {status}\nRetry-After: 2\n').encode())
                 self.assertEqual(result['category'], 'dependency-resolution')
+                self.assertEqual('check availability' in result['reason'], status == 429)
                 self.assertEqual(result['diagnostic'], dict(surefire='missing', log='examined', truncated=False,
                     resolutionScope='plugin', component='maven-surefire-plugin', failureKind=kind, httpStatus=status))
                 self.assertNotRegex(json.dumps(result), 'PRIVATE|SECRET|https:|org.apache|Retry-After')

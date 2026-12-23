@@ -25,6 +25,8 @@ PIN = json.loads((ROOT/'java-toolchain.json').read_text())
 # Resolver 2.0.24 ApacheTransporter. Only retry individual transfers inside the
 # existing producer deadline. An excessive Retry-After stops that request.
 MAVEN_ARGS = ('-B', '-ntp', '--strict-checksums', '-Dmaven.repo.local=/work/repository',
+              # Bound parallel transfers per connector and breadth-first descriptor collection separately.
+              '-Daether.connector.basic.downstreamThreads=2', '-Daether.dependencyCollector.bf.threads=2',
               '-Daether.transport.http.retryHandler.count=2', '-Daether.transport.http.retryHandler.interval=2000',
               '-Daether.transport.http.retryHandler.intervalMax=10000',
               '-Daether.transport.http.retryHandler.serviceUnavailable=429,502,503,504',

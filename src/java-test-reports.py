@@ -230,6 +230,8 @@ def process_diagnostic(reports, started_ns, log_fd):
         result['phase'], result['category'], result['reason'] = signals.pop()
         if resolution:
             result['diagnostic'].update(resolution_detail(resolution))
+            if result['diagnostic'].get('failureKind') == 'http-rate-limit':
+                result['reason'] = 'Maven reported rate limiting. Observe the server delay and check availability before retrying.'
     return result
 
 
