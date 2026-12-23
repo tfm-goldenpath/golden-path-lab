@@ -282,7 +282,7 @@ npm mismatch above; no full-environment or human-acceptance claim is made.
 
 ## Java fixture verification
 
-Run `node implementation/tests/integration/java-quality.mjs "$NEW_DIRECTORY"` from the engine root with a fresh destination below an owned temporary parent. The seven cases commit independent consumer revisions. Each fork must record two effective processors, a 128 MiB maximum heap and the live JaCoCo session ID exactly once. Each Actions notice separates the product status and exit from hash verification, attribution and fixture acceptance. A sealed `ERROR/2` can also occur before compilation. Require `fixtureAccepted=true` and the matching cause. Older receipts retain their original meaning.
+Run `node implementation/tests/integration/java-quality.mjs "$NEW_DIRECTORY"` from the engine root with a fresh destination below an owned temporary parent. The seven cases commit independent consumer revisions. In each case, `AgentTest` must record two effective processors, a 128 MiB maximum heap and the live JaCoCo session ID exactly once in the JVM running that test. Fork reuse is a configuration setting. The fixture does not record a JVM ID for every test in the suite. Each Actions notice separates the product status and exit from hash verification, attribution and fixture acceptance. A sealed `ERROR/2` can also occur before compilation. Require `fixtureAccepted=true` and the matching cause. Older receipts retain their original meaning.
 
 | Case | Required observation after input, producer and Surefire checks |
 | --- | --- |

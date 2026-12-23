@@ -2,7 +2,7 @@
 
 ## Surefire compatibility
 
-The reviewed POM uses [Surefire 3.7.0](https://github.com/apache/maven-surefire/releases/tag/surefire-3.7.0) with Maven 3.10.0, JDK 25.0.5+8, release 25 and Jupiter 6.1.3. The built-in JUnit Platform provider needs no custom provider API. Keep the two JVM options as separate arguments. The fork uses ProcessBuilder directly, so avoid shell expansion. Require tests, one reusable fork and the complete suite. Keep last-failure selection and reruns disabled. Both report readers reject flaky and rerun markers even with zero failures in suite totals.
+The reviewed POM uses [Surefire 3.7.0](https://github.com/apache/maven-surefire/releases/tag/surefire-3.7.0) with Maven 3.10.0, JDK 25.0.5+8, release 25 and Jupiter 6.1.3. The built-in JUnit Platform provider needs no custom provider API. Keep the two JVM options as separate arguments. The fork uses ProcessBuilder directly, so avoid shell expansion. Require the full suite and keep `forkCount=1` and `reuseForks=true` in the reviewed POM. Keep last-failure selection and reruns disabled. Both report readers reject flaky and rerun markers even with zero failures in suite totals.
 
 Only quality derives a POM after exact input validation, adding JaCoCo 0.8.16 and allowing the evaluator to classify JUnit assertions from XML. A failed Maven process remains an error. Verify the [seven cases](consumer-quality-validation.md#java-fixture-verification) before accepting changes to the fork or agent.
 
