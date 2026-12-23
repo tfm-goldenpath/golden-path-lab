@@ -1,6 +1,6 @@
 # Actualizaciones y responsables de dependencias
 
-[English](../../EN/maintainers/dependabot-tooling.md) · [Plan](cloud-execution-plan.md#m271) · [TODO](../../../implementation/TODO.md)
+[English](../../EN/maintainers/dependabot-tooling.md) · [Plan](cloud-execution-plan.md#m271) · [TODO](../../../implementation/TODO.md) · [Análisis y recuperación](cloud-execution-plan.md#proposal-review) · [Decisión sobre el piloto](cloud-execution-plan.md#update-pilot)
 
 ## Quién propone cada cambio
 
@@ -89,7 +89,7 @@ Tres casos requieren especial atención durante la revisión.
 
 Los demás resultados devuelven 0 y requieren decisión humana. La lectura offline examina hasta 64 archivos conocidos por árbol, 256 KiB por archivo y 2 MiB en total. Rechaza rutas inseguras, cambios en enlaces simbólicos y comparaciones con más de 160 rutas cambiadas.
 
-Para #126 añade `--suggest-action actions/setup-node` al comando con dos referencias. Esta opción explícita usa GitHub CLI en lectura para comprobar la versión estable oficial y el commit de la etiqueta. Solo imprime un diff sin contexto de llamadas desfasadas reconocidas en workflows. Inspecciónalo manualmente. Revisa las dos plantillas, Node y la política de caché y autoriza por separado los pins de las pruebas de Actions y Lane A. La ambigüedad detiene la propuesta. Nunca copies un SHA propuesto a una lista de autorización basándote únicamente en esta comprobación.
+Para una revisión de setup-node como la de #126 añade `--suggest-action actions/setup-node` al comando con dos referencias. Esta opción explícita usa GitHub CLI en lectura para comprobar la versión estable oficial y el commit de la etiqueta. Solo imprime un diff sin contexto de llamadas desfasadas reconocidas en workflows. Inspecciónalo manualmente. Revisa las dos plantillas, Node y la política de caché y autoriza por separado los pins de las pruebas de Actions y Lane A. La ambigüedad detiene la propuesta. Nunca copies un SHA propuesto a una lista de autorización basándote únicamente en esta comprobación.
 
 ### Leer el resumen de CI
 
