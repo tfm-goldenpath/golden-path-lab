@@ -5,7 +5,9 @@ import http.server
 import json
 import os
 from pathlib import Path
+import re
 import runpy
+import signal
 import ssl
 import subprocess
 import sys
@@ -72,12 +74,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
             site.current[kind] += 1
             site.peaks[kind] = max(site.peaks[kind], site.current[kind])
             request = len(site.requests)
+            gate = site.gates.get(kind) if self.path.startswith('/lab/item') else None
+            if gate and site.current[kind] >= site.batch:
+                gate.set()
         try:
             if site.name == 'timeout':
                 time.sleep(1)  # Socket inactivity, not a slow external server.
                 return
             if site.name.startswith('graph-'):
-                time.sleep(.06)  # Same overlap window for both cold repositories.
+                # The extension descriptor itself is serial. Hold only the first
+                # independent batch of each kind, then simulate identical latency.
+                if gate and not gate.wait(timeout=2):
+                    site.inconclusive = True
+                    gate.set()
+                time.sleep(.06)
             data = site.files.get(self.path)
             if self.path.endswith('.sha1') and self.path[:-5] in site.files:
                 data = hashlib.sha1(site.files[self.path[:-5]]).hexdigest().encode()
@@ -95,7 +105,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 site.current[kind] -= 1
         self.send_response(status)
         if status >= 400 and site.after:
-            header = formatdate(time.time() + 4, usegmt=True) if site.after == 'date' else site.after
+            header = formatdate(time.time() + 6, usegmt=True) if site.after == 'date' else site.after
             self.send_header('Retry-After', header)
         self.send_header('Content-Length', str(len(data or b'')))
         self.end_headers()
@@ -113,6 +123,10 @@ class Site(http.server.ThreadingHTTPServer):
         self.active = self.peak = 0
         self.current, self.peaks = collections.Counter(), collections.Counter()
         self.other_method = False
+        self.gates = {kind: threading.Event() for kind in ('pom', 'xml', 'jar')} if name.startswith('graph-') else {}
+        self.batch = 3 if name == 'graph-original' else 2
+        self.inconclusive = False
+        self.sleeps = []
 
     def get_request(self):
         connection, address = super().get_request()
@@ -149,6 +163,9 @@ def validate(root, site, deadline):
            'MAVEN_OPTS': '-Xmx256m -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Duser.home=. -Djava.io.tmpdir=.'}
     if 'JAVA_HOME' in os.environ:
         env['JAVA_HOME'] = os.environ['JAVA_HOME']
+    if site.errors:
+        # HttpClient 4.5.14 logs only positive delays immediately before sleeping.
+        env['MAVEN_OPTS'] += ' -Dorg.slf4j.simpleLogger.log.org.apache.http.impl.execchain.ServiceUnavailableRetryExec=trace'
     args = ['mvn', '-gs', 'empty.xml', '-s', 'settings.xml']
     for arg in RUNNER['MAVEN_ARGS']:
         if site.name == 'graph-original' and arg in CAPS:
@@ -163,6 +180,9 @@ def validate(root, site, deadline):
         result = subprocess.run([*args, 'validate'], cwd=root, env=env, stdout=log, stderr=subprocess.STDOUT,
                                 timeout=min(35, deadline - start))
         elapsed = round(1000 * (time.monotonic() - start))
+        if site.errors:
+            log.seek(0)
+            site.sleeps = [int(n) for n in re.findall(rb'(?m)^\[TRACE\] Wait for ([0-9]{1,6})$', log.read(262144))]
         if site.name == 'immediate':
             log.seek(0)
             output = log.read(262144).decode(errors='replace')
@@ -176,6 +196,20 @@ def validate(root, site, deadline):
                     diagnosis['category'] == 'dependency-resolution', site.name + ' classification')
             return diagnosis['diagnostic'], elapsed
     return {}, elapsed
+
+
+def check_waits(name, delays, waits, sleeps):
+    require(len(delays) == len(waits), name + ' retry count')
+    if name == 'date':
+        # HTTP dates truncate fractional seconds. Keep this range separate
+        # from both default backoffs and the explicit three-second case.
+        require(len(sleeps) == 1 and waits[0] - 1100 <= sleeps[0] <= waits[0], 'HTTP date schedule')
+        waits = sleeps
+    require(sleeps == [ms for ms in waits if ms], name + ' programmed waits')
+    for actual, expected in zip(delays, waits):
+        require(actual >= expected - 100, name + ' early retry')
+        if not expected and actual >= 1900:
+            raise SystemExit('Maven loopback INCONCLUSIVE: ' + name + ' zero delay indistinguishable from backoff')
 
 
 def probe(deadline, name, errors=(), *, after=None, waits=(), expected=None):
@@ -192,6 +226,8 @@ def probe(deadline, name, errors=(), *, after=None, waits=(), expected=None):
                     site.shutdown()
                     thread.join()
     require(not root.exists() and not site.active, name + ' cleanup')
+    if site.inconclusive:
+        raise SystemExit('Maven loopback INCONCLUSIVE: ' + name + ' first batch timed out')
     require(not site.other_method, name + ' unexpected method')
     require(bool(diagnostic) == bool(expected) and diagnostic.get('failureKind') == expected,
             name + ' failure kind')
@@ -214,9 +250,7 @@ def probe(deadline, name, errors=(), *, after=None, waits=(), expected=None):
     else:
         require(paths == {PARENT: len(errors) or 1}, name + ' failure request count')
     if errors:
-        # Allow for HTTP date rounding and hosted runner scheduling.
-        require(len(delays) == len(waits) and all(minimum <= d <= minimum + 3000 for d, minimum in zip(delays, waits)),
-                name + ' retry schedule')
+        check_waits(name, delays, waits, site.sleeps)
     counts = collections.Counter(path.rsplit('.', 1)[-1] for path, _ in site.requests)
     return dict(case=name, result=expected or 'success', requests=len(site.requests), peak=site.peak,
                 repeated=len(site.requests)-len(paths), statusRetries=len(delays) if errors else 0,
@@ -229,12 +263,12 @@ def main():
     deadline = time.monotonic() + 210
     cases = [
         probe(deadline, 'immediate'),
-        probe(deadline, 'recover', (429,), waits=(1900,)),
-        probe(deadline, 'persistent', (429, 429, 429), waits=(1900, 3900), expected='http-rate-limit'),
-        probe(deadline, 'seconds', (429,), after='3', waits=(2900,)),
-        probe(deadline, 'date', (429,), after='date', waits=(2850,)),
+        probe(deadline, 'recover', (429,), waits=(2000,)),
+        probe(deadline, 'persistent', (429, 429, 429), waits=(2000, 4000), expected='http-rate-limit'),
+        probe(deadline, 'seconds', (429,), after='3', waits=(3000,)),
+        probe(deadline, 'date', (429,), after='date', waits=(6000,)),
         probe(deadline, 'excessive', (429,), after='11', expected='http-rate-limit'),
-        probe(deadline, 'invalid', (429,), after='invalid', waits=(1900,)),
+        probe(deadline, 'invalid', (429,), after='invalid', waits=(2000,)),
         *(probe(deadline, str(code), (code,), after='0', waits=(0,)) for code in (502, 503, 504)),
         *(probe(deadline, str(code), (code,), expected='http-access-denied') for code in (401, 403)),
         probe(deadline, '404', (404,), expected='unresolved-artifact'),
@@ -251,32 +285,76 @@ def main():
         require(baseline['peakByType'][kind] > 2 and final['peakByType'][kind] == 2, kind + ' parallelism')
     summary = dict(passed=len(cases), transport='ApacheTransporter', resolver='2.0.24',
                    waitsMs={case['case']: case['waitsMs'] for case in cases if case['waitsMs']},
-                   original=baseline, final=final, cleanup='complete')
+                   original=baseline, final=final)
     for case in cases:
         print(json.dumps(case, separators=(',', ':')))
-    prefix = '::notice title=Maven loopback::' if os.getenv('GITHUB_ACTIONS') == 'true' else ''
-    print(prefix + json.dumps(summary, separators=(',', ':')))
+    return summary
+
+
+def copy_tools(tools):
+    """Only the Docker client writes host files. The pinned container never starts."""
+    docker, image = RUNNER['docker'], RUNNER['PIN']['builderImage']
+    require(not json.loads(docker('image', 'inspect', image))[0]['Config'].get('Volumes'),
+            'unexpected builder volumes')
+    owner = Path(tempfile.mkdtemp(prefix='maven-owner-')).resolve()
+    receipt = owner / 'java-test-container.id'
+    cid = None
+    try:
+        cid = docker('create', '--pull=never', '--network=none', '--platform=linux/amd64',
+                     '--cidfile', str(receipt), '--label', 'goldenpath.java-test=' + str(owner),
+                     '--entrypoint', '/bin/false', image)
+        require(re.fullmatch('[a-f0-9]{64}', cid) and not receipt.is_symlink()
+                and receipt.read_text().strip() == cid, 'builder receipt')
+        info, = json.loads(docker('inspect', cid))
+        require(info['Id'] == cid and info['Config']['Image'] == image
+                and info['Config']['Labels'].get('goldenpath.java-test') == str(owner), 'builder identity')
+        docker('cp', cid + ':/opt/java/openjdk', str(tools / 'jdk'))
+        docker('cp', cid + ':/usr/share/maven', str(tools / 'maven'))
+    finally:
+        try:
+            RUNNER['cleanup'](owner, cid)
+            # An interrupted create can finish after a label lookup returned empty.
+            if (cid is None and not receipt.exists()
+                    and isinstance(sys.exception(), (subprocess.TimeoutExpired, InterruptedError))):
+                raise ValueError('Unconfirmed builder creation')
+            receipt.unlink(missing_ok=True)
+            owner.rmdir()
+        except Exception:
+            print('Builder recovery required in temporary directory ' + owner.name, file=sys.stderr)
+            raise
 
 
 def from_builder():
     """Reuse the pinned image already pulled for the real service, without another download."""
     with tempfile.TemporaryDirectory(prefix='maven-tools-') as tools:
         RUNNER['capacity'](Path(tools))
-        subprocess.run(['docker', 'run', '--rm', '--pull=never', '--network=none', '--platform=linux/amd64',
-                        '--cap-drop=ALL', '--security-opt=no-new-privileges', '--read-only',
-                        '--user', f'{os.getuid()}:{os.getgid()}', '--pids-limit=32', '--memory=512m',
-                        '--mount', f'type=bind,src={tools},dst=/export', '--entrypoint', 'sh',
-                        RUNNER['PIN']['builderImage'], '-ec',
-                        'cp -R "$JAVA_HOME" /export/jdk && cp -R "$MAVEN_HOME" /export/maven'],
-                       check=True, timeout=90)
+        copy_tools(Path(tools))
+        require(os.access(tools + '/jdk/bin/java', os.X_OK)
+                and os.access(tools + '/maven/bin/mvn', os.X_OK), 'missing builder tools')
         os.environ['JAVA_HOME'] = tools + '/jdk'
         os.environ['PATH'] = tools + '/maven/bin:' + tools + '/jdk/bin:' + os.environ['PATH']
-        main()
+        return main()
+
+
+def cli():
+    try:
+        require(sys.argv[1:] in ([], ['--from-builder']), 'unexpected arguments')
+        summary = from_builder() if sys.argv[1:] else main()
+    except Exception as error:
+        # Preserve both failure classes without exposing Docker output or private paths.
+        failures = []
+        while error is not None:
+            failures.append(type(error).__name__)
+            error = error.__context__
+        raise SystemExit('Maven loopback environment failure: ' + ' then '.join(reversed(failures))) from None
+    prefix = '::notice title=Maven loopback::' if os.getenv('GITHUB_ACTIONS') == 'true' else ''
+    print(prefix + json.dumps(dict(summary, cleanup='complete'), separators=(',', ':')))
 
 
 if __name__ == '__main__':
-    try:
-        require(sys.argv[1:] in ([], ['--from-builder']), 'unexpected arguments')
-        from_builder() if sys.argv[1:] else main()
-    except (OSError, subprocess.SubprocessError, StopIteration) as error:
-        raise SystemExit('Maven loopback environment failure: ' + type(error).__name__) from None
+    def interrupted(signum, frame):
+        raise InterruptedError()
+
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
+    cli()
