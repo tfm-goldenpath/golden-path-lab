@@ -49,6 +49,11 @@ class ActionImpactTests(unittest.TestCase):
         original = {**self.base, JAVA: workflow(NODE, OLD)}
         parent = {**original, CI: self.head[CI]}
         child = {p: text.replace(OLD, NEW).replace('v7.1.0', 'v7.2.0') for p, text in parent.items()}
+        layer = self.assert_completed_stack(original, parent, child)
+        self.assertEqual((layer['currentSha'], layer['current']), (None, None))
+        self.assertEqual(layer['baseShas'], [OLD, NEW])
+
+    def assert_completed_stack(self, original, parent, child):
         with tempfile.TemporaryDirectory() as directory:
             def commit(files):
                 for path, content in files.items():
@@ -63,18 +68,21 @@ class ActionImpactTests(unittest.TestCase):
             for files in (original, parent, child):
                 commit(files)
             script = Path(actions.__file__).with_name('impact.py')
-            report = json.loads(subprocess.check_output(
-                [sys.executable, '-B', '-I', '-S', str(script), '--base', 'HEAD^', '--head', 'HEAD',
-                 '--stack-base', 'HEAD~2', '--format', 'json'], cwd=directory, timeout=15))
+            command = [sys.executable, '-B', '-I', '-S', str(script), '--base', 'HEAD^', '--head', 'HEAD',
+                       '--stack-base', 'HEAD~2', '--format']
+            report = json.loads(subprocess.check_output([*command, 'json'], cwd=directory, timeout=15))
+            markdown = subprocess.check_output([*command, 'markdown'], cwd=directory, timeout=15, text=True)
+        self.assertTrue(report['humanReviewRequired'])
         layer, = report['dependencies']
         cumulative, = report['cumulative']['dependencies']
         for row in (layer, cumulative):
             self.assertEqual((row['status'], row['missing']), ('REVIEW_REQUIRED', []))
             self.assertEqual((row['proposedSha'], row['proposed']), (NEW, '7.2.0'))
             self.assertTrue(row['humanReviewRequired'])
-        self.assertEqual((layer['currentSha'], layer['current']), (None, None))
-        self.assertEqual(layer['baseShas'], [OLD, NEW])
         self.assertEqual((cumulative['currentSha'], cumulative['current']), (OLD, '7.1.0'))
+        self.assertEqual(markdown.count('REVIEW_REQUIRED'), 2)
+        self.assertNotIn('Pending coordination', markdown)
+        return layer
 
     def test_partial_child_identifies_only_remaining_template_and_guards(self):
         parent = {**self.head, JAVA: workflow(NODE, OLD)}
@@ -110,8 +118,38 @@ class ActionImpactTests(unittest.TestCase):
                 actions.patch(parent, candidate, {TEMPLATE}, NODE)
             request.assert_not_called()
 
+    def test_starter_cannot_supply_a_missing_historical_root_label(self):
+        parent = {**self.base, CI: workflow(NODE, OLD), TEMPLATE: workflow(NODE, OLD, '7.1.0')}
+        candidate = {**parent, CI: self.head[CI]}
+        row, = actions.analyze(parent, candidate, {CI})
+        self.assertIsNone(row['current'])
+        self.assertEqual(row['status'], 'INCOMPLETE')
+        with patch.object(actions, '_api') as request, self.assertRaises(ValueError):
+            actions.patch(parent, candidate, {CI}, NODE)
+        request.assert_not_called()
+
+    def test_one_stale_starter_does_not_invalidate_the_other_or_the_root(self):
+        original = {**self.base, JAVA: workflow(NODE, OLD)}
+        parent = {p: text.replace(OLD, NEW).replace('v7.1.0', 'v7.2.0') for p, text in original.items()}
+        for path in (TEMPLATE, JAVA):
+            for stale in (original[path], workflow(NODE, NEW, '7.1.0'), workflow(NODE, OLD, '7.2.0')):
+                with self.subTest(path=path, stale=stale), patch.object(actions, '_api') as request:
+                    child = {**parent, path: stale}
+                    row, = actions.analyze(parent, child, {path})
+                    self.assertEqual((row['status'], row['missing']), ('INCOMPLETE', [path]))
+                    self.assertTrue(row['humanReviewRequired'])
+                    for before, after in ((parent, child), (child, parent)):
+                        with self.assertRaises(ValueError):
+                            actions.patch(before, after, {path}, NODE)
+                    request.assert_not_called()
+                    # The next layer restores only this starter. The root and both guards stay put.
+                    self.assert_completed_stack(original, child, parent)
+
     def test_conflicting_versions_shas_and_missing_identity_are_conservative(self):
+        other = '.github/workflows/other.yml'
         for before, after in (
+            (self.base, {**self.base, other: workflow(NODE, OLD, '7.2.0')}),
+            (self.base, {**self.base, CI: workflow(NODE, OLD), TEMPLATE: workflow(NODE, OLD, '7.1.0')}),
             (self.base, {**self.base, CI: workflow(NODE, OLD, '7.2.0')}),
             (self.head, {**self.head, CI: workflow(NODE, NEW, '7.3.0'), TEMPLATE: workflow(NODE, NEW)}),
             (self.head, {**self.head, CI: workflow(NODE, 'c' * 40, '7.2.0'), TEMPLATE: workflow(NODE, 'c' * 40)}),

@@ -9,6 +9,7 @@ import tempfile
 import unittest
 
 REPO = Path(__file__).resolve().parents[3]
+VERSIONS = Path('implementation/versions.env')
 POLICY = Path('implementation/policies/conftest/workflow.rego')
 PAGES = Path('.github/workflows/demo-pages.yml')
 # Independently review upstream tag -> commit before admitting a new pair.
@@ -34,16 +35,25 @@ class ActionProposalTests(unittest.TestCase):
     def proposal(self, *changed):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            files = [*workflows(REPO), POLICY]
+            files = [*workflows(REPO), POLICY, VERSIONS]
             for path in files:
                 (root/path).parent.mkdir(parents=True, exist_ok=True)
-                (root/path).write_bytes((REPO/path).read_bytes())
+                with (root/path).open('xb') as copy:
+                    copy.write((REPO/path).read_bytes())
             yield root
             self.assertEqual({p for p in files if (root/p).read_bytes() != (REPO/p).read_bytes()},
                              {Path(p) for p in changed})
 
     def test_current_releases_and_permissions(self):
         self.check_actions(REPO)
+
+    def test_proposed_node_version_detects_stale_starters(self):
+        with self.proposal(VERSIONS) as root:
+            path = root/VERSIONS
+            self.assertFalse(path.samefile(REPO/VERSIONS))
+            path.write_text(re.sub(r'^NODE_VERSION=.*$', 'NODE_VERSION=99.0.0', path.read_text(), flags=re.M))
+            with self.assertRaisesRegex(AssertionError, 'setup-node inputs in templates/'):
+                self.check_actions(root)
 
     def test_setup_node_inputs_exclude_unreviewed_resolution_options(self):
         ci = Path('templates/node-http/.github/workflows/ci.yml')
@@ -100,6 +110,22 @@ class ActionProposalTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, 'unreviewed.*templates/'):
                 self.check_actions(root, {**PINS, action: ('2'*40, 'v99.0.0')})
 
+    def test_single_stale_starter_or_mismatched_release_is_rejected(self):
+        node, version = PINS['actions/setup-node']
+        pages, label = PINS['actions/upload-pages-artifact']
+        for path, old, new, cause in (
+            ('templates/node-http/.github/workflows/ci.yml', node, '1'*40, 'unreviewed'),
+            ('templates/java-http/.github/workflows/ci.yml', node, '1'*40, 'unreviewed'),
+            ('.github/workflows/ci.yml', version, 'v99.0.0', 'version comment'),
+            (PAGES, pages, '2'*40, 'unreviewed'),
+            (PAGES, label, 'v99.0.0', 'version comment'),
+        ):
+            with self.subTest(path=path, cause=cause), self.proposal(path) as root:
+                target = root/path
+                target.write_text(target.read_text().replace(old, new, 1))
+                with self.assertRaisesRegex(AssertionError, cause):
+                    self.check_actions(root)
+
     def test_pages_full_sha_update_without_policy_review(self):
         evaluate = runpy.run_path(REPO/'implementation/scripts/workflow-evaluation.py')['evaluate']
         with self.proposal(PAGES) as root:
@@ -130,8 +156,7 @@ class ActionProposalTests(unittest.TestCase):
             ['conftest', 'parse', '--combine', '--parser', 'yaml', *files], cwd=root,
             text=True, timeout=30))
         self.assertCountEqual([Path(item['path']) for item in parsed], files)
-        node_version, = re.findall(r'^NODE_VERSION=(\d+\.\d+\.\d+)$',
-                                   (REPO/'implementation/versions.env').read_text(), re.M)
+        node_version, = re.findall(r'^NODE_VERSION=(\d+\.\d+\.\d+)$', (root/VERSIONS).read_text(), re.M)
         labelled = set()
         for item in parsed:
             path, doc = Path(item['path']), item['contents']

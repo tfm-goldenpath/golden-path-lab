@@ -1,4 +1,18 @@
-# Actualización de GitHub Actions — 3 de noviembre de 2026
+# Actualización de GitHub Actions
+
+## Revisión coordinada · 23 de diciembre de 2026
+
+El candidato parte de `b31c152` tras el stack #135. [#126](https://github.com/tfm-goldenpath/golden-path-lab/pull/126) solo modificó los workflows de la raíz. [#127](https://github.com/tfm-goldenpath/golden-path-lab/pull/127) omitió la revisión independiente de la versión. En esta base ambos parches originales fallan en sus respectivos controles.
+
+La [tabla de commits y cambios upstream](../../EN/maintainers/github-actions-refresh.md) identifica las tres etiquetas revisadas. setup-node v7.2.0 usa node24 internamente y el token predeterminado para la API de GitHub. Si falla esa consulta, la alternativa para el manifiesto en crudo no envía el token. Los alias estables excluyen versiones preliminares por defecto. El único cambio de ejecución de la compuesta upload-pages-artifact v5.0.1 es su acción anidada upload-artifact v7.0.1, que conserva node24 y las entradas y actualiza la biblioteca HTTP incluida. Las subidas directas siguen en v7.0.2.
+
+Aplica los [controles de coordinación](dependabot-tooling.md) a las seis declaraciones de setup en cinco workflows de la raíz y a la CI de ambas plantillas. Los consumidores existentes deben actualizar sus propias copias. Mantén Node `24.22.1`, la caché del gestor desactivada y las entradas de mirrors, tokens personalizados y `allow-alpha` ausentes. El SHA de la acción no congela el manifiesto remoto de versiones. Comprueba los alias expandidos de Lane A y los jobs experimentales de producción y admisión antes de cada lanzador.
+
+Solo el workflow manual desde main puede entregar el [sitio verificado](../../../implementation/docs/ES/defense/github-pages.md) a la compuesta. Conserva `include-hidden-files: false`. En Linux tar sigue los enlaces, por lo que el verificador debe rechazar enlaces y archivos inesperados antes de empaquetar. La comparación de bytes sintéticos cubre el empaquetado local. Subida y despliegue reales siguen **NOT_EXECUTED**.
+
+Compara la última capa con su base directa y con main. Una capa de pruebas puede tener la lista directa vacía y mantener ambas filas acumuladas en `REVIEW_REQUIRED`. Para revertir, restaura conjuntamente las llamadas afectadas, las copias de las plantillas y los controles independientes de SHA, versión y lanzador. Repite las pruebas de políticas, lanzadores, empaquetado y análisis acumulado. Conserva el sitio congelado y su lock.
+
+## Revisión histórica · 3 de noviembre de 2026
 
 Rama `chore/github-actions-refresh`, desde main fusionado
 `0b2ab83d24b1841e19f9ef52fd956ac7f6ce4ee4` (PR #69).
