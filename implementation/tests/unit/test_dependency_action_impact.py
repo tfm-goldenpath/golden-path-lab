@@ -114,14 +114,15 @@ class ActionImpactTests(unittest.TestCase):
         original = {**self.base, JAVA: workflow(NODE, OLD)}
         parent = {p: text.replace(OLD, NEW).replace('v7.1.0', 'v7.2.0') for p, text in original.items()}
         for path in (TEMPLATE, JAVA):
-            with self.subTest(path=path), patch.object(actions, '_api') as request:
-                child = {**parent, path: original[path]}
-                row, = actions.analyze(parent, child, {path})
-                self.assertEqual((row['status'], row['missing']), ('INCOMPLETE', [path]))
-                self.assertTrue(row['humanReviewRequired'])
-                with self.assertRaises(ValueError):
-                    actions.patch(parent, child, {path}, NODE)
-                request.assert_not_called()
+            for stale in (original[path], workflow(NODE, NEW, '7.1.0')):
+                with self.subTest(path=path, stale=stale), patch.object(actions, '_api') as request:
+                    child = {**parent, path: stale}
+                    row, = actions.analyze(parent, child, {path})
+                    self.assertEqual((row['status'], row['missing']), ('INCOMPLETE', [path]))
+                    self.assertTrue(row['humanReviewRequired'])
+                    with self.assertRaises(ValueError):
+                        actions.patch(parent, child, {path}, NODE)
+                    request.assert_not_called()
 
     def test_conflicting_versions_shas_and_missing_identity_are_conservative(self):
         for before, after in (

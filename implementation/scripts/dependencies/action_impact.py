@@ -112,17 +112,15 @@ def _impact(name, left, right, before, after, changed):
     # A single label on a mixed parent describes only one of its commits.
     version = _one(tag for _, tag in old if tag) if current else None
     destinations = {sha for sha, _ in new if sha}
-    labelled_roots = {sha for path in right if path.startswith('.github/')
-                      for sha, tag in pins(right, path) if tag}
+    root_labels = {(sha, tag) for path in right if path.startswith('.github/')
+                   for sha, tag in pins(right, path) if tag}
     proposed = _one(destinations)
     if len(destinations) == 2:
         # A starter-only change cannot nominate a replacement for unchanged
         # root workflows. A split candidate always remains incomplete.
         root_edited = any(p.startswith('.github/') for p in edited)
-        proposed = _one(destinations - origins) if current and root_edited else _one(labelled_roots)
-    target = None
-    if proposed in labelled_roots:
-        target = _one(tag for sha, tag in new if sha == proposed and tag)
+        proposed = _one(destinations - origins) if current and root_edited else _one(sha for sha, _ in root_labels)
+    target = _one(tag for sha, tag in root_labels if sha == proposed)
     pending = {p for p in paths if len(right.get(p, [])) < len(left.get(p, []))
                or any(sha != proposed or (tag and tag != target) for sha, tag in pins(right, p))}
     # Compare only observed pairs. An unlabelled starter has no release tag
