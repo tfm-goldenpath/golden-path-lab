@@ -34,9 +34,26 @@ class PagesWorkflowTests(unittest.TestCase):
         result = E.evaluate(self.path, ROOT/'policies/conftest/workflow.rego')
         self.assertEqual(result['classification'], 'ACCEPT', result)
 
+    def test_only_verified_site_reaches_the_composite(self):
+        checkout, verify, upload = self.workflow['jobs']['validate']['steps']
+        self.assertTrue(checkout['uses'].startswith('actions/checkout@'))
+        self.assertIs(checkout['with']['persist-credentials'], False)
+        self.assertEqual(set(verify), {'name', 'run', 'env'})
+        self.assertEqual(verify['env'], {'GH_TOKEN': '${{ github.token }}'})
+        tool = 'python3 implementation/scripts/defense-demo/pages.py'
+        self.assertEqual(verify['run'].splitlines(), [
+            f'{tool} fetch "$RUNNER_TEMP/demo-download"',
+            f'{tool} unpack "$RUNNER_TEMP/demo-download/demo-site-v1.tar.gz" "$RUNNER_TEMP/demo-site"',
+        ])
+        self.assertEqual(set(upload), {'name', 'uses', 'with'})
+        self.assertTrue(upload['uses'].startswith('actions/upload-pages-artifact@'))
+        self.assertEqual(upload['with'], {'path': '${{ runner.temp }}/demo-site', 'include-hidden-files': False})
+        self.assertIs(upload['with']['include-hidden-files'], False)
+
     def test_manual_main_guard_and_permissions_cannot_be_bypassed(self):
         mutations = [
             lambda w: w.update(on={'pull_request':None}),
+            lambda w: w.update(on={'push':None}),
             lambda w: w.update(on={'pull_request_target':None}),
             lambda w: w.update(permissions={'pages':'write'}),
             lambda w: w['jobs']['deploy'].update(permissions='write-all'),
@@ -79,15 +96,6 @@ class WorkflowPackagingTests(unittest.TestCase):
                     self.assertIs(step['with'].get('package-manager-cache'), False)
                     self.assertNotIn('cache', step['with'])
                     self.assertEqual(step['with']['node-version'], '${{ steps.versions.outputs.node }}')
-
-    def test_pages_hidden_files_are_explicitly_excluded(self):
-        path = ROOT.parent / '.github/workflows/demo-pages.yml'
-        workflow = json.loads(subprocess.check_output(
-            ['conftest', 'parse', '--parser', 'yaml', str(path)], text=True))
-        uploads = [s for s in workflow['jobs']['validate']['steps']
-                   if s.get('uses', '').startswith('actions/upload-pages-artifact@')]
-        self.assertEqual(len(uploads), 1)
-        self.assertIs(uploads[0]['with'].get('include-hidden-files'), False)
 
 
 if __name__ == '__main__': unittest.main()
