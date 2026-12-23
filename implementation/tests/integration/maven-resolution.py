@@ -8,6 +8,7 @@ from pathlib import Path
 import runpy
 import ssl
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -55,12 +56,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
+    def parse_request(self):
+        parsed = super().parse_request()
+        if parsed and self.command != 'GET':
+            self.server.other_method = True
+        return parsed
+
     def do_GET(self):
         site = self.server
+        kind = self.path.rsplit('.', 1)[-1]
         with site.lock:
             site.requests.append((self.path, time.monotonic()))
             site.active += 1
             site.peak = max(site.peak, site.active)
+            site.current[kind] += 1
+            site.peaks[kind] = max(site.peaks[kind], site.current[kind])
             request = len(site.requests)
         try:
             if site.name == 'timeout':
@@ -82,6 +92,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # Stop counting before the response can trigger the next request.
             with site.lock:
                 site.active -= 1
+                site.current[kind] -= 1
         self.send_response(status)
         if status >= 400 and site.after:
             header = formatdate(time.time() + 4, usegmt=True) if site.after == 'date' else site.after
@@ -100,6 +111,8 @@ class Site(http.server.ThreadingHTTPServer):
         self.name, self.files, self.errors, self.after = name, files, errors, after
         self.requests, self.lock = [], threading.Lock()
         self.active = self.peak = 0
+        self.current, self.peaks = collections.Counter(), collections.Counter()
+        self.other_method = False
 
     def get_request(self):
         connection, address = super().get_request()
@@ -132,7 +145,8 @@ def validate(root, site, deadline):
         '<settings><mirrors><mirror><id>fixture</id><mirrorOf>*</mirrorOf>'
         f'<url>{scheme}://127.0.0.1:{site.server_port}</url></mirror></mirrors></settings>')
     env = {'PATH': os.environ['PATH'], 'HOME': str(root), 'MAVEN_SKIP_RC': 'true', 'MAVEN_BASEDIR': str(root),
-           'MAVEN_OPTS': '-Xmx256m -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Duser.home=.'}
+           'TMPDIR': str(root),
+           'MAVEN_OPTS': '-Xmx256m -XX:ActiveProcessorCount=2 -XX:TieredStopAtLevel=1 -Duser.home=. -Djava.io.tmpdir=.'}
     if 'JAVA_HOME' in os.environ:
         env['JAVA_HOME'] = os.environ['JAVA_HOME']
     args = ['mvn', '-gs', 'empty.xml', '-s', 'settings.xml']
@@ -178,6 +192,7 @@ def probe(deadline, name, errors=(), *, after=None, waits=(), expected=None):
                     site.shutdown()
                     thread.join()
     require(not root.exists() and not site.active, name + ' cleanup')
+    require(not site.other_method, name + ' unexpected method')
     require(bool(diagnostic) == bool(expected) and diagnostic.get('failureKind') == expected,
             name + ' failure kind')
     if expected:
@@ -199,12 +214,13 @@ def probe(deadline, name, errors=(), *, after=None, waits=(), expected=None):
     else:
         require(paths == {PARENT: len(errors) or 1}, name + ' failure request count')
     if errors:
-        require(len(delays) == len(waits) and all(d >= minimum for d, minimum in zip(delays, waits)),
+        # Allow for HTTP date rounding and hosted runner scheduling.
+        require(len(delays) == len(waits) and all(minimum <= d <= minimum + 3000 for d, minimum in zip(delays, waits)),
                 name + ' retry schedule')
     counts = collections.Counter(path.rsplit('.', 1)[-1] for path, _ in site.requests)
     return dict(case=name, result=expected or 'success', requests=len(site.requests), peak=site.peak,
                 repeated=len(site.requests)-len(paths), statusRetries=len(delays) if errors else 0,
-                waitsMs=delays if errors else [], durationMs=elapsed, types=counts)
+                waitsMs=delays if errors else [], durationMs=elapsed, types=counts, peakByType=site.peaks)
 
 
 def main():
@@ -230,7 +246,9 @@ def main():
     ]
     baseline = probe(deadline, 'graph-original')
     final = probe(deadline, 'graph-final')
-    require(baseline['peak'] > 2 and 1 <= final['peak'] <= 2, 'effective parallelism')
+    require(final['peak'] == 2, 'effective parallelism')
+    for kind in ('pom', 'xml', 'jar'):
+        require(baseline['peakByType'][kind] > 2 and final['peakByType'][kind] == 2, kind + ' parallelism')
     summary = dict(passed=len(cases), transport='ApacheTransporter', resolver='2.0.24',
                    waitsMs={case['case']: case['waitsMs'] for case in cases if case['waitsMs']},
                    original=baseline, final=final, cleanup='complete')
@@ -240,8 +258,25 @@ def main():
     print(prefix + json.dumps(summary, separators=(',', ':')))
 
 
+def from_builder():
+    """Reuse the pinned image already pulled for the real service, without another download."""
+    with tempfile.TemporaryDirectory(prefix='maven-tools-') as tools:
+        RUNNER['capacity'](Path(tools))
+        subprocess.run(['docker', 'run', '--rm', '--pull=never', '--network=none', '--platform=linux/amd64',
+                        '--cap-drop=ALL', '--security-opt=no-new-privileges', '--read-only',
+                        '--user', f'{os.getuid()}:{os.getgid()}', '--pids-limit=32', '--memory=512m',
+                        '--mount', f'type=bind,src={tools},dst=/export', '--entrypoint', 'sh',
+                        RUNNER['PIN']['builderImage'], '-ec',
+                        'cp -R "$JAVA_HOME" /export/jdk && cp -R "$MAVEN_HOME" /export/maven'],
+                       check=True, timeout=90)
+        os.environ['JAVA_HOME'] = tools + '/jdk'
+        os.environ['PATH'] = tools + '/maven/bin:' + tools + '/jdk/bin:' + os.environ['PATH']
+        main()
+
+
 if __name__ == '__main__':
     try:
-        main()
+        require(sys.argv[1:] in ([], ['--from-builder']), 'unexpected arguments')
+        from_builder() if sys.argv[1:] else main()
     except (OSError, subprocess.SubprocessError, StopIteration) as error:
         raise SystemExit('Maven loopback environment failure: ' + type(error).__name__) from None

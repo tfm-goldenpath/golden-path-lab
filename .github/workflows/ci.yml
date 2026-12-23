@@ -169,6 +169,10 @@ jobs:
         id: java
         if: steps.scope.outputs.scope != 'docs'
         run: python3 tests/unit/test_java_consumer.py --real-service "$GP_CI_DIR/java-service-tests"
+      - name: Exercise pinned Maven transport against isolated loopback fixtures
+        id: resolution
+        if: steps.scope.outputs.scope != 'docs'
+        run: TMPDIR="$GP_CI_DIR" python3 -B -I -S tests/integration/maven-resolution.py --from-builder
       - name: Verify the real Java assertion failure diagnostic
         id: assertion
         if: steps.scope.outputs.scope != 'docs'
@@ -219,6 +223,7 @@ jobs:
             npm install and tool checksums|${{ steps.install.outcome }}
             Shared suite|${{ steps.shared.outcome }}
             Java service|${{ steps.java.outcome }}
+            Maven loopback|${{ steps.resolution.outcome }}
             Java assertion diagnostic|${{ steps.assertion.outcome }}
             Generated link rejection|${{ steps.link.outcome }}
             Node quality|${{ steps.node_quality.outcome }}
