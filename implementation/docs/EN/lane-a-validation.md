@@ -98,7 +98,9 @@ Automated source review used [devcontainers/ci v0.3](https://github.com/devconta
 at `513af61f4de4f75d37e4438f184ba4358f0fc1ca`, source parent
 `00115d9fb3fc4a15dc9b460cce0af467b77dbe21`: action inputs, CLI build/up/exec,
 push gating and environment handling were inspected. Human review is pending.
-Lane A and experimental jobs select the host Node version from `implementation/versions.env` before installing CLI 0.92.0 (Node ≥22.12.0). The launcher checks the manifest, registry URL, SHA-512 and engine constraint, then runs `npm ci` on a private copy of the tooling inputs in `RUNNER_TEMP`. It verifies the path, help and version before starting the action. Its host npm fallback has only an empty offline cache. The container runs its own `postCreateCommand` in the checkout. The development job verifies both installations, delivery integrity and retirement.
+Lane A and experimental jobs select the host Node version from `implementation/versions.env` before installing CLI 0.93.0 (Node ≥22.12.0). The launcher checks the manifest, registry URL, SHA-512 and engine constraint, then runs `npm ci` on a private copy of the tooling inputs in `RUNNER_TEMP`. It verifies the path, help and version before starting the action. Its host npm fallback has only an empty offline cache. The container runs its own `postCreateCommand` in the checkout. The development job verifies both installations, delivery integrity and retirement.
+
+For a CLI update, verify the npm tarball against the published SHA-512 before changing the independent pin. Run `devcontainer read-configuration` with the repository workspace for both root configurations and the `implementation` workspace for its internal configuration. Check all three Feature locks, then test the external launcher across a clean checkout reinstall.
 
 `inheritEnv: false` and explicit `CI=true` limit requested forwarding. This action
 also mounts/forwards its four GitHub command files (`GITHUB_OUTPUT`, `GITHUB_ENV`,

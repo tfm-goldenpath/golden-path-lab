@@ -99,9 +99,9 @@ Reproducir el conflicto de r33 con casos de prueba. Distinguir versiones ausente
 
 Aislar las escrituras en un trabajo de confianza con permisos mínimos. Nunca ejecutar código de PR sin confianza con credenciales de escritura. Previa aprobación separada del propietario, usar un token de instalación de GitHub App de corta duración para publicar ramas y abrir PR de forma que se activen los eventos de CI necesarios. Verificar que se ejecutan los controles de push y PR en cada nueva revisión. Detenerse antes de escribir si faltan permisos. Mantener pendientes los controles ausentes. El workflow programado solo requiere acceso de lectura.
 
-#### Cobertura de Dependabot · revisión conjunta pendiente
+#### Cobertura de Dependabot y revisión coordinada
 
-Revisar la [matriz de responsabilidades y propuestas del bot](dependabot-tooling.md) en `chore/dependabot-coverage-expansion`, los calendarios acotados de Maven y Actions en `feat/dependabot-maven-actions` y las simulaciones de compatibilidad y selección de CI en `ci/dependabot-update-validation`. Comprobar los nuevos trabajos del servicio tras la integración. Separar gobernanza de mantenimiento, ampliación de avisos históricos y autorización para escribir. Se mantienen D1–D5 y las condiciones de entrada de M2.8.
+El [stack #124](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/124) integró #121–123 en `8c40068` con el árbol revisado `1346468`. Pasó la [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50799979646). La [matriz de responsabilidades y observaciones del servicio](dependabot-tooling.md) cubre npm, Maven y Actions. Revisar conjuntamente la sustitución de #120, el análisis de impacto y el resumen de CI. Separar gobernanza de mantenimiento, ampliación de avisos históricos y autorización para escribir. Se mantienen D1–D5 y las condiciones de entrada de M2.8.
 
 #### Otro mantenimiento independiente
 

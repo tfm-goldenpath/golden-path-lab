@@ -99,9 +99,9 @@ Replay the r33 conflict with fixtures. Distinguish missing pins from inaccessibl
 
 Isolate writes in a trusted job with minimal permissions. Never execute untrusted PR code with write credentials. Subject to separate owner approval, use a short-lived GitHub App installation token for branch pushes and PR creation so required CI events can fire. Verify push and PR checks actually run for each new head. Stop before writing if permissions are missing. Keep missing checks pending. The scheduled workflow needs only read access.
 
-#### Dependabot coverage · joint review pending
+#### Dependabot coverage and coordinated review
 
-Review the [ownership matrix and bot proposals](dependabot-tooling.md) in `chore/dependabot-coverage-expansion`, then scoped Maven and Actions schedules in `feat/dependabot-maven-actions` and compatibility simulations and CI selection in `ci/dependabot-update-validation`. Observe the new service jobs after integration. Keep maintenance governance, wider historical advisory coverage and authorization of a writer separate. None changes D1–D5 or the M2.8 entry conditions.
+[Stack #124](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/124) integrated #121–123 at `8c40068` with reviewed tree `1346468`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50799979646) passed. The [ownership matrix and service observations](dependabot-tooling.md) cover npm, Maven and Actions. Review the CLI replacement for #120, dependency impact analysis and CI summary together. Keep maintenance governance, wider historical advisory coverage and authorization of a writer separate. D1–D5 and the M2.8 entry conditions stand.
 
 #### Other independent maintenance
 

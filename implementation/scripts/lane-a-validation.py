@@ -16,8 +16,8 @@ REPOSITORY = 'https://github.com/tfm-goldenpath/golden-path-lab'
 PAIR = ('7243334fe4ee7073801a86b25c90986b7d3c5ece', 'fc58e220e2d3f38d13216b23e61ffc31271f112f')
 SUITES = ('demo', 'vulnerabilities')
 CLI = '@devcontainers/cli'
-CLI_VERSION = '0.92.0'
-CLI_INTEGRITY = 'sha512-rk3jJsealrtyrS7gl3tRFamgWHY9NHGxBcrHbszrJtJuT0rpXPaM+/Ko9fc1uJAv+yhq/BODW/OZupCJd7+pCA=='
+CLI_VERSION = '0.93.0'
+CLI_INTEGRITY = 'sha512-6oaKr3HakQSU33REqORLQukMPS80HHIYiVnBmrSPZbeUlWQgQkF0vOehL1txiB3I84gv7asJ0Vt3jb8rmmmhsA=='
 
 
 class StageFailure(Exception):
