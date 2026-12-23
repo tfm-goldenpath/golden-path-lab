@@ -252,7 +252,11 @@ class WorkflowTests(unittest.TestCase):
                 tool = tools/'conftest'
                 tool.write_text('#!' + sys.executable + '\nimport os,sys,time,pathlib\n'
                     'if sys.argv[1:] == ["--version"]: print("Conftest: 0.71.1"); sys.exit(0)\n'
-                    'pathlib.Path(os.environ["SYNTHETIC_PRODUCER_PID"]).write_text(str(os.getpid()))\n'
+                    # The reader treats existence as readiness, so publish only a complete PID.
+                    'ready = pathlib.Path(os.environ["SYNTHETIC_PRODUCER_PID"])\n'
+                    'pending = ready.with_suffix(".tmp")\n'
+                    'pending.write_text(str(os.getpid()))\n'
+                    'pending.replace(ready)\n'
                     'time.sleep(30)\n')
                 tool.chmod(0o755)
                 arguments = ['--output', str(parent/'explicit')] if retain else []
