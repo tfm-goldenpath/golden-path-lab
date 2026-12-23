@@ -34,6 +34,7 @@ from unittest.mock import patch
 import xml.etree.ElementTree as ET
 R = C.__dict__  # module remains import-only
 RUN='11111111-1111-1111-1111-111111111111'
+FORK=f'{RUN} 2 134217728\n'
 
 def report(covered=True):
     r=ET.Element('report',name='synthetic')
@@ -263,7 +264,8 @@ class FixtureAcceptance(unittest.TestCase):
             cid = 'c'*64
             (directory/'java-test-container.id').write_text(cid)
             Q.write(directory/'java-test-container.json',dict(id=cid,owner=str(directory),reference=Q.J.PIN['builderImage']))
-            Q.write(directory/'process-state.json',dict(ExitCode=0,Running=False,OOMKilled=False,Error=''))
+            halted = name == 'premature-exit' and directory.name == 'tests'
+            Q.write(directory/'process-state.json',dict(ExitCode=int(halted),Running=False,OOMKilled=False,Error=''))
             target = work/'service/target'
             if directory.name == 'compile':
                 for kind in ('classes','test-classes'):
@@ -272,13 +274,22 @@ class FixtureAcceptance(unittest.TestCase):
             elif directory.name == 'tests':
                 reports = target/'surefire-reports'
                 reports.mkdir()
+                proof = reports/'fork-proof'
+                proof.write_text(FORK)
+                os.utime(proof, ns=(1000000000,1000000000))
+                if halted:
+                    (directory/'unit-tests.log').write_text(
+                        '[ERROR] The forked VM terminated without properly saying goodbye.\n'
+                        '[ERROR] Process Exit Code: 73\n')
+                    return 1,1000000000,1002000000,True,[
+                        ('execution',ValueError('Java test process failed with exit status 1'))]
                 if name == 'unsafe-output':
                     (reports/'external-link').symlink_to(sentinel)
                 suite = ET.Element('testsuite',tests=str(len(methods)),failures=str(int(name=='assertion')),errors='0',skipped='0')
                 for cls, method in methods:
                     case = ET.SubElement(suite,'testcase',classname='trial.'+cls,name=method)
                     if method == 'controlledAssertion':
-                        ET.SubElement(case,'failure',type='org.opentest4j.AssertionFailedError')
+                        ET.SubElement(case,'failure',type='org.opentest4j.AssertionFailedError',message='HTTP 429')
                 xml = reports/'TEST-trial.xml'
                 xml.write_bytes(ET.tostring(suite))
                 os.utime(xml, ns=(1000000000,1000000000))
@@ -340,16 +351,49 @@ class FixtureAcceptance(unittest.TestCase):
         self.assertNotRegex(raw.decode(),r'PRIVATE|SECRET|::|\\n|https:|HARMLESS|/tmp|arbitrary')
         return json.loads(raw)
 
-    def test_six_controlled_cases(self):
+    def test_controlled_cases(self):
         for name,code,cause in [('pass',0,'quality-satisfied'),('threshold',1,'coverage-threshold'),
                 ('assertion',1,'junit-assertion'),('evidence-error',2,'execution-data-directory'),
-                ('unexercised',1,'uncovered-class'),('unsafe-output',2,'report-symlink')]:
+                ('unexercised',1,'uncovered-class'),('unsafe-output',2,'report-symlink'),
+                ('premature-exit',2,'fork-terminated')]:
             with self.subTest(name=name):
                 result=self.check(self.make_case(name))
                 self.assertTrue(result['fixtureAccepted'],result)
                 self.assertEqual((result['exitCode'],result['observedCause'],result['cleanup']),(code,cause,'complete'))
+                self.assertEqual(result['fork'], dict(activeProcessors=2,maxHeapBytes=134217728,jacocoSessionVerified=True))
                 self.assertTrue(result['producerRetired'] and result['integrityVerified'] and result['attributionVerified'])
 
+    def test_single_current_fork_and_attributed_premature_exit(self):
+        for name in ('pass','assertion','premature-exit'):
+            req = self.make_case(name)
+            tests = Path(req['output'])/'tests'
+            proof = tests/'java-test-reports/fork-proof'
+            for content, timestamp in [(FORK,1), (FORK.replace(RUN,'foreign'),1000000000), (FORK*2,1000000000),
+                                       (FORK.replace(' 2 ',' 4 '),1000000000), (FORK.replace('134217728','0'),1000000000)]:
+                proof.write_text(content)
+                os.utime(proof, ns=(timestamp,timestamp))
+                self.reject(req)
+            proof.unlink()
+            self.reject(req)
+        req = self.make_case('premature-exit')
+        tests = Path(req['output'])/'tests'
+        log = tests/'unit-tests.log'
+        original = log.read_text()
+        for text in ('HTTP 429', 'Process Exit Code: 73', original.replace('73','730'),
+                     original + '[ERROR] Process Exit Code: 137\n'):
+            log.write_text(text)
+            self.reject(req)
+        log.write_text(original)
+        state = tests/'process-state.json'
+        state.write_text(json.dumps(dict(json.loads(state.read_text()),OOMKilled=True)))
+        self.reject(req)
+
+    def test_assertion_fixture_contains_the_simulated_rate_limit(self):
+        req = self.make_case('assertion')
+        xml = Path(req['output'])/'tests/java-test-reports/TEST-trial.xml'
+        xml.write_bytes(xml.read_bytes().replace(b'HTTP 429',b'arbitrary'))
+        os.utime(xml, ns=(1000000000,1000000000))
+        self.reject(req)
 
 
     def reject(self, request, *, sealed=True):

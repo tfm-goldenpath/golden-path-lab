@@ -1,4 +1,4 @@
-"""Semantic checks for the six committed Java fixtures, after verifyQuality."""
+"""Semantic checks for the committed Java fixtures, after public quality verification."""
 import importlib.util
 import json
 from pathlib import Path
@@ -19,6 +19,7 @@ CASES = {
     'unexercised': ('FAIL', 'uncovered-class'),
     'evidence-error': ('ERROR', 'execution-data-directory'),
     'unsafe-output': ('ERROR', 'report-symlink'),
+    'premature-exit': ('ERROR', 'fork-terminated'),
 }
 REJECTIONS = {'execution-data-directory': 'service/target/jacoco.exec',
               'report-symlink': 'service/target/surefire-reports/external-link'}
@@ -40,7 +41,7 @@ def read(path):
     return json.loads(Q.safe_read(path), object_pairs_hook=unique)
 
 
-def phase(directory, run_id, work, limits, previous):
+def phase(directory, run_id, work, limits, previous, expected_exit=0):
     command = read(directory/'command.json')
     require(command['limits'] == limits)
     if directory.name == 'report':
@@ -54,9 +55,9 @@ def phase(directory, run_id, work, limits, previous):
     start, end = receipt['startedNs'], receipt['finishedNs']
     require(receipt['runId'] == run_id and receipt['phase'] == directory.name
             and receipt['producerRetired'] is True and type(start) is type(end) is int
-            and previous <= start <= end and type(receipt['exitCode']) is int and receipt['exitCode'] == 0
+            and previous <= start <= end and type(receipt['exitCode']) is int and receipt['exitCode'] == expected_exit
             and state['Running'] is state['OOMKilled'] is False and state['Error'] == ''
-            and type(state['ExitCode']) is int and state['ExitCode'] == 0)
+            and type(state['ExitCode']) is int and state['ExitCode'] == expected_exit)
     container = read(directory/'java-test-container.json')
     require(container['owner'] == str(directory) and container['reference'] == Q.J.PIN['builderImage']
             and re.fullmatch('[a-f0-9]{64}', container['id'])
@@ -68,14 +69,18 @@ def phase(directory, run_id, work, limits, previous):
 def check_tests(out, start, end, name):
     reports = Q.test_reports(out, start, end)
     tests = C.surefire(reports)
+    elements = [case for report in reports for case in C.xml(report, 'testsuite').findall('testcase')]
     cases = [(case.get('classname'), case.get('name').removesuffix('()'), case.find('failure') is not None)
-             for report in reports for case in C.xml(report, 'testsuite').findall('testcase')]
+             for case in elements]
     expected = [('trial.AgentTest', 'actualAgentAndLimits', False),
                 ('trial.ServerTest', 'realHttpReadinessIdentityAndGreeting', False),
                 ('trial.ServerTest', 'rejectsMissingBuildIdentity', False)]
     if name in CONTROLLED:
         expected.append(('trial.NegativeTest', CONTROLLED[name], name == 'assertion'))
     require(sorted(cases) == sorted(expected))
+    if name == 'assertion':
+        failure, = [case.find('failure') for case in elements if case.find('failure') is not None]
+        require('HTTP 429' in failure.get('message', ''))
     return tests
 
 
@@ -109,6 +114,7 @@ def coverage(out, scope, config, run_id, tests, start, end, result):
 def accept(request, progress):
     out, name = Path(request['output']), request['name']
     status, wanted = CASES[name]
+    halted = name == 'premature-exit'
     code = {'PASS': 0, 'FAIL': 1, 'ERROR': 2}[status]
     verification = request['verification']
     run_id = verification['runId']
@@ -122,7 +128,7 @@ def accept(request, progress):
                 symptom = Q.J.reports.project_resolution(error.get('resolution', {}))
                 if symptom:
                     progress['resolution'] = symptom
-                require(step == 'tests' and error['stage'] == 'collection')
+                require(step == 'tests' and error['stage'] == ('execution' if halted else 'collection'))
         require((out/'transformation.json').exists())
     progress['stage'] = 'product-outcome'
     require(verification['result'] == status)
@@ -155,10 +161,25 @@ def accept(request, progress):
     _, compiled = phase(out/'compile', run_id, work, config['limits'], request['started']*1_000_000)
     require(not (out/'compile/errors.json').exists())
     progress['stage'] = 'tests'
-    start, end = phase(out/'tests', run_id, work, config['limits'], compiled)
+    start, end = phase(out/'tests', run_id, work, config['limits'], compiled, expected_exit=int(halted))
     Q.verify_test_inputs(out, Q.inventory(out/'compile'))
-    tests = check_tests(out, start, end, name)
+    proof = out/'tests/java-test-reports/fork-proof'
+    require(start <= proof.lstat().st_mtime_ns <= end
+            and Q.safe_read(proof, 128) == f'{run_id} 2 {128 * 1024**2}\n'.encode())
+    fork = dict(activeProcessors=2, maxHeapBytes=128 * 1024**2, jacocoSessionVerified=True)
     errors = out/'tests/errors.json'
+    if halted:
+        # A controlled fork exit is distinct from Maven failing before it launched tests.
+        log = Q.safe_read(out/'tests/unit-tests.log', config['limits']['maxOutputBytes'])
+        require(b'The forked VM terminated without properly saying goodbye.' in log
+                and set(re.findall(rb'Process Exit Code: (\S+)', log)) == {b'73'}
+                and read(errors) == [dict(stage='execution', type='ValueError',
+                                          message='Java test process failed with exit status 1')]
+                and not (out/'report').exists() and result['metrics'] is None
+                and result['diagnostics'] == ['ValueError: Java test process failed with exit status 1'])
+        return dict(observedPhase='tests', observedCause=wanted, forkExitCode=73, fork=fork,
+                    collection='complete', producerRetired=True, cleanup=result['cleanup'])
+    tests = check_tests(out, start, end, name)
     if errors.exists():
         progress['stage'] = 'collection'
         error, = read(errors)
@@ -182,7 +203,7 @@ def accept(request, progress):
         progress['stage'] = 'evaluation'
         cause, counts = coverage(out, scope, config, run_id, tests, start, end, result)
     require(cause == wanted)
-    return dict(observedPhase=progress['stage'], observedCause=cause, tests=tests['tests'],
+    return dict(observedPhase=progress['stage'], observedCause=cause, tests=tests['tests'], fork=fork,
                 collection='rejected' if cause in REJECTIONS else 'complete',
                 metrics=counts, producerRetired=True, cleanup=result['cleanup'])
 

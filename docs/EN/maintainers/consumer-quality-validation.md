@@ -282,18 +282,19 @@ npm mismatch above; no full-environment or human-acceptance claim is made.
 
 ## Java fixture verification
 
-Run `node implementation/tests/integration/java-quality.mjs "$NEW_DIRECTORY"` from the engine root with a fresh destination below an owned temporary parent. The six cases commit independent consumer revisions. Each Actions notice separates the product status and exit from hash verification, attribution and fixture acceptance. A sealed `ERROR/2` can also occur before compilation. Require `fixtureAccepted=true` and the matching cause. Older receipts retain their original meaning.
+Run `node implementation/tests/integration/java-quality.mjs "$NEW_DIRECTORY"` from the engine root with a fresh destination below an owned temporary parent. The seven cases commit independent consumer revisions. Each fork must record two effective processors, a 128 MiB maximum heap and the live JaCoCo session ID exactly once. Each Actions notice separates the product status and exit from hash verification, attribution and fixture acceptance. A sealed `ERROR/2` can also occur before compilation. Require `fixtureAccepted=true` and the matching cause. Older receipts retain their original meaning.
 
 | Case | Required observation after input, producer and Surefire checks |
 | --- | --- |
 | pass | Complete tests and verified JaCoCo metrics meeting every threshold |
 | threshold | Passing tests and an exact covered/total shortfall at the configured threshold |
-| assertion | Only the controlled JUnit assertion fails. Maven exits zero and coverage passes |
+| assertion | Only the controlled JUnit assertion containing `HTTP 429` fails. Maven exits zero and coverage passes |
 | evidence-error | The controlled test ran and the collector found a directory at the execution data path |
 | unexercised | JaCoCo counts the missed class. Removing only its source from the calculation restores passing coverage |
 | unsafe-output | The collector identified the exact report symlink without following it. No sentinel bytes in the verified files |
+| premature-exit | JVM exits 73 after recording its limits and session. Maven exits 1. Quality returns `ERROR/2` without a coverage report |
 
-Acquisition, process, missing evidence and cleanup failures invalidate the integration. Inspect `rejectedAt` and any bounded Maven symptom. A completed scan can reject an entry and still clean up after confirmed producer retirement. Incomplete retirement or collection requires recovery. CI retires the temporary parent. Local callers must check recovery before retiring their own directory. No development archive is needed.
+Unexpected acquisition, process, missing evidence and cleanup failures invalidate the integration. Inspect `rejectedAt` and any bounded Maven symptom. A completed scan can reject an entry and still clean up after confirmed producer retirement. Incomplete retirement or collection requires recovery. CI retires the temporary parent. Local callers must check recovery before retiring their own directory. No development archive is needed.
 
 ## Opt-in Java adapter — 15 November 2026
 

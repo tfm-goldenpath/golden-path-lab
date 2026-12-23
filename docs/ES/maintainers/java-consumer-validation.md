@@ -1,12 +1,20 @@
 # Validación del consumidor Java — seguimiento de PR #78
 
+## Compatibilidad de Surefire
+
+El POM revisado usa [Surefire 3.7.0](https://github.com/apache/maven-surefire/releases/tag/surefire-3.7.0) con Maven 3.10.0, JDK 25.0.5+8, release 25 y Jupiter 6.1.3. El proveedor integrado de JUnit Platform evita depender de API de proveedores personalizados. Mantenga las dos opciones de JVM como argumentos separados. El proceso usa ProcessBuilder directamente, sin expansión del intérprete de comandos. Exija pruebas, una JVM reutilizable y la suite completa. Mantenga desactivadas la selección del último fallo y las repeticiones. Ambos lectores rechazan marcas de repetición aunque el total de fallos sea cero.
+
+Solo la puerta de calidad deriva un POM tras validar el original byte a byte. Añade JaCoCo 0.8.16 y permite clasificar aserciones JUnit mediante el XML. Un proceso Maven fallido conserva la clasificación de error.
+
 ## Verificación de los casos de calidad Java
 
 Desde la raíz del motor ejecute `node implementation/tests/integration/java-quality.mjs "$NEW_DIRECTORY"` con un destino nuevo bajo un directorio temporal propio. Cada aviso de Actions separa el resultado del producto, la integridad de los archivos y la causa observada. Un `ERROR/2` con hashes válidos puede ocurrir antes de compilar. Exija `fixtureAccepted=true` y la causa correspondiente. Los recibos históricos conservan su interpretación original.
 
-Tras comprobar identidad, retirada y Surefire, el caso positivo exige cobertura válida. El de umbral exige un déficit calculado con recuentos exactos y pruebas correctas. El de aserción identifica la única prueba JUnit que debe fallar. La clase sin ejecutar debe aparecer sin cobertura y explicar el incumplimiento al repetir el cálculo sin ella. Los dos errores requieren que se ejecute la prueba controlada y que el recolector detecte el directorio en lugar de los datos JaCoCo o el enlace exacto de informes sin seguirlo ni recoger el centinela.
+Tras comprobar identidad, retirada y Surefire, el caso positivo exige cobertura válida. El de umbral exige un déficit calculado con recuentos exactos y pruebas correctas. El de aserción identifica la única prueba JUnit que debe fallar. La clase sin ejecutar debe aparecer sin cobertura y explicar el incumplimiento al repetir el cálculo sin ella. Los dos errores de recogida requieren que se ejecute la prueba controlada y que el recolector detecte el directorio en lugar de los datos JaCoCo o el enlace exacto de informes sin seguirlo ni recoger el centinela.
 
-Los fallos de descarga, ejecución, evidencias o limpieza invalidan la integración. Consulte `rejectedAt` y el posible síntoma de Maven. Un recorrido completo permite retirar el trabajo tras rechazar la entrada. Si la retirada o la recogida quedan incompletas, compruebe la recuperación. CI retira el directorio temporal. En local corresponde a quien lo creó, sin archivar evidencias de desarrollo.
+En los siete casos, la prueba del proceso hijo registra dos CPU, un máximo de heap de 128 MiB y la sesión activa de JaCoCo una sola vez. La aserción contiene `HTTP 429` y sigue siendo `FAIL/1`. En el séptimo caso, `premature-exit`, se exige salida 73 de la JVM, salida 1 de Maven y `ERROR/2` sin informe de cobertura.
+
+Los fallos imprevistos de descarga, ejecución, evidencias o limpieza invalidan la integración. Consulte `rejectedAt` y el posible síntoma de Maven. Un recorrido completo permite retirar el trabajo tras rechazar la entrada. Si la retirada o la recogida quedan incompletas, compruebe la recuperación. CI retira el directorio temporal. En local corresponde a quien lo creó, sin archivar evidencias de desarrollo.
 
 ## Resolución de Maven
 

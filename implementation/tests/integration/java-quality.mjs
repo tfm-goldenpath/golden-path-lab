@@ -4,9 +4,10 @@ import path from 'node:path';
 import {execFileSync,spawnSync} from 'node:child_process';
 import {pathToFileURL} from 'node:url';
 import {initialize,captureConsumer} from '../../../src/consumer.mjs';
-import {safeRead,verifyQuality} from '../../../src/quality-gate.mjs';
+import {safeRead} from '../../../src/quality-gate.mjs';
 const engine=path.resolve(import.meta.dirname,'../../..');
-const fixtures={pass:'PASS',threshold:'FAIL',assertion:'FAIL','evidence-error':'ERROR',unexercised:'FAIL','unsafe-output':'ERROR'};
+const fixtures={pass:'PASS',threshold:'FAIL',assertion:'FAIL','evidence-error':'ERROR',unexercised:'FAIL',
+ 'unsafe-output':'ERROR','premature-exit':'ERROR'};
 const sentinelText='HARMLESS_EXTERNAL_JAVA_QUALITY_SENTINEL';
 
 export function verifyFixture(request) {
@@ -16,7 +17,8 @@ export function verifyFixture(request) {
   integrityVerified:false,attributionVerified:false,fixtureAccepted:false};
  let stage='integrity';
  try {
-  const verification=verifyQuality(output);
+  const verification=JSON.parse(execFileSync('bash',[path.join(engine,'bin/deliver'),'quality','--verify',output],
+   {stdio:'pipe',timeout:30000,maxBuffer:16384}));
   if(verification.status!=='HASHES_VERIFIED') throw new Error();
   summary.integrityVerified=true;
   if(['PASS','FAIL','ERROR','NOT_EXECUTED'].includes(verification.result)) summary.observed=verification.result;
@@ -51,21 +53,40 @@ function run(parent) {
  // Fixture thresholds chosen before execution. The starter does not exercise main,
  // the private constructor or the shutdown hook; this is not a recommended standard.
  const config={schema:'java-quality-gate/v1',include:['src/main/java/'],exclude:[],thresholds:{lines:80,methods:40,branches:70},limits:{timeoutSeconds:300,maxOutputBytes:16777216}};
- write('src/test/java/trial/AgentTest.java',`package trial;
-import org.junit.jupiter.api.Test;import static org.junit.jupiter.api.Assertions.*;
-class AgentTest { @Test void actualAgentAndLimits() {
- var args=java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments();
- assertTrue(args.stream().anyMatch(a->a.startsWith("-javaagent:/quality-tools/jacocoagent.jar=")));
- assertTrue(args.contains("-Xmx128m"));assertTrue(args.contains("-XX:ActiveProcessorCount=2"));
-} }
-`);
-
  for(const name of Object.keys(fixtures)) {
+  write('src/test/java/trial/AgentTest.java',`package trial;
+import com.sun.management.HotSpotDiagnosticMXBean;
+import java.lang.management.ManagementFactory;
+import java.nio.file.*;
+import org.junit.jupiter.api.Test;
+import static org.junit.jupiter.api.Assertions.*;
+
+class AgentTest {
+ @Test void actualAgentAndLimits() throws Exception {
+  var args = ManagementFactory.getRuntimeMXBean().getInputArguments();
+  assertTrue(args.contains("-Xmx128m"));
+  assertTrue(args.contains("-XX:ActiveProcessorCount=2"));
+  int processors = Runtime.getRuntime().availableProcessors();
+  var vm = ManagementFactory.getPlatformMXBean(HotSpotDiagnosticMXBean.class);
+  long heap = Long.parseLong(vm.getVMOption("MaxHeapSize").getValue());
+  assertEquals(2, processors);
+  assertEquals(128L * 1024 * 1024, heap);
+  assertEquals(1L, args.stream().filter(a -> a.startsWith("-javaagent:/quality-tools/jacocoagent.jar=")).count());
+  var agent = Class.forName("org.jacoco.agent.rt.RT").getMethod("getAgent").invoke(null);
+  var session = Class.forName("org.jacoco.agent.rt.IAgent").getMethod("getSessionId").invoke(agent);
+  // Appending makes a second execution visible even if Surefire overwrites its XML.
+  var reports = Files.createDirectories(Path.of("target/surefire-reports"));
+  Files.writeString(reports.resolve("fork-proof"), session + " " + processors + " " + heap + "\\n",
+                    StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+  ${name==='premature-exit'?'Runtime.getRuntime().halt(73);':''}
+ }
+}
+`);
   const selected=name==='threshold'?{...config,thresholds:{lines:100,methods:100,branches:100}}:config;
   write('quality-gate.json',selected);
   for(const file of ['src/test/java/trial/NegativeTest.java','src/main/java/trial/Never.java']) fs.rmSync(path.join(consumer,'service',file),{force:true});
   let method;
-  if(name==='assertion') method='controlledAssertion() { org.junit.jupiter.api.Assertions.assertEquals(1,2); }';
+  if(name==='assertion') method='controlledAssertion() { org.junit.jupiter.api.Assertions.assertEquals(1,2,"HTTP 429"); }';
   if(name==='evidence-error') method=`replaceExecutionData() throws Exception {
   Path data=Path.of("target/jacoco.exec");
   Files.deleteIfExists(data);

@@ -249,6 +249,30 @@ class Reports(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'process failed'):
             R.validate(self.root, 0, 7)
 
+    def test_surefire_retries_cannot_mask_an_earlier_failure(self):
+        quality = load('java-quality-contract.py')
+        for marker in ('flakyFailure', 'flakyError', 'rerunFailure', 'rerunError'):
+            data = self.good.replace('/>', f'><{marker}/></testcase>').encode()
+            self.file.write_bytes(data)
+            with self.subTest(marker=marker, gate='ordinary'), self.assertRaisesRegex(ValueError, 'rerun'):
+                R.validate(self.root, 0, 0)
+            with self.subTest(marker=marker, gate='quality'), self.assertRaisesRegex(ValueError, 'rerun'):
+                quality.surefire([data])
+
+    def test_surefire_change_rejected_before_launch(self):
+        service = self.root/'service'
+        service.mkdir()
+        pom = (ROOT/'templates/java-http/service/pom.xml').read_bytes()
+        plugin = b'<artifactId>maven-surefire-plugin</artifactId><version>'
+        for change in (pom.replace(plugin, plugin + b'9.'),
+                       pom.replace(b'</argLine>', b'</argLine><runLastFailed>true</runLastFailed>'),
+                       pom.replace(b'</argLine>', b'</argLine><rerunFailingTestsCount>1</rerunFailingTestsCount>')):
+            self.assertNotEqual(change, pom)
+            (service/'pom.xml').write_bytes(change)
+            with patch.object(J, 'execute') as launch, self.assertRaisesRegex(ValueError, 'Unsupported Java POM'):
+                J.run(service, self.root/'out')
+            launch.assert_not_called()
+
     def test_empty_missing_failed_skipped_malformed_and_inconsistent(self):
         for data in ['', '<bad>', self.good.replace('tests="1"', 'tests="0"'),
                      self.good.replace('failures="0"', 'failures="1"'),
@@ -1180,7 +1204,7 @@ def real_assertion_negative(output):
         (service/'src/test/java/trial/DiagnosticAssertionTest.java').write_text(
             'package trial;\nclass DiagnosticAssertionTest {\n'
             ' @org.junit.jupiter.api.Test void controlledAssertion() {\n'
-            '  org.junit.jupiter.api.Assertions.assertEquals(1, 2);\n'
+            '  org.junit.jupiter.api.Assertions.assertEquals(1, 2, "HTTP Status: 429");\n'
             ' }\n}\n')
         # No persistent runner-log copy and no build-controlled output echoed to
         # Actions. The runner's bounded, structured line is the only input used.
