@@ -34,6 +34,9 @@ def suite_counts(data):
     for case in cases:
         if not case.get('name') or not case.get('classname'):
             raise ValueError('Missing Surefire test identity')
+        # A flaky result can have zero failures in the final suite totals.
+        if any(child.tag in ('flakyFailure', 'flakyError', 'rerunFailure', 'rerunError') for child in case):
+            raise ValueError('Surefire reruns cannot establish a single successful attempt')
         observed = [child for child in case if child.tag in outcomes]
         if len(observed) > 1:
             raise ValueError('Ambiguous Surefire testcase outcome')

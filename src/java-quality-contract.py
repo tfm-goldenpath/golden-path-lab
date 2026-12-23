@@ -127,6 +127,8 @@ def surefire(reports):
         for case in cases:
             if not case.get('name') or not case.get('classname'):
                 raise ValueError('Missing Surefire test identity')
+            if any(child.tag in ('flakyFailure', 'flakyError', 'rerunFailure', 'rerunError') for child in case):
+                raise ValueError('Surefire reruns cannot establish a single quality attempt')
             if sum(len(case.findall(t)) for t in ('failure', 'error', 'skipped')) > 1:
                 raise ValueError('Ambiguous Surefire case')
             classes.add(case.get('classname').replace('.', '/'))

@@ -93,7 +93,9 @@ class MavenProposalTests(unittest.TestCase):
     def test_surefire_controls_cannot_be_removed_or_bypassed(self):
         original = (SERVICE/'pom.xml').read_bytes()
         flag = b'<failIfNoTests>true</failIfNoTests>'
-        for change in (b'', flag.replace(b'true', b'false'), flag + b'<skipTests>true</skipTests>'):
+        for change in (b'', flag.replace(b'true', b'false'), flag + b'<skipTests>true</skipTests>',
+                       flag + b'<runLastFailed>true</runLastFailed>',
+                       flag + b'<rerunFailingTestsCount>1</rerunFailingTestsCount>'):
             with self.subTest(change=change):
                 self.exercise(original.replace(flag, change), 'Surefire')
 
