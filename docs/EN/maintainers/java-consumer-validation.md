@@ -6,6 +6,8 @@ The reviewed POM uses [Surefire 3.7.0](https://github.com/apache/maven-surefire/
 
 Only quality derives a POM after exact input validation, adding JaCoCo 0.8.16 and allowing the evaluator to classify JUnit assertions from XML. A failed Maven process remains an error. Verify the [seven cases](consumer-quality-validation.md#java-fixture-verification) before accepting changes to the fork or agent.
 
+With full Git history, run `node implementation/tests/integration/java-migration.mjs` to compare the current checkout with `7516ad359732`. The two matching pairs must preserve custom sources and opt out of quality by default. Both mixed pairs must fail before tool execution. Rollback must restore the consumer tree. For a real delivery, also require `consumerCheck=PASS` and the checked consumer commit in the Java observations.
+
 ## Maven resolution
 
 The test and quality adapters share `MAVEN_ARGS` in `src/java-tests.py`. Each run starts with an empty private repository. Quality phases share it within that run, including cached lookup failures. The separate image build keeps the fixed consumer Dockerfile and its transport defaults. JaCoCo uses pinned tools outside Maven plugin resolution.

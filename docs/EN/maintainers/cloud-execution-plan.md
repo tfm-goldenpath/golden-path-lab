@@ -101,7 +101,11 @@ Isolate writes in a trusted job with minimal permissions. Never execute untruste
 
 #### Dependabot coverage and coordinated review
 
-[Stack #124](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/124) integrated #121–123 at `8c40068` with reviewed tree `1346468`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50799979646) passed. The [ownership matrix and service observations](dependabot-tooling.md) cover npm, Maven and Actions. Review the CLI replacement for #120, dependency impact analysis and CI summary together. Keep maintenance governance, wider historical advisory coverage and authorization of a writer separate. D1–D5 and the M2.8 entry conditions stand.
+[Stack #124](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/124) integrated #121–123 at `8c40068` with reviewed tree `1346468`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50799979646) passed. The [ownership matrix and service observations](dependabot-tooling.md) cover npm, Maven and Actions. Keep maintenance governance, wider historical advisory coverage and authorization of a writer separate. D1–D5 and the M2.8 entry conditions stand.
+
+[Stack #131](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/131) integrated the CLI, dependency analysis and CI summary at `7516ad359732`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51274083660) passed. #120 is closed. Review the Surefire 3.7.0 fork checks, [bounded Maven resolution](java-consumer-validation.md#maven-resolution) and [consumer migration](../java-consumer-quickstart.md) together. The candidate includes the version change from #125. Leave that PR open for the owner until integration is verified. Next, coordinate setup-node #126 and upload-pages-artifact #127 in `chore/github-actions-coordinated-refresh`, including launcher and release checks.
+
+Consider a managed Maven proxy only if repeated cold downloads or 429s materially affect CI. Measure requests and bytes per job, 429 frequency and p95 resolution time against storage and operating costs. Require trusted upstreams, strict integrity checks, read-only isolated consumer access, no promotion of job writes, expiry and storage quotas. This needs a separate owner decision.
 
 #### Other independent maintenance
 

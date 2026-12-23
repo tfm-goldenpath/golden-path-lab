@@ -101,7 +101,11 @@ Aislar las escrituras en un trabajo de confianza con permisos mínimos. Nunca ej
 
 #### Cobertura de Dependabot y revisión coordinada
 
-El [stack #124](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/124) integró #121–123 en `8c40068` con el árbol revisado `1346468`. Pasó la [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50799979646). La [matriz de responsabilidades y observaciones del servicio](dependabot-tooling.md) cubre npm, Maven y Actions. Revisar conjuntamente la sustitución de #120, el análisis de impacto y el resumen de CI. Separar gobernanza de mantenimiento, ampliación de avisos históricos y autorización para escribir. Se mantienen D1–D5 y las condiciones de entrada de M2.8.
+El [stack #124](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/124) integró #121–123 en `8c40068` con el árbol revisado `1346468`. Pasó la [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50799979646). La [matriz de responsabilidades y observaciones del servicio](dependabot-tooling.md) cubre npm, Maven y Actions. Separar gobernanza de mantenimiento, ampliación de avisos históricos y autorización para escribir. Se mantienen D1–D5 y las condiciones de entrada de M2.8.
+
+El [stack #131](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/131) integró la CLI, el análisis de dependencias y el resumen de CI en `7516ad359732`. Pasó la [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51274083660). #120 está cerrada. Revisar conjuntamente las comprobaciones de la JVM de Surefire 3.7.0, la [resolución acotada de Maven](java-consumer-validation.md#resolución-de-maven) y la [migración del consumidor](../java-consumer-quickstart.md). El candidato incorpora el cambio de versión de #125. Mantener esa PR abierta para el propietario hasta verificar la integración. Después, coordinar setup-node #126 y upload-pages-artifact #127 en `chore/github-actions-coordinated-refresh`, incluidos los controles del lanzador y de publicación.
+
+Estudiar un proxy Maven gestionado solo si las descargas repetidas en frío o los 429 afectan significativamente a CI. Contrastar peticiones y bytes por job, frecuencia de 429 y percentil 95 de resolución con los costes de almacenamiento y operación. Exigir orígenes de confianza, integridad estricta, acceso aislado de solo lectura por consumidor, sin promover escrituras de jobs, caducidad y cuotas. Requiere una decisión independiente del propietario.
 
 #### Otro mantenimiento independiente
 
