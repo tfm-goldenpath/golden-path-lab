@@ -1,4 +1,22 @@
-# GitHub Actions refresh — 3 November 2026
+# GitHub Actions refresh
+
+## Coordinated review · 23 December 2026
+
+The candidate starts at `b31c152` after stack #135. [#126](https://github.com/tfm-goldenpath/golden-path-lab/pull/126) changed only root workflows. [#127](https://github.com/tfm-goldenpath/golden-path-lab/pull/127) omitted the independent release review. Both original diffs fail their respective controls on this base.
+
+| Reviewed release | Tag commit | Runtime and access |
+| --- | --- | --- |
+| [setup-node v7.2.0](https://github.com/actions/setup-node/compare/v7.1.0...v7.2.0) | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | Internal node24. GitHub API calls use the default GitHub token. The raw manifest fallback sends no token. Stable aliases exclude prereleases by default. |
+| [upload-pages-artifact v5.0.1](https://github.com/actions/upload-pages-artifact/compare/v5.0.0...v5.0.1) | `184611a949513b20f61dfa428290541c8711cfdf` | Composite. Its only runtime change is the nested action below. |
+| [Nested upload-artifact v7.0.1](https://github.com/actions/upload-artifact/compare/v7.0.0...v7.0.1) | `043fb46d1a93c77aae656e7c1c64a875d1fc6a0a` | Internal node24. Updated bundled HTTP runtime, same inputs. Direct uploads still use v7.0.2. |
+
+Follow the [coordination checks](dependabot-tooling.md) for all six setup declarations in five root workflows and both starter CI files. Existing consumers must update their own workflow copies. Keep Node `24.22.1`, disable package manager caching and omit mirrors, custom tokens and `allow-alpha`. The action pin does not freeze the remote versions manifest. Verify the expanded Lane A aliases and experimental producer and admission jobs before each launcher.
+
+Only the manual main workflow can pass the [verified site](../../../implementation/docs/EN/defense/github-pages.md) to the composite. Keep `include-hidden-files: false`. Linux tar follows links, so the verifier must reject links and unexpected files before packaging. Synthetic byte comparisons cover local packaging. Real upload and deployment remain **NOT_EXECUTED**.
+
+Compare the top layer with its direct base and with main. A test-only layer can have an empty direct dependency list while both cumulative rows remain `REVIEW_REQUIRED`. For rollback, revert the affected workflow calls, starter copies and independent SHA/tag and launcher expectations together. Repeat the policy, launcher, packaging and cumulative checks. Keep the frozen site and its lock intact.
+
+## Historical review · 3 November 2026
 
 This bounded maintenance starts at merged main
 `0b2ab83d24b1841e19f9ef52fd956ac7f6ce4ee4` (PR #69), on

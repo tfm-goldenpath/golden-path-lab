@@ -5,8 +5,9 @@
 ### CURRENT
 
 [M2.7 owner acceptance](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710) covers stack #115 at `f22a64d`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) passed on the reviewed #114 tree. [M2.7.1](../docs/EN/maintainers/cloud-execution-plan.md#m271) integrated via #119 at `995ff0f` on 21 December 2026. [Post-merge CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50751170562) passed on the reviewed #118 tree. Signed package detection remains read-only. [Dependabot coverage](../docs/EN/maintainers/dependabot-tooling.md) merged in #124 at `8c40068`. Main CI and the first npm, Maven and Actions jobs on that revision passed. #23 and #72 closed without merging.
-[Stack #131](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/131) integrated #128–130 at `7516ad359732`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51274083660) passed. #120 is closed. The [Java compatibility candidate](../docs/EN/maintainers/java-consumer-validation.md#surefire-compatibility) preserves strict POM matching and reduces measured peak concurrency. Joint review is pending.
+[Stack #131](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/131) integrated #128–130 at `7516ad359732`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51274083660) passed. #120 is closed.
 
+[Stack #135](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/135) integrated [Surefire 3.7.0 and bounded Maven concurrency](../docs/EN/maintainers/java-consumer-validation.md#surefire-compatibility) at `b31c152` with the reviewed #134 tree. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51356351099) passed. The owner decides on [#125](https://github.com/tfm-goldenpath/golden-path-lab/pull/125).
 
 ### BLOCKED
 
@@ -14,11 +15,10 @@ Technical M2, M3 and GP-RC1 need supported independent admission and exact selec
 
 ### NEXT
 
-1. Review the Surefire 3.7.0 fork checks, bounded Maven concurrency and coordinated consumer migration together. [#125](https://github.com/tfm-goldenpath/golden-path-lab/pull/125) stays open until the owner verifies incorporation in main and decides on closure.
+1. Review the [coordinated Actions candidate](../docs/EN/maintainers/github-actions-refresh.md) together. Verify the integrated tree, both starters, launcher checks, offline Pages checks and main CI before the owner decides on #126 and #127.
 2. Keep [D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) PROPOSED / PENDING_OWNER_APPROVAL. The fixed matrix remains PARTIAL. F13 pre-issuance admission remains NOT_EXECUTED. Prefer option 2 for GP-RC1 and option 4 while support is missing.
 3. Reopen M2.8 on `spike/supported-admission-revalidation` only for a maintained release with a supported patched Kubernetes combination and a credible path to exact selection. Follow the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27) through M2 closure, M3, GP-RC1 and distribution.
-4. Coordinate #126 and #127 in `chore/github-actions-coordinated-refresh`. Revalidate launcher pins, templates and release checks separately.
-5. Separate `design/dependency-update-governance` from `feat/advisory-history-coverage`. Before enabling publication, obtain owner approval for the writer's identity, GitHub App authentication and minimum permissions.
+4. Separate `design/dependency-update-governance` from `feat/advisory-history-coverage`. Before enabling publication, obtain owner approval for the writer's identity, GitHub App authentication and minimum permissions.
 
 ### POST_RC1
 
