@@ -34,6 +34,36 @@ En `8c40068` el [job de npm](https://github.com/tfm-goldenpath/golden-path-lab/a
 
 `chore/devcontainer-cli-compatibility` incorpora el [parche original de dos archivos](https://github.com/tfm-goldenpath/golden-path-lab/commit/b0c9c95508021d7550495db0cb60729e7000ce99) junto con la autorización independiente del lanzador y sus pruebas. El [paquete publicado](https://registry.npmjs.org/@devcontainers%2fcli/0.93.0) de 0.93.0 coincidió con el SHA-512 de los bytes descargados. Los [cambios del proveedor](https://github.com/devcontainers/cli/compare/v0.92.0...v0.93.0) incluyen tipos de Docker y tratamiento de WSL/Podman. Se mantienen Node ≥22.12.0 y las transitivas del lock. Ambas versiones de la CLI superaron instalación aislada, reinstalación y lectura de configuraciones en Linux. Verificar el job real de desarrollo antes de aceptar. Para revertir, deshacer conjuntamente la autorización, las pruebas y ambos archivos npm y volver a validar. Retirar #120 solo tras integrar y con autorización del propietario.
 
+## Inspeccionar una propuesta sin instalarla
+
+Usa el [analizador](../../../implementation/scripts/dependencies/impact.py) desde una copia de confianza con historial completo y Git compatible con `--no-lazy-fetch`. Obtén el candidato como objeto Git y sustituye `HEAD` por su commit. Para una rama del bot desfasada usa el único `git merge-base origin/main HEAD` como base. En un stack usa la punta de la rama inferior como base (`HEAD^` supone un único commit en la capa actual).
+
+```bash
+review=implementation/scripts/dependencies/impact.py
+python3 -B -I -S "$review" --base origin/main --head HEAD
+python3 -B -I -S "$review" --base HEAD^ --head HEAD --stack-base origin/main --format json
+```
+
+La salida predeterminada es Markdown. JSON incluye rutas cambiadas, añadidas y retiradas, consumidores, guardas y pruebas. La comparación acumulada muestra el cambio neto desde la base del stack. Para merges sintéticos indica la base del evento en `--base`, el merge probado en `--head` y la punta del evento en `--pr-head`. Conserva el selector conservador de CI para cambios intermedios.
+
+Tres casos requieren especial atención durante la revisión.
+
+- Una PR hija puede completar una actualización de Actions entre workflows y ambas plantillas. Una base mixta tiene varios `baseShas` y carece de una versión de origen única. Comprueba etiqueta raíz, SHA, llamadas restantes y pins independientes. Incluso sin archivos pendientes, el resultado es `REVIEW_REQUIRED`. Las sugerencias mecánicas exigen una versión de origen inequívoca.
+- Contrasta el entorno con los consumidores sin modificar. Las imágenes de desarrollo y servicio de Node usan distribuciones distintas. Docker Engine es una opción de una Feature con su propio lock. Si cambia la Feature, comprueba el nuevo digest en los tres locks y las dos aserciones de versión en `config.test.mjs`. La imagen de nodo de kind sigue a Kubernetes. La imagen de construcción de Java usa Maven y la versión mayor del JDK, mientras que la de ejecución usa la compilación completa del JDK. Verifica por separado checksums e identidades de los editores.
+- Una subida de versión Maven reconocida también puede cambiar la construcción. Una fila adicional `UNSUPPORTED` del POM exige inspeccionar configuración, coordenadas y orden de ejecución. El analizador ignora sangría y comentarios. Se mantienen los controles independientes de construcción y consumidor.
+
+| Resultado estático | Siguiente paso |
+| --- | --- |
+| `CONSISTENT` | Las declaraciones reconocidas concuerdan. Verifica por separado procedencia, avisos y ejecución. |
+| `INCOMPLETE` | Coordina las referencias pendientes y repite la comparación. |
+| `REVIEW_REQUIRED` | Revisa compatibilidad, autorización y consumidores. |
+| `UNSUPPORTED` o sin cambio conocido | Inspecciona manualmente las entradas sin cobertura. Una lista vacía no ofrece garantías. |
+| `ERROR` | Entrada inválida, ambigua o excesiva. Sale con código 2 y exige validación completa. |
+
+Los demás resultados devuelven 0 y requieren decisión humana. La lectura offline examina hasta 64 archivos conocidos por árbol, 256 KiB por archivo y 2 MiB en total. Rechaza rutas inseguras, cambios en enlaces simbólicos y comparaciones con más de 160 rutas cambiadas.
+
+Para #126 añade `--suggest-action actions/setup-node` al comando con dos referencias. Esta opción explícita usa GitHub CLI en lectura para comprobar la versión estable oficial y el commit de la etiqueta. Solo imprime un diff sin contexto de llamadas desfasadas reconocidas en workflows. Inspecciónalo manualmente. Revisa las dos plantillas, Node y la política de caché y autoriza por separado los pins de las pruebas de Actions y Lane A. La ambigüedad detiene la propuesta. Nunca copies un SHA propuesto a una lista de autorización basándote únicamente en esta comprobación.
+
 ## Propuestas de versiones programadas
 
 [Configuración](../../../.github/dependabot.yml) · Cada semana a las 08:00 Europe/Madrid. Los límites corresponden a PR abiertas de **versiones** por ecosistema.

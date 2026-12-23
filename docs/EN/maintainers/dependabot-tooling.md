@@ -34,6 +34,36 @@ At `8c40068` the [npm job](https://github.com/tfm-goldenpath/golden-path-lab/act
 
 `chore/devcontainer-cli-compatibility` carries the [original two-file patch](https://github.com/tfm-goldenpath/golden-path-lab/commit/b0c9c95508021d7550495db0cb60729e7000ce99) plus the independent launcher authorization and tests. The 0.93.0 [published package](https://registry.npmjs.org/@devcontainers%2fcli/0.93.0) matched the SHA-512 of the downloaded bytes. [Upstream changes](https://github.com/devcontainers/cli/compare/v0.92.0...v0.93.0) include Docker types and WSL/Podman handling. Node ≥22.12.0 and the lock's transitive packages are unchanged. Both CLI versions passed isolated installation, reinstallation and configuration reads on Linux. Check the real development job before accepting the change. To roll back, revert the coordinated change including authorization, tests and both npm files, then revalidate. Retire #120 only after integration and owner approval.
 
+## Inspect a proposal without installing it
+
+Use the [analyzer](../../../implementation/scripts/dependencies/impact.py) from a trusted checkout with complete history and Git supporting `--no-lazy-fetch`. Fetch the candidate as a Git object and substitute its commit for `HEAD`. For a stale bot branch use the unique `git merge-base origin/main HEAD` as base. For a stack use the lower branch tip as base (`HEAD^` below assumes one commit in the current layer).
+
+```bash
+review=implementation/scripts/dependencies/impact.py
+python3 -B -I -S "$review" --base origin/main --head HEAD
+python3 -B -I -S "$review" --base HEAD^ --head HEAD --stack-base origin/main --format json
+```
+
+Markdown is the default. JSON includes changed, added and removed paths, consumers, guards and checks. The cumulative comparison shows the net change since the stack base. For synthetic merges, pass the event base as `--base`, the tested merge as `--head` and the event head as `--pr-head`. Keep the separate conservative CI selector for intermediate changes.
+
+Three cases need special attention during review.
+
+- A child PR can finish an Actions update across workflows and both starters. A mixed base has multiple `baseShas` and no single current release. Check the final root tag, SHA, remaining calls and independent pins. Even with no pending files the result is `REVIEW_REQUIRED`. Mechanical suggestions require an unambiguous original release.
+- Check the environment against unchanged consumers. Development and service Node images use different distributions. Docker Engine is an option of a separately locked Feature. When the Feature changes, check the fresh digest in all three locks and both version assertions in `config.test.mjs`. The kind node image follows Kubernetes. The Java builder uses Maven and the JDK major, while the runtime uses the full JDK build. Verify checksums and publisher identities separately.
+- A known Maven version bump can also change the build. An additional `UNSUPPORTED` POM row calls for inspection of configuration, coordinates and execution order. The analyzer ignores indentation and comments. The independent build and consumer checks still apply.
+
+| Static result | Next step |
+| --- | --- |
+| `CONSISTENT` | Recognized declarations agree. Verify provenance, advisories and runtime separately. |
+| `INCOMPLETE` | Coordinate missing references and repeat the comparison. |
+| `REVIEW_REQUIRED` | Review compatibility, authorization and consumers. |
+| `UNSUPPORTED` or no known change | Inspect uncovered inputs manually. An empty list gives no assurance. |
+| `ERROR` | Invalid, ambiguous or excessive input. Exit 2 and keep full validation. |
+
+Other results exit 0 and still require a human decision. The offline reader examines at most 64 known files per tree, 256 KiB each and 2 MiB total. It rejects unsafe paths, symlink changes and comparisons above 160 changed paths.
+
+For #126, add `--suggest-action actions/setup-node` to the two-ref command. This explicit option uses read-only GitHub CLI access to check the official stable release and tag commit, then prints a zero-context diff for recognized stale workflow calls only. Inspect it manually. Review the two starter templates, Node and cache policy, and independently authorize the pins in the Actions and Lane A tests. Ambiguous changes stop the proposal. Never copy a proposed SHA into an authorization list based on this check alone.
+
 ## Scheduled version proposals
 
 [Configuration](../../../.github/dependabot.yml) · Weekly at 08:00 Europe/Madrid. The limits below apply to open **version** PRs per ecosystem.
