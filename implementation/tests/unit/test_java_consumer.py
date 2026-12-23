@@ -322,6 +322,136 @@ class Database(unittest.TestCase):
             file.unlink(); file.symlink_to(root/'db/trivy.db')
             with self.assertRaises(ValueError): D.identity(root, True)
 
+class MavenBuilder(unittest.TestCase):
+    """Simulate a Docker client independently of daemon state. Never start a container."""
+
+    def setUp(self):
+        self.module = load('../implementation/tests/integration/maven-resolution.py')
+        self.cid = 'a' * 64
+        self.created = False
+        self.calls = []
+        self.failure = set()
+        self.output, self.errors = io.StringIO(), io.StringIO()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.enterContext(patch.object(tempfile, 'tempdir', temp.name))
+        self.enterContext(patch.dict(self.module.RUNNER, capacity=lambda path: None))
+        self.enterContext(patch.object(subprocess, 'check_output', side_effect=self.docker))
+        self.enterContext(patch.object(subprocess, 'run', side_effect=AssertionError('unexpected client')))
+        self.enterContext(patch.object(sys, 'argv', ['probe', '--from-builder']))
+        self.enterContext(patch.dict(os.environ, GITHUB_ACTIONS='true'))
+        self.enterContext(contextlib.redirect_stdout(self.output))
+        self.enterContext(contextlib.redirect_stderr(self.errors))
+        self.probes = self.enterContext(patch.object(self.module, 'main', return_value={'passed': 18}))
+
+    def docker(self, command, **kwargs):
+        self.assertEqual(command[0], 'docker')
+        action, *args = command[1:]
+        self.calls.append(action)
+        self.assertNotIn('--mount', args)
+        image = J.PIN['builderImage']
+        if action == 'image':
+            self.assertEqual(args, ['inspect', image])
+            if 'volume' in self.failure:
+                return '[{"Config":{"Volumes":{"/cache":{}}}}]'
+            return '[{"Config":{}}]'
+        if action == 'create':
+            self.assertIn('--pull=never', args)
+            self.assertIn(image, args)
+            self.receipt = Path(args[args.index('--cidfile') + 1])
+            self.assertIn('goldenpath.java-test=' + str(self.receipt.parent), args)
+            self.created = True
+            if 'unknown' not in self.failure:
+                self.receipt.write_text(self.cid)
+            if 'create' in self.failure:
+                raise subprocess.TimeoutExpired('PRIVATE', 60)
+            return self.cid
+        if action == 'inspect':
+            self.assertEqual(args, [self.cid])
+            owner = 'foreign' if 'foreign' in self.failure else str(self.receipt.parent)
+            return json.dumps([dict(Id=self.cid, Config=dict(Image=image, Labels={'goldenpath.java-test':owner}))])
+        if action == 'cp':
+            self.assertTrue(args[0].startswith(self.cid + ':/'))
+            dest = Path(args[1])
+            self.assertNotEqual(dest.parent, self.receipt.parent)
+            (dest/'bin').mkdir(parents=True)
+            file = dest/'bin'/('java' if dest.name == 'jdk' else 'mvn')
+            file.touch(mode=0o700)
+            if 'interrupt' in self.failure:
+                raise InterruptedError()
+            if 'copy' in self.failure and dest.name == 'maven':
+                raise subprocess.TimeoutExpired('PRIVATE', 60)
+            return ''
+        if action == 'ps':
+            return self.cid if self.created and 'late' not in self.failure else ''
+        self.assertEqual((action, args), ('rm', ['-f', self.cid]))
+        if 'remove' not in self.failure:
+            self.created = False
+        return self.cid
+
+    def rejected(self):
+        self.errors.seek(0)
+        self.errors.truncate()
+        with self.assertRaises(SystemExit) as failure:
+            self.module.cli()
+        message = str(failure.exception) + self.errors.getvalue()
+        self.assertNotIn('PRIVATE', message)
+        self.assertNotIn('cleanup', self.output.getvalue())
+        self.assertNotIn('::notice', self.output.getvalue())
+        return message
+
+    def test_implicit_volumes_rejected_before_creation(self):
+        self.failure = {'volume'}
+        self.assertIn('volumes', self.rejected())
+        self.assertEqual(self.calls, ['image'])
+
+    def test_timeout_and_interruption_retire_only_the_recorded_container(self):
+        for stage in ('create', 'copy', 'interrupt'):
+            with self.subTest(stage=stage):
+                self.failure = {stage}
+                self.assertIn('InterruptedError' if stage == 'interrupt' else 'TimeoutExpired', self.rejected())
+                self.assertFalse(self.created)
+                self.assertEqual(self.calls[-2:], ['rm', 'ps'])
+                self.assertEqual(list(self.root.iterdir()), [])
+                self.probes.assert_not_called()
+
+    def test_uncertain_or_foreign_resource_is_never_removed(self):
+        for failure in ({'create', 'unknown'}, {'create', 'unknown', 'late'}, {'foreign'}):
+            with self.subTest(failure=failure):
+                self.failure = failure
+                self.assertIn('recovery', self.rejected())
+                self.assertNotIn('rm', self.calls)
+                self.assertTrue(self.receipt.parent.exists())
+                self.probes.assert_not_called()
+
+    def test_unconfirmed_retirement_preserves_primary_error_and_minimal_receipt(self):
+        self.failure = {'copy', 'remove'}
+        message = self.rejected()
+        self.assertIn('TimeoutExpired', message)
+        self.assertIn('recovery', message)
+        self.assertEqual(self.receipt.read_text(), self.cid)
+        self.assertEqual(list(self.root.rglob('*')), [self.receipt.parent, self.receipt])
+        self.probes.assert_not_called()
+
+    def test_deletion_failure_suppresses_success_even_after_probes_pass(self):
+        with patch.object(tempfile.TemporaryDirectory, '_rmtree', side_effect=OSError('PRIVATE')):
+            self.assertIn('OSError', self.rejected())
+        self.probes.assert_called_once()
+        self.assertFalse(self.created)
+
+    def test_success_only_after_both_resources_are_retired(self):
+        def observe(line):
+            self.assertFalse(self.created)
+            self.assertEqual(list(self.root.iterdir()), [])
+            return io.StringIO.write(self.output, line)
+        with patch.object(self.output, 'write', observe):
+            self.module.cli()
+        self.assertEqual(self.calls.count('cp'), 2)
+        self.assertEqual(self.calls[-2:], ['rm', 'ps'])
+        self.assertEqual(self.output.getvalue().count('"cleanup":"complete"'), 1)
+
+
 class Ownership(unittest.TestCase):
     def test_immutable_id_owner_and_image_required(self):
         with tempfile.TemporaryDirectory() as temp:

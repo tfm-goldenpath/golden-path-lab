@@ -5,7 +5,9 @@ import http.server
 import json
 import os
 from pathlib import Path
+import re
 import runpy
+import signal
 import ssl
 import subprocess
 import sys
@@ -251,32 +253,76 @@ def main():
         require(baseline['peakByType'][kind] > 2 and final['peakByType'][kind] == 2, kind + ' parallelism')
     summary = dict(passed=len(cases), transport='ApacheTransporter', resolver='2.0.24',
                    waitsMs={case['case']: case['waitsMs'] for case in cases if case['waitsMs']},
-                   original=baseline, final=final, cleanup='complete')
+                   original=baseline, final=final)
     for case in cases:
         print(json.dumps(case, separators=(',', ':')))
-    prefix = '::notice title=Maven loopback::' if os.getenv('GITHUB_ACTIONS') == 'true' else ''
-    print(prefix + json.dumps(summary, separators=(',', ':')))
+    return summary
+
+
+def copy_tools(tools):
+    """Only the Docker client writes host files. The pinned container never starts."""
+    docker, image = RUNNER['docker'], RUNNER['PIN']['builderImage']
+    require(not json.loads(docker('image', 'inspect', image))[0]['Config'].get('Volumes'),
+            'unexpected builder volumes')
+    owner = Path(tempfile.mkdtemp(prefix='maven-owner-')).resolve()
+    receipt = owner / 'java-test-container.id'
+    cid = None
+    try:
+        cid = docker('create', '--pull=never', '--network=none', '--platform=linux/amd64',
+                     '--cidfile', str(receipt), '--label', 'goldenpath.java-test=' + str(owner),
+                     '--entrypoint', '/bin/false', image)
+        require(re.fullmatch('[a-f0-9]{64}', cid) and not receipt.is_symlink()
+                and receipt.read_text().strip() == cid, 'builder receipt')
+        info, = json.loads(docker('inspect', cid))
+        require(info['Id'] == cid and info['Config']['Image'] == image
+                and info['Config']['Labels'].get('goldenpath.java-test') == str(owner), 'builder identity')
+        docker('cp', cid + ':/opt/java/openjdk', str(tools / 'jdk'))
+        docker('cp', cid + ':/usr/share/maven', str(tools / 'maven'))
+    finally:
+        try:
+            RUNNER['cleanup'](owner, cid)
+            # An interrupted create can finish after a label lookup returned empty.
+            if (cid is None and not receipt.exists()
+                    and isinstance(sys.exception(), (subprocess.TimeoutExpired, InterruptedError))):
+                raise ValueError('Unconfirmed builder creation')
+            receipt.unlink(missing_ok=True)
+            owner.rmdir()
+        except Exception:
+            print('Builder recovery required in temporary directory ' + owner.name, file=sys.stderr)
+            raise
 
 
 def from_builder():
     """Reuse the pinned image already pulled for the real service, without another download."""
     with tempfile.TemporaryDirectory(prefix='maven-tools-') as tools:
         RUNNER['capacity'](Path(tools))
-        subprocess.run(['docker', 'run', '--rm', '--pull=never', '--network=none', '--platform=linux/amd64',
-                        '--cap-drop=ALL', '--security-opt=no-new-privileges', '--read-only',
-                        '--user', f'{os.getuid()}:{os.getgid()}', '--pids-limit=32', '--memory=512m',
-                        '--mount', f'type=bind,src={tools},dst=/export', '--entrypoint', 'sh',
-                        RUNNER['PIN']['builderImage'], '-ec',
-                        'cp -R "$JAVA_HOME" /export/jdk && cp -R "$MAVEN_HOME" /export/maven'],
-                       check=True, timeout=90)
+        copy_tools(Path(tools))
+        require(os.access(tools + '/jdk/bin/java', os.X_OK)
+                and os.access(tools + '/maven/bin/mvn', os.X_OK), 'missing builder tools')
         os.environ['JAVA_HOME'] = tools + '/jdk'
         os.environ['PATH'] = tools + '/maven/bin:' + tools + '/jdk/bin:' + os.environ['PATH']
-        main()
+        return main()
+
+
+def cli():
+    try:
+        require(sys.argv[1:] in ([], ['--from-builder']), 'unexpected arguments')
+        summary = from_builder() if sys.argv[1:] else main()
+    except Exception as error:
+        # Preserve both failure classes without exposing Docker output or private paths.
+        failures = []
+        while error is not None:
+            failures.append(type(error).__name__)
+            error = error.__context__
+        raise SystemExit('Maven loopback environment failure: ' + ' then '.join(reversed(failures))) from None
+    prefix = '::notice title=Maven loopback::' if os.getenv('GITHUB_ACTIONS') == 'true' else ''
+    print(prefix + json.dumps(dict(summary, cleanup='complete'), separators=(',', ':')))
 
 
 if __name__ == '__main__':
-    try:
-        require(sys.argv[1:] in ([], ['--from-builder']), 'unexpected arguments')
-        from_builder() if sys.argv[1:] else main()
-    except (OSError, subprocess.SubprocessError, StopIteration) as error:
-        raise SystemExit('Maven loopback environment failure: ' + type(error).__name__) from None
+    def interrupted(signum, frame):
+        raise InterruptedError()
+
+    signal.signal(signal.SIGTERM, interrupted)
+    signal.signal(signal.SIGINT, interrupted)
+    cli()
