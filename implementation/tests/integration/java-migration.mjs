@@ -34,7 +34,7 @@ function matrix(work) {
   git(work,'clone','--quiet','--shared','--no-checkout','--no-tags',source,checkout);
   git(checkout,'remote','set-url','origin',ENGINE_REPOSITORY);
   const deliver=join(checkout,'bin/deliver');
-  const pom=join(consumer,'service/pom.xml');
+  const maintenance=join(source,'implementation/scripts/dependencies/maintenance.py');
   const config=join(consumer,'golden-path.json');
   const marker=join(work,'unexpected-execution');
   for(const tool of ['mvn','java','javac','docker']) {
@@ -56,19 +56,19 @@ function matrix(work) {
   assert.equal(original.engine.commit,previous);
   let sources,initial;
   const cases=[];
-  for(const [name,engine,version] of [
-    ['historical',previous,previous],['pom-only',previous,current],['engine-only',current,previous],
-    ['coordinated',current,current],['rollback',previous,previous],
+  for(const [name,engine,pom,dockerfile] of [
+    ['historical',previous,previous,previous],
+    ['pom-only',previous,current,previous],['old-pom',current,previous,current],
+    ['dockerfile-only',previous,previous,current],['old-dockerfile',current,current,previous],
+    ['coordinated',current,current,current],['rollback',previous,previous,previous],
   ]) {
     stage=name;
     select(engine);
-    const starter=join(checkout,'templates/java-http');
     const proposal={...original,engine:{...original.engine,commit:engine}};
     fs.writeFileSync(config,JSON.stringify(proposal,null,2)+'\n');
-    for(const file of ['service/Dockerfile','service/.dockerignore']) {
-      fs.copyFileSync(join(starter,file),join(consumer,file));
+    for(const [file,revision] of [['Dockerfile',dockerfile],['.dockerignore',engine],['pom.xml',pom]]) {
+      fs.writeFileSync(join(consumer,'service',file),gitBytes(checkout,'show',revision+':templates/java-http/service/'+file));
     }
-    fs.writeFileSync(pom,gitBytes(checkout,'show',version+':templates/java-http/service/pom.xml'));
     git(consumer,'add','.');
     git(consumer,'-c','user.name=Migration fixture','-c','user.email=fixture@example.invalid',
       '-c','commit.gpgSign=false','commit','--quiet','-m',name);
@@ -77,11 +77,28 @@ function matrix(work) {
     assert.equal(tree,sources);
     if(name==='historical') initial=git(consumer,'rev-parse','HEAD^{tree}');
     if(name==='rollback') assert.equal(git(consumer,'rev-parse','HEAD^{tree}'),initial);
-    if(engine!==version) {
+    // Inventory compares to the target, even when the pinned historical engine
+    // still accepts its own template. It must not rewrite the consumer.
+    const stale=[];
+    if(engine!==current) stale.push('golden-path.json');
+    if(dockerfile!==current) stale.push('service/Dockerfile');
+    if(pom!==current) stale.push('service/pom.xml');
+    const scan=spawnSync('python3',['-B','-E','-S',maintenance,'inventory','--consumer',consumer],options);
+    assert.equal(scan.stderr,'');
+    assert.equal(scan.status,stale.length?1:0);
+    const report=JSON.parse(scan.stdout).consumer;
+    assert.equal(report.status,stale.length?'stale':'compatible');
+    assert.deepEqual(report.paths,stale);
+    const mixed=engine!==pom || engine!==dockerfile;
+    if(mixed) {
       const result=spawnSync('bash',[deliver,'check','--consumer',consumer],options);
       assert.equal(result.status,1);
-      assert.match(result.stderr,/^Consumer configuration: Unsupported build context pom\.xml/);
-      if(engine===current) assert.match(result.stderr,/service\/pom\.xml.*engine\.commit/);
+      if(engine!==dockerfile) {
+        assert.match(result.stderr,/^Consumer configuration: Unsupported build context Dockerfile/);
+      } else {
+        assert.match(result.stderr,/^Consumer configuration: Unsupported build context pom\.xml/);
+        if(engine===current) assert.match(result.stderr,/service\/pom\.xml.*engine\.commit/);
+      }
       assert.equal(result.stdout,'');
     } else {
       // Quality captures the committed contract even when coverage is disabled.
@@ -100,7 +117,8 @@ function matrix(work) {
     }
     assert.equal(fs.existsSync(marker),false);
     assert.equal(git(consumer,'status','--porcelain'),'');
-    cases.push([name,engine===version?'compatible':'rejected']);
+    // Keep the pinned engine's verdict separate from target compatibility.
+    cases.push([name,mixed?'rejected':'compatible',report.status]);
   }
   return {previous,current,cases,quality:'NOT_EXECUTED'};
 }
@@ -110,7 +128,7 @@ let result;
 try {
   result=matrix(work);
 } catch {
-  console.error('::error title=Java migration::Failed at '+stage+'. Check the full history and the coordinated POM and engine pins.');
+  console.error('::error title=Java migration::Failed at '+stage+'. Check the full history, inventory, POM, Dockerfile and engine pin.');
   process.exitCode=1;
 } finally {
   fs.rmSync(work,{recursive:true});

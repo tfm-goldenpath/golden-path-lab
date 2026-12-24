@@ -160,9 +160,12 @@ checks pinned SHA-256 hashes of the official `.deb` files before installation
 and verifies installed versions. Only transient download failures allow a
 second attempt with a fresh cache. Signature and hash failures stop the build.
 
-The Surefire update from 3.6.1 to 3.7.0 changes the reviewed POM. Consumers
-can keep the previous engine and POM together. With either mixed pair,
-`check` rejects the POM before running consumer code.
+[USN-9923-1](https://ubuntu.com/security/notices/USN-9923-1) replaces
+`2.39-0ubuntu8.13` for the Java runtime only. The builder is unchanged.
+Move both amd64 binaries and the architecture-independent locales together.
+The signed snapshot supplies the index and the Ubuntu archive supplies the bytes.
+An existing checkout needs a manual migration. Mixing engines and Dockerfiles
+fails `check` before consumer code runs, as does mixing Surefire 3.6.1 and 3.7.0 POMs.
 
 1. Record the current consumer commit and engine SHA. Compare
    `templates/java-http/` at the old and new reviewed engine revisions.
@@ -172,13 +175,18 @@ can keep the previous engine and POM together. With either mixed pair,
    `golden-path.json` to the new full SHA and match `service/pom.xml`,
    `service/Dockerfile` and `service/.dockerignore` byte for byte to the new
    template. Review any changes to `.github/workflows/ci.yml` alongside them.
-   If customizations conflict, keep the old pair until you resolve them.
-3. Use a clean engine checkout at the new SHA. Run `check` and the development
-   delivery above against the committed consumer. Repeat `quality` if enabled.
+   Stop delivery on conflicts.
+3. Before and after migration, compare with the clean target engine using
+   `python3 -B "$ENGINE/implementation/scripts/dependencies/maintenance.py" inventory --consumer "$CONSUMER"`.
+   Exit 1 lists stale paths. Require exit 0 and `compatible` before running
+   `check` and the development delivery above. Repeat `quality` if enabled.
+   File alignment alone cannot authenticate packages. Check installed versions
+   against the SBOM for the deployed digest and review the OS scan.
 
-**Rollback.** Revert the dedicated migration commit in the consumer, including
-the pin, POM and any other contract changes together. Switch `ENGINE` back to
-the recorded SHA and repeat the same checks. Keep unrelated service changes.
+**Recovery.** On failure, isolate the affected service. Restore the engine pin
+and fixed files together from an approved, verified safe revision, preserving
+unrelated changes. Revert the migration commit only if its parent is still safe.
+Repeat the checks at the restored SHA. Never redeploy the vulnerable revision.
 
 ## Optional Java test and coverage gate
 

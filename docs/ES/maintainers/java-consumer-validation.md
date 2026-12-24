@@ -6,7 +6,7 @@ El POM revisado usa [Surefire 3.7.0](https://github.com/apache/maven-surefire/re
 
 Solo la puerta de calidad deriva un POM tras validar el original byte a byte. Añade JaCoCo 0.8.16 y permite clasificar aserciones JUnit mediante el XML. Un proceso Maven fallido conserva la clasificación de error.
 
-Con el historial Git completo, ejecute `node implementation/tests/integration/java-migration.mjs` para comparar la revisión actual con `7516ad359732`. Las dos parejas compatibles deben conservar las fuentes personalizadas y dejar la calidad sin ejecutar por defecto. Ambas combinaciones mixtas deben fallar antes de ejecutar herramientas. La reversión debe restaurar el árbol del consumidor. En la entrega real, exija además `consumerCheck=PASS` y el commit comprobado del consumidor en las observaciones Java.
+Con el historial Git completo, ejecute `node implementation/tests/integration/java-migration.mjs` para comparar la revisión actual con `7516ad359732`. El consumidor histórico y el actualizado deben conservar las fuentes y recursos personalizados con la calidad desactivada. Cada mezcla de POM o Dockerfile debe fallar en ambos sentidos antes de ejecutar herramientas. El inventario frente al motor de destino debe señalar exactamente los archivos desactualizados, incluso tras restaurar el árbol original en la reversión de prueba. Esta prueba sin red no instala paquetes antiguos. En la entrega real, exija además `consumerCheck=PASS` y el commit comprobado del consumidor en las observaciones Java.
 
 ## Verificación de los casos de calidad Java
 
