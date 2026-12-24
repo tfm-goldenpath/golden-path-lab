@@ -1,5 +1,6 @@
 """Read bounded public metadata. Only signed package indexes may supply candidate versions."""
 import hashlib
+from http.client import HTTPException
 import json
 import os
 import re
@@ -20,13 +21,25 @@ def get(url):
     """Fixed public vendor and repository APIs only."""
     try:
         with build_opener(NoRedirect).open(url, timeout=25) as response:
+            headers = response.headers
+            lengths = headers.get_all('Content-Length', [])
+            encodings = headers.get_all('Transfer-Encoding', [])
+            if (response.status != 200 or 'Content-Range' in headers or headers.defects
+                    or len(lengths) > 1 or len(encodings) > 1
+                    or (encodings and (lengths or encodings[0].lower() != 'chunked'))):
+                raise HTTPException('unexpected metadata framing')
             data = response.read(16 * 1024**2 + 1)
             if len(data) > 16 * 1024**2:
                 raise ValueError('metadata too large')
+            # A bounded HTTPResponse.read can return a short body without raising IncompleteRead.
+            if lengths:
+                declared = lengths[0].strip(' \t')
+                if not re.fullmatch('[0-9]+', declared) or (declared.lstrip('0') or '0') != str(len(data)):
+                    raise HTTPException('invalid metadata length')
             return data
     except HTTPError as exc:
         raise ValueError(f'metadata HTTP {exc.code}') from None
-    except (URLError, OSError):
+    except (URLError, OSError, HTTPException):
         raise ValueError('metadata transport error') from None
 
 

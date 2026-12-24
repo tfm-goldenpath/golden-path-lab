@@ -14,7 +14,7 @@ import automation as auto
 from maintenance import ROOT, inventory
 from proposal import APK_SOURCE
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_dependency_fixtures import SNAPSHOT_FORMAT, advance, next_ubuntu_snapshot
+from test_dependency_fixtures import SNAPSHOT_FORMAT, advance, next_ubuntu_snapshot, response
 sys.path.pop(0)
 
 
@@ -258,6 +258,23 @@ class Automation(unittest.TestCase):
                     proposal = json.loads(out.getvalue())['proposals']['busybox']
                     self.assertEqual(proposal['action'], 'blocked' if code else 'create')
                     self.assertEqual('patch' in proposal, code == 0)
+
+    def test_interrupted_second_page_never_produces_a_patch(self):
+        first = json.dumps([dict(number=n, head=dict(ref=f'other/{n}')) for n in range(1, 101)]).encode()
+        for header, body in [('Content-Length: 192', b'[]'), ('Transfer-Encoding: chunked', b'2\r\n[]\r\n')]:
+            with self.subTest(header=header), patch.object(auto, 'scan', return_value=observations()), \
+                    patch('sources.build_opener') as opener, patch.dict(os.environ, GITHUB_ACTIONS='false'), \
+                    patch.object(sys, 'argv', ['automation.py', '--diff']), \
+                    patch('sys.stdout', new_callable=io.StringIO) as out, \
+                    patch('sys.stderr', new_callable=io.StringIO) as err:
+                request = opener.return_value.open
+                request.side_effect = [response(first), response(body, header, 'X-Private: SECRET')]
+                self.assertEqual(auto.main(), 2)
+                self.assertEqual(request.call_count, 2)
+                self.assertTrue(request.call_args.args[0].endswith('&page=2'))
+                self.assertEqual(out.getvalue(), '')
+                self.assertEqual(json.loads(err.getvalue()), dict(
+                    status='incomplete', phase='proposal', reason='metadata transport error'))
 
     def test_scheduled_and_on_demand_job_has_no_mutation_capabilities(self):
         path = ROOT / '.github/workflows/dependency-maintenance.yml'

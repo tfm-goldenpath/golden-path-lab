@@ -1,5 +1,6 @@
 """Synthetic remote metadata. No registry or vendor access during unit tests."""
 import hashlib
+from http.client import HTTPException
 import json
 from pathlib import Path
 import sys
@@ -8,6 +9,9 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts/dependencies'))
 import sources
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_dependency_fixtures import response
+sys.path.pop(0)
 
 
 def noble_page(total, offset=0):
@@ -29,6 +33,61 @@ def feed(kind, families, *pages):
 
 
 class TestSources(unittest.TestCase):
+    def test_bounded_metadata_reads_require_complete_framing(self):
+        limit = 16 * 1024**2
+        for label, reply, expected in (
+                ('length', response(b'[]', 'Content-Length: 2'), b'[]'),
+                ('padded', response(b'[]', 'Content-Length: 002 '), b'[]'),
+                ('close', response(b'[]'), b'[]'),
+                ('chunked', response(b'2\r\n[]\r\n0\r\n\r\n', 'Transfer-Encoding: chunked'), b'[]'),
+                ('short', response(b'[]', 'Content-Length: 192'), None),
+                ('unfinished', response(b'2\r\n[]\r\n', 'Transfer-Encoding: chunked'), None),
+                ('partial', response(b'[]', status=206), None),
+                ('range', response(b'[]', 'Content-Range: bytes 0-1/192'), None),
+                ('duplicate', response(b'[]', 'Content-Length: 2', 'Content-Length: 192'), None),
+                ('combined', response(b'[]', 'Content-Length: 2, 192'), None),
+                ('negative', response(b'[]', 'Content-Length: -1'), None),
+                ('signed', response(b'[]', 'Content-Length: +2'), None),
+                ('empty', response(b'[]', 'Content-Length:'), None),
+                ('malformed', response(b'[]', 'Content-Length : 192'), None),
+                ('unsupported', response(b'[]', 'Transfer-Encoding: gzip'), None),
+                ('repeated', response(b'2\r\n[]\r\n0\r\n\r\n', 'Transfer-Encoding: chunked',
+                                      'Transfer-Encoding: chunked'), None),
+                ('huge', response(b'[]', 'Content-Length: ' + '9' * 5000), None),
+                ('ambiguous', response(b'2\r\n[]\r\n0\r\n\r\n', 'Transfer-Encoding: chunked',
+                                       'Content-Length: 2'), None)):
+            with self.subTest(case=label), patch.object(sources, 'build_opener') as opener:
+                opener.return_value.open.return_value = reply
+                if expected is None:
+                    with self.assertRaisesRegex(ValueError, '^metadata transport error$'):
+                        sources.get('https://example.invalid/?token=PRIVATE')
+                else:
+                    self.assertEqual(sources.get('https://example.invalid/'), expected)
+                self.assertTrue(reply.closed)
+
+        for size in (limit, limit + 1):
+            body = b'x' * size
+            reply = response(body)
+            with self.subTest(size=size), patch.object(sources, 'build_opener') as opener, \
+                    patch.object(reply, 'read', wraps=reply.read) as read:
+                opener.return_value.open.return_value = reply
+                if size == limit:
+                    self.assertEqual(sources.get('https://example.invalid/'), body)
+                else:
+                    with self.assertRaisesRegex(ValueError, '^metadata too large$'):
+                        sources.get('https://example.invalid/')
+                read.assert_called_once_with(limit + 1)
+
+    def test_transport_errors_and_http_statuses_do_not_expose_private_fields(self):
+        url = 'https://example.invalid/?token=PRIVATE'
+        for error, reason in ((HTTPException('PRIVATE'), 'metadata transport error'),
+                              (sources.HTTPError(url, 403, 'PRIVATE', {}, None), 'metadata HTTP 403'),
+                              (sources.HTTPError(url, 429, 'PRIVATE', {}, None), 'metadata HTTP 429')):
+            with self.subTest(reason=reason), patch.object(sources, 'build_opener') as opener, \
+                    self.assertRaisesRegex(ValueError, f'^{reason}$'):
+                opener.return_value.open.side_effect = error
+                sources.get(url)
+
     def test_denied_redirect_never_discloses_signed_urls(self):
         url = 'https://ubuntu.com/security/notices.json'
         denied = sources.HTTPError(url, 307, '', {'Location': 'https://example.org/private?token=SECRET'}, None)
