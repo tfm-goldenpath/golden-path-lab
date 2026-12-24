@@ -166,13 +166,17 @@ def plan_many(changes, files, existing, *, trusted_bot_id=None, published=None):
             or not isinstance(published, dict) or (branch, number, sha) not in published):
         return dict(result, action='blocked', reason='unverified-owner-or-head')
     prior = published[branch, number, sha]
-    if (not isinstance(prior, dict) or not isinstance(prior.get('body'), str)
+    if (not isinstance(prior, dict)
+            or not all(isinstance(prior.get(k), str) and prior[k] for k in ('title', 'body'))
             or not all(isinstance(prior.get(k), str) and re.fullmatch('[a-f0-9]{64}', prior[k])
                        for k in ('fingerprint', 'contentDigest'))
             or prior['contentDigest'][:40] != sha):
         return dict(result, action='blocked', reason='invalid-publication-record')
     if prior.get('families') != families:
         return dict(result, action='blocked', reason='changed-proposal-scope')
+    # Text can veto reuse after the identity checks. An edit need not move the Git head.
+    if pull.get('title') != prior['title'] or pull.get('body') != prior['body']:
+        return dict(result, action='blocked', reason='changed-pr-text')
     if prior['fingerprint'] == digest:
         return dict(result, action='unchanged', number=number, expectedHead=sha,
                     body=prior['body'], contentDigest=prior['contentDigest'])
@@ -225,6 +229,6 @@ class Simulation:
         self.pulls = [p for p in self.pulls if p['number'] != number] + [pull]
         self._published.pop((branch, number, proposal['expectedHead']), None)
         self._published[branch, number, sha] = dict(
-            fingerprint=proposal['fingerprint'], body=proposal['body'], contentDigest=proposal['contentDigest'],
-            families=proposal['families'].copy())
+            fingerprint=proposal['fingerprint'], contentDigest=proposal['contentDigest'],
+            title=proposal['title'], body=proposal['body'], families=proposal['families'].copy())
         return dict(proposal, number=number)
