@@ -75,9 +75,10 @@ The [23 December source][scg-spec] declares `@google-cloud/spannercg` 0.1.19
 
 ### Decision and possible follow-up
 
-A [local SQLite index][scg-local] leaves a database and WAL. Disposable scratch
-with `--no-local-state` still needs a remote backend. Even with
-[source storage off][scg-config], [paths, hashes, signatures and comments][scg-schema]
+A [local SQLite index][scg-local] persists a database and uses WAL. Disposable
+scratch with [`--no-local-state`][scg-writer] still needs Spanner (Cloud or
+Omni, including local Omni). Even with [source storage off][scg-config],
+[paths, hashes, signatures and docstrings][scg-schema]
 can persist. [Cloud Spanner][scg-cloud] needs project approval, ADC, IAM,
 catalog and repository databases. Price compute (including idle), storage,
 transfer and sync by region before considering its 1–3 node Enterprise setup.
@@ -106,6 +107,7 @@ reproducible net savings and enough uses before expiry to amortize each rebuild
 [scg-cli]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/bin/codegraph.ts#L1455-L1466
 [scg-mcp]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/mcp/tools.ts#L870-L901
 [scg-local]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/bin/codegraph.ts#L1519-L1532
+[scg-writer]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/bin/codegraph.ts#L1489-L1494
 [scg-cloud]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/README.md#L191-L210
 [scg-omni]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/README.md#L397-L435
 [scg-schema]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/db/schema.spanner.sql#L35-L84

@@ -79,10 +79,11 @@ paquete publicado.
 
 ### Decisión y posible seguimiento
 
-El [índice SQLite local][scg-local] deja una base y su WAL. El espacio temporal
-de `--no-local-state` requiere un servicio remoto. Aun con el
+El [índice SQLite local][scg-local] conserva una base y usa WAL. El espacio temporal
+de [`--no-local-state`][scg-writer] requiere Spanner (Cloud u Omni, incluso
+Omni local). Aun con el
 [almacenamiento de código desactivado][scg-config], pueden persistir
-[rutas, hashes, firmas y comentarios][scg-schema]. [Cloud Spanner][scg-cloud]
+[rutas, hashes, firmas y cadenas de documentación][scg-schema]. [Cloud Spanner][scg-cloud]
 exige aprobación del proyecto, ADC, IAM, catálogo y bases por repositorio.
 Cotizar por región cómputo incluso inactivo, almacenamiento, transferencia y
 sincronización para su configuración Enterprise de 1–3 nodos.
@@ -114,6 +115,7 @@ sincronización y operación).
 [scg-cli]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/bin/codegraph.ts#L1455-L1466
 [scg-mcp]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/mcp/tools.ts#L870-L901
 [scg-local]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/bin/codegraph.ts#L1519-L1532
+[scg-writer]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/bin/codegraph.ts#L1489-L1494
 [scg-cloud]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/README.md#L191-L210
 [scg-omni]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/README.md#L397-L435
 [scg-schema]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/db/schema.spanner.sql#L35-L84
