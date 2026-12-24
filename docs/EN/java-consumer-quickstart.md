@@ -149,7 +149,7 @@ three Ubuntu `noble-security/main` transactions in order.
 | Family | Snapshot (UTC) | Packages | Installed version |
 | --- | --- | --- | --- |
 | apt | `20261109T000000Z` | `apt`, `libapt-pkg6.0t64` | `2.8.4ubuntu0.1` |
-| glibc | `20261210T150000Z` | `libc-bin`, `libc6`, `locales` | `2.39-0ubuntu8.13` |
+| glibc | `20261224T232803Z` | `libc-bin`, `libc6`, `locales` | `2.39-0ubuntu8.14` |
 | shadow | `20261217T100000Z` | `login`, `passwd` | `1:4.13+dfsg1-4ubuntu3.4` |
 
 The apt update addresses [CVE-2026-109518](https://ubuntu.com/security/CVE-2026-109518).
