@@ -5,6 +5,7 @@ from http.client import HTTPException
 import json
 import os
 import re
+import resource
 import signal
 import subprocess
 import tempfile
@@ -104,10 +105,13 @@ def manifest(pin):
 # inventory entries need a separate coverage decision before classification.
 SECDB_ORIGINS = frozenset({'busybox', 'openssl'})
 NOBLE_ORIGINS = frozenset({'apt', 'glibc', 'shadow'})
+NOBLE_URL = 'https://ubuntu.com/security/notices.json'
 NOBLE_PAGE = 20
 NOBLE_MAX_PAGES = 256
 NOBLE_MAX_BYTES = 128 * 1024**2
-NOBLE_SECONDS = 360
+# The hosted simulation took 315 s. Keep headroom within the 20-minute job.
+NOBLE_SECONDS = 480
+NOBLE_ADDRESS_SPACE = 512 * 1024**2
 NOBLE_MAX_FIXES = 256
 DEB_VERSION = r'(?:[0-9]+:)?[0-9][0-9a-zA-Z.+~-]{0,127}'
 
@@ -137,8 +141,8 @@ def _package_name(name):
 
 
 @contextmanager
-def _history_timeout():
-    """Bound even DNS and trickling responses in the single-threaded Linux CLI."""
+def _history_limits():
+    """Bound DNS, trickling responses and JSON expansion in the single-threaded Linux CLI."""
     class Deadline(Exception):
         pass
 
@@ -147,15 +151,23 @@ def _history_timeout():
 
     if signal.getitimer(signal.ITIMER_REAL)[0]:
         raise ValueError('Ubuntu notices timer unavailable')
+    soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+    limit = NOBLE_ADDRESS_SPACE if soft == resource.RLIM_INFINITY else min(soft, NOBLE_ADDRESS_SPACE)
     previous = signal.signal(signal.SIGALRM, expired)
     try:
+        if limit != soft:
+            resource.setrlimit(resource.RLIMIT_AS, (limit, hard))
         signal.setitimer(signal.ITIMER_REAL, NOBLE_SECONDS)
-        yield
+        yield limit
     except Deadline:
         raise ValueError('Ubuntu notices time limit') from None
+    except MemoryError:
+        raise ValueError('Ubuntu notices memory limit') from None
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
+        if limit != soft:
+            resource.setrlimit(resource.RLIMIT_AS, (soft, hard))
 
 
 def _noble_row(notice, origins):
@@ -200,7 +212,7 @@ def _noble_history(origins):
         if remaining <= 0:
             raise ValueError('Ubuntu notices byte limit')
         # Explicit and default newest order use different cache keys for the final check.
-        url = f'https://ubuntu.com/security/notices.json?release=noble&limit={NOBLE_PAGE}&offset={offset}'
+        url = f'{NOBLE_URL}?release=noble&limit={NOBLE_PAGE}&offset={offset}'
         data = get(url if revisit else url + '&order=newest', limit=min(MAX_RESPONSE, remaining))
         requests += 1
         size += len(data)
@@ -221,7 +233,7 @@ def _noble_history(origins):
     result, seen = {}, set()
     counts = dict.fromkeys(origins, 0)
     older = dict.fromkeys(origins, 0)
-    with _history_timeout():
+    with _history_limits() as address_space:
         total, first = read(0)
         rows = first
         while True:
@@ -253,6 +265,7 @@ def _noble_history(origins):
     if elapsed >= NOBLE_SECONDS:
         raise ValueError('Ubuntu notices time limit')
     return result, dict(total=total, pages=pages, requests=requests, bytes=size, largestPageBytes=largest,
+                        addressSpaceBytes=address_space, processPeakKiB=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
                         elapsedMs=round(elapsed * 1000), matches=counts, beyond100=older)
 
 
@@ -286,13 +299,21 @@ def _alpine_advisories(families):
     return result
 
 
-def advisories(ecosystem, families):
+def advisories(ecosystem, families, *, coverage=None):
     """Return a vendor index only after the entire bounded scan succeeds."""
     if ecosystem == 'apk':
         return _alpine_advisories(families)
     if ecosystem != 'deb':
         raise ValueError('unknown ecosystem')
-    return _noble_history(set(families))[0]
+    fixes, metrics = _noble_history(set(families))
+    if coverage is not None:
+        coverage['deb'] = dict(source=NOBLE_URL, release='noble', scope='public-source-USN',
+                               status='complete', transactional=False, distinctFixes=len(fixes), **metrics,
+                               limits=dict(pageSize=NOBLE_PAGE, pages=NOBLE_MAX_PAGES,
+                                           requests=NOBLE_MAX_PAGES + 1, bytes=NOBLE_MAX_BYTES,
+                                           responseBytes=MAX_RESPONSE, seconds=NOBLE_SECONDS,
+                                           distinctFixes=NOBLE_MAX_FIXES))
+    return fixes
 
 
 def _later(ecosystem, version, baseline):

@@ -14,12 +14,77 @@ sys.path.insert(0, str(SCRIPTS))
 import maintenance
 import sources
 from inventory import inventory
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_dependency_fixtures import noble_reads
+sys.path.pop(0)
 
 
 class Maintenance(unittest.TestCase):
     def test_inventory_read_only(self):
         output = subprocess.check_output([sys.executable, '-B', str(SCRIPTS/'maintenance.py'), 'inventory'])
         self.assertEqual(json.loads(output)['inventory'], inventory(ROOT))
+
+    def test_simulate_attributes_historical_fixes_without_choosing_the_candidate(self):
+        from datetime import datetime, timezone
+        inv = inventory(ROOT)
+        # Synthetic prior pin and signed result model the #147 version transition.
+        glibc = inv['families']['glibc']
+        glibc.update(version='2.39-0ubuntu8.13', snapshot='20261210T150000Z',
+                     hashes={name: str(i) * 64 for i, name in enumerate(glibc['packages'])})
+        signed = dict(glibc, version='2.39-0ubuntu8.14', available=True, snapshot='20261224T232803Z',
+                      hashes={name: str(i) * 64 for i, name in enumerate(glibc['packages'], 4)})
+
+        def usn(code, revision):
+            return dict(id=code, release_packages={'noble': [
+                dict(name='glibc', is_source=True, version=f'2.39-0ubuntu8.{revision}')]})
+
+        old = usn('USN-8910-1', 9)
+        at_pin = usn('USN-9000-1', 13)
+        fix = usn('USN-9923-1', 14)
+        late = usn('USN-9700-2', 14)
+        future = usn('USN-9900-1', 15)
+        for extra, code in (([], 0), ([late], 0), ([future, late], 1)):
+            reads = noble_reads(old, at_pin, fix, *extra)
+            with self.subTest(extra=extra), patch.object(maintenance, 'manifest', return_value='ok'), \
+                    patch.object(maintenance, 'inventory', return_value=inv), patch.object(maintenance, 'datetime') as dt, \
+                    patch.object(maintenance, 'discover', return_value={'glibc': signed}), \
+                    patch.object(sources, 'get', side_effect=reads), patch.dict(os.environ, GITHUB_ACTIONS='true'), \
+                    patch.object(sys, 'argv', ['maintenance.py', 'simulate', '--family', 'glibc']), \
+                    patch('sys.stdout', new_callable=io.StringIO) as out:
+                dt.now.return_value = datetime(2026, 12, 24, 23, 28, 3, tzinfo=timezone.utc)
+                self.assertEqual(maintenance.main(), code)
+            raw, annotation = out.getvalue().splitlines()
+            report = json.loads(raw)
+            entry = report['families']['glibc']
+            self.assertEqual(entry['classification'], 'security')
+            self.assertEqual(entry['candidate'], {k: v for k, v in signed.items() if k != 'available'})
+            self.assertEqual({a['id'] for a in entry['advisories']},
+                             {'USN-9923-1', 'USN-9700-2'} if extra else {'USN-9923-1'})
+            self.assertEqual([a['id'] for a in entry['pendingAdvisories']], ['USN-9900-1'] if code else [])
+            self.assertEqual(report['advisoryCoverage']['deb']['atOrBeforePin'], {'glibc': 2})
+            self.assertIn(f"glibc={3 + len(extra)}/{3 + len(extra)}", annotation)
+            self.assertNotIn('UNTRUSTED_NOTICE_TEXT', out.getvalue())
+
+    def test_unavailable_history_blocks_simulate_but_verify_uses_only_signed_inputs(self):
+        from datetime import datetime, timezone
+        inv = inventory(ROOT)
+        pin = inv['families']['shadow']
+        pin['snapshot'] = '20261217T100000Z'
+        with patch.object(maintenance, 'manifest', return_value='ok'), \
+                patch.object(maintenance, 'inventory', return_value=inv), patch.object(maintenance, 'datetime') as dt, \
+                patch.object(maintenance, 'discover', return_value={'shadow': dict(pin, available=True)}), \
+                patch.object(sources, 'get', side_effect=ValueError('metadata HTTP 503')) as get, \
+                patch.object(sys, 'argv', ['maintenance.py', 'verify', '--family', 'shadow']), \
+                patch('sys.stdout', new_callable=io.StringIO) as out, patch('sys.stderr', new_callable=io.StringIO) as err:
+            dt.now.return_value = datetime(2026, 12, 24, tzinfo=timezone.utc)
+            self.assertEqual(maintenance.main(), 0)
+            get.assert_not_called()
+            self.assertNotIn('advisoryCoverage', json.loads(out.getvalue()))
+            sys.argv[1] = 'simulate'
+            self.assertEqual(maintenance.main(), 2)
+            self.assertEqual(json.loads(err.getvalue()), dict(status='incomplete', phase='discovery',
+                                                             reason='metadata HTTP 503'))
+            get.assert_called_once()
 
     def test_dry_run_and_strict_validation_differ_on_retirement(self):
         inv = inventory(ROOT)

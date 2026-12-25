@@ -359,6 +359,25 @@ class TestSources(unittest.TestCase):
         self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
         self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0, 0))
 
+    def test_history_bounds_address_space_without_raising_a_tighter_limit(self):
+        import resource
+
+        before = resource.getrlimit(resource.RLIMIT_AS)
+        def exhausted(*args, **kwargs):
+            soft, hard = resource.getrlimit(resource.RLIMIT_AS)
+            self.assertTrue(0 < soft <= 512 * 1024**2)
+            self.assertEqual(hard, before[1])
+            raise MemoryError
+
+        with patch.object(sources, 'get', side_effect=exhausted):
+            with self.assertRaisesRegex(ValueError, 'memory limit'):
+                sources.advisories('deb', ['apt'])
+        self.assertEqual(resource.getrlimit(resource.RLIMIT_AS), before)
+        with patch.object(resource, 'getrlimit', return_value=(128 * 1024**2, resource.RLIM_INFINITY)), \
+                patch.object(resource, 'setrlimit') as adjust:
+            feed('deb', ['apt'], noble_page(1))
+            adjust.assert_not_called()
+
     def test_ambiguous_json_or_unrecognized_applicable_notice_is_incomplete(self):
         valid = json.dumps(noble_page(1)).encode()
         for raw in (valid.replace(b'"is_source": true', b'"is_source": false, "is_source": true'),

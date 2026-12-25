@@ -14,7 +14,7 @@ import automation as auto
 from maintenance import ROOT, inventory
 from proposal import APK_SOURCE
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_dependency_fixtures import SNAPSHOT_FORMAT, advance, next_ubuntu_snapshot, response
+from test_dependency_fixtures import SNAPSHOT_FORMAT, advance, next_ubuntu_snapshot, noble_reads, response
 sys.path.pop(0)
 
 
@@ -70,6 +70,38 @@ class Automation(unittest.TestCase):
                 self._check_patch(original['families'], selected)
                 self.assertEqual(inventory(ROOT), original)
 
+    def test_late_history_failure_discards_even_a_complete_alpine_change(self):
+        import maintenance
+        import sources
+
+        def signed(inv, ecosystem, *, snapshot):
+            return {k: dict(advance(pin) if k == 'busybox' else pin, available=True)
+                    for k, pin in inv['families'].items()}
+
+        pins = inventory(ROOT)['families']
+        cutoff = next_ubuntu_snapshot(pins)
+        alpine = dict(distroversion='v3.23', reponame='main', packages=[
+            dict(pkg=dict(name=k, secfixes={})) for k in ('busybox', 'openssl')])
+        older = dict(id='USN-9998-1', release_packages={'noble': [
+            dict(name=k, is_source=True, version=pins[k]['version']) for k in ('apt', 'glibc', 'shadow')]})
+        pages = [json.dumps(alpine).encode(), *noble_reads(older)]
+        for error in (b'{"token":"PRIVATE",', ValueError('metadata HTTP 429')):
+            with self.subTest(error=error), patch.object(maintenance, 'manifest', return_value='ok'), \
+                    patch.object(maintenance, 'datetime') as dt, patch.object(maintenance, 'discover', side_effect=signed), \
+                    patch.object(sources, 'get', side_effect=[*pages[:-1], error]) as get, \
+                    patch.object(auto, 'open_pulls') as listing, patch.object(auto, 'preview') as preview, \
+                    patch.dict(os.environ, GITHUB_ACTIONS='true'), \
+                    patch.object(sys, 'argv', ['automation.py', '--family', 'all', '--diff']), \
+                    patch('sys.stdout', new_callable=io.StringIO) as out, patch('sys.stderr', new_callable=io.StringIO) as err:
+                dt.now.return_value = datetime.strptime(cutoff, SNAPSHOT_FORMAT).replace(tzinfo=timezone.utc)
+                self.assertEqual(auto.main(), 2)
+                self.assertEqual(get.call_count, len(pages))
+                self.assertEqual(json.loads(err.getvalue())['status'], 'incomplete')
+                self.assertRegex(out.getvalue(), r'^::error title=Simulation::all discovery (invalid advisory JSON|metadata HTTP 429)\n$')
+                self.assertNotIn('PRIVATE', err.getvalue())
+                preview.assert_not_called()
+                listing.assert_not_called()
+
     def _check_patch(self, pins, selected):
         import tempfile
         import maintenance
@@ -100,22 +132,45 @@ class Automation(unittest.TestCase):
             later = advance(pins['shadow'], cutoff, steps=3)['version']
             notices.insert(0, dict(id='USN-9999-1', release_packages={'noble': [
                 dict(name='shadow', is_source=True, version=later)]}))
-        noble = dict(offset=0, limit=20, total_results=len(notices), notices=notices)
-        feeds = [json.dumps(p).encode() for p in (alpine, noble)]
+        feeds = [json.dumps(alpine).encode(), *noble_reads(*notices)]
         with patch.object(maintenance, 'manifest', return_value='ok'), patch.object(maintenance, 'datetime') as dt, \
                 patch.object(maintenance, 'discover', side_effect=discover), \
                 patch.object(sources, 'get', side_effect=feeds) as vendor, \
                 patch.object(auto, 'get', return_value=b'[]') as listing, \
+                patch.dict(os.environ, GITHUB_ACTIONS='true'), \
                 patch.object(sys, 'argv', ['automation.py', '--diff']), \
                 patch('sys.stdout', new_callable=io.StringIO) as stream:
             dt.now.return_value = datetime.strptime(cutoff, SNAPSHOT_FORMAT).replace(tzinfo=timezone.utc)
             self.assertEqual(auto.main(), int('shadow' in selected))
-        self.assertEqual(vendor.call_count, 2)
+        self.assertEqual(vendor.call_count, len(feeds))
         listing.assert_called_once()
         data = json.loads(stream.getvalue().splitlines()[0])
+        coverage = data['advisoryCoverage']['deb']
+        self.assertEqual(coverage['status'], 'complete')
+        self.assertFalse(coverage['transactional'])
+        self.assertEqual((coverage['pages'], coverage['requests']), (6, 7))
+        self.assertEqual(coverage['bytes'], sum(map(len, feeds[1:])))
+        self.assertEqual(coverage['largestPageBytes'], max(map(len, feeds[1:])))
+        self.assertGreater(coverage['processPeakKiB'], 0)
+        self.assertLessEqual(coverage['addressSpaceBytes'], 512 * 1024**2)
+        self.assertEqual(coverage['total'], 100 + len(notices))
+        expected = dict(apt=1, glibc=1, shadow=len(notices))
+        self.assertEqual(coverage['matches'], expected)
+        self.assertEqual(coverage['beyond100'], expected)
+        self.assertEqual(coverage['atOrBeforePin'], {name: int(name not in selected) for name in DEB})
+        self.assertFalse('UNTRUSTED_NOTICE_TEXT' in stream.getvalue())
+        summary, = [l for l in stream.getvalue().splitlines() if l.startswith('::notice title=Advisory coverage::')]
+        self.assertIn('ubuntu.com/security/notices.json noble public-source-USN complete', summary)
+        self.assertIn('apt=1/1 glibc=1/1', summary)
+        self.assertIn(f"requests=7/{coverage['limits']['requests']}", summary)
+        self.assertLess(len(summary), 450)
         proposal, = [p for p in data['proposals'].values() if p['action'] == 'create']
         self.assertEqual(proposal['families'], sorted(selected))
         self.assertEqual(proposal['repeat'], 'unchanged')
+        # A slower scan or a larger unrelated feed cannot change a reviewed patch.
+        coverage.update(bytes=coverage['bytes'] + 10, elapsedMs=coverage['elapsedMs'] + 1)
+        with patch.object(auto, 'get', return_value=b'[]'):
+            self.assertEqual(auto.preview(data, diff=True)[proposal['family']], proposal)
         if 'shadow' in selected:
             self.assertIn('USN-9999-1', proposal['body'])
             self.assertEqual(data['families']['shadow']['pendingAdvisories'][0]['fixedVersion'], later)
