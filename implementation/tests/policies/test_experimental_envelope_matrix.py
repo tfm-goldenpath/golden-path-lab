@@ -606,6 +606,19 @@ class NoticeTests(unittest.TestCase):
                      'Java test diagnostic '+json.dumps({**data, 'padding':'x'*2048})):
             self.assertIsNone(module.java_test_observation(line))
 
+    def test_docker_projection_only_for_failure_and_never_copies_client_text(self):
+        project = m.module('java_projection', m.HERE / 'experimental-envelope-profile.py').java_test_observation
+        data = dict(phase='preparation', category='preparation-failure', operation='image-acquisition',
+                    symptom='http-429', processExitCode=None, commandExitCode=1, cleanup='pending',
+                    temporaries='recovery-pending', collection='not-executed')
+        def summary(**overrides):
+            return project('Java test summary '+json.dumps({**data, 'reason':'::error::PRIVATE', **overrides}))[1]
+        self.assertEqual(summary(), data)
+        for invalid in (dict(operation='::error::PRIVATE'), dict(symptom=['http-429']),
+                        dict(operation='start'), dict(commandExitCode=0)):
+            self.assertNotIn('symptom', summary(**invalid))
+            self.assertNotIn('operation', summary(**invalid))
+
     def test_resolution_projection_rejects_untrusted_aliases_and_contradictions(self):
         project = m.module('java_projection', m.HERE / 'experimental-envelope-profile.py').java_test_observation
         prefix = 'Java test diagnostic '

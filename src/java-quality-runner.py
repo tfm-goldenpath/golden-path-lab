@@ -51,7 +51,7 @@ def tools(directory):
     subprocess.run(['curl','--fail','--location','--connect-timeout','15','--max-time','120',
                     '--retry','2','--retry-max-time','180','--max-filesize','8388608',
                     '--output',str(archive),PIN['url']], check=True, timeout=200,
-                   stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if digest(safe_read(archive,8388608)) != PIN['sha256']:
         raise ValueError('JaCoCo release checksum mismatch')
     with zipfile.ZipFile(archive) as z:
@@ -77,7 +77,7 @@ def phase(work, out, argv, request, tool_dir):
     observed = {}
     status, start, end, retired, errors = J.execute(work,out,argv,request['config']['limits'],
                                                   ((tool_dir,'/quality-tools'),), '/work',
-                                                  observation=observed if argv[0] == 'mvn' else None)
+                                                  observation=observed)
     collected = False
     if retired:
         try: write(out/'exit.json', {'exitCode':status,'startedNs':start,'finishedNs':end,
@@ -98,35 +98,56 @@ def phase(work, out, argv, request, tool_dir):
         # A diagnostic may supplement a failed phase only after safe collection.
         # Never change the primary failure or classify quality from log text.
         try:
-            if (retired and collected and errors and observed.get('allowProcessDiagnostic')
+            if (argv[0] == 'mvn' and retired and collected and errors and observed.get('allowProcessDiagnostic')
                     and observed.get('category') == 'unknown'):
                 report = J.reports.process_diagnostic([], start, J.checked_log(out, observed))
                 if report['category'] == 'dependency-resolution':
                     resolution = J.reports.project_resolution(report['diagnostic'])
                     if resolution:
-                        errors[0][1].add_note('Maven resolution ' + json.dumps(resolution))
-        except Exception:
-            errors[0][1].add_note('Maven resolution diagnostic unavailable')
+                        note(errors[0][1], 'Maven resolution ' + json.dumps(resolution))
+        except BaseException:
+            if errors:
+                note(errors[0][1], 'Maven resolution diagnostic unavailable')
+            else:
+                errors.append(('execution', ValueError('Java diagnostic interrupted')))
         finally:
             try: os.close(observed['logFd'])
             except OSError as error: errors.append(('cleanup', error))
     if errors:
-        diagnostics=[{'stage':s,'type':type(e).__name__,'message':str(e),
-                      **({'rejection':dict(e.observation,runId=request['runId'],phase=out.name)}
-                         if isinstance(e,J.RejectedQualityEntry) else {})}
-                     for s,e in errors]
-        if resolution:
-            diagnostics[0]['resolution'] = resolution
-        try: write(out/'errors.json', diagnostics)
+        stage, primary = errors[0]
+        try:
+            diagnostics=[{'stage':s,'type':type(e).__name__,'message':phase_message(s, e),
+                          **({'rejection':dict(e.observation,runId=request['runId'],phase=out.name)}
+                             if isinstance(e,J.RejectedQualityEntry) else {})}
+                         for s,e in errors]
+            if resolution:
+                diagnostics[0]['resolution'] = resolution
+            if not observed.get('allowProcessDiagnostic'):
+                fields = J.container_fields(stage, primary, observed)
+                if fields:
+                    diagnostics[0]['container'] = fields
+            write(out/'errors.json', diagnostics)
         except BaseException: pass
-        primary=errors[0][1]
-        for s,e in errors[1:]: primary.add_note(s+': '+str(e))
-        raise PhaseError(primary, retired, collected)
+        for s,e in errors[1:]:
+            note(primary, s+': '+phase_message(s,e))
+        raise PhaseError(primary, retired, collected, stage, resolution)
     return start,end
 
+def note(primary, message):
+    try: primary.add_note(message)
+    except BaseException: pass
+
+def phase_message(stage, primary):
+    if stage == 'cleanup':
+        return 'Java producer retirement failed'
+    try: return J.error_message(stage, primary)
+    except BaseException: return 'Java quality phase failed'
+
 class PhaseError(Exception):
-    def __init__(self, primary, retired, collected):
-        super().__init__(str(primary));self.primary=primary;self.retired=retired;self.collected=collected
+    def __init__(self, primary, retired, collected, stage, resolution):
+        super().__init__(phase_message(stage, primary))
+        self.primary, self.retired, self.collected = primary, retired, collected
+        self.resolution = resolution
 
 def inventory(directory):
     return {f['path']:(f['sha256'],f['mode']) for f in json.loads((directory/'java-quality-files.json').read_text())}
@@ -218,11 +239,15 @@ def run(request):
         result['status']='FAIL' if tests['failures'] or result['diagnostics'] else 'PASS'
         result['exitCode']=0 if result['status']=='PASS' else 1
     except BaseException as e:
-        if isinstance(e,PhaseError): removable=e.retired and e.collected;e=e.primary
-        result['diagnostics'].append(type(e).__name__+': '+str(e))
-        result['diagnostics'].extend(getattr(e,'__notes__',[]))
-        if isinstance(e,subprocess.CalledProcessError) and e.stderr:
-            result['diagnostics'].append(e.stderr.decode(errors='replace')[:8192])
+        if isinstance(e,PhaseError):
+            removable=e.retired and e.collected
+            result['diagnostics'].append(type(e.primary).__name__+': '+str(e))
+            if e.resolution:
+                result['diagnostics'].append('Maven resolution ' + json.dumps(e.resolution))
+        elif isinstance(e, (subprocess.SubprocessError, OSError)):
+            result['diagnostics'].append('Java quality preparation command failed')
+        else:
+            result['diagnostics'].append(type(e).__name__+': '+str(e))
     finally:
         if work:
             if removable:
@@ -231,7 +256,7 @@ def run(request):
                     if not stat.S_ISDIR(now.st_mode) or (now.st_dev,now.st_ino)!=(work_identity.st_dev,work_identity.st_ino): raise ValueError('Recovery work identity changed')
                     shutil.rmtree(work)
                 except BaseException as e:
-                    result.update(status='ERROR',exitCode=2);result['diagnostics'].append('Working directory cleanup: '+str(e));result['recoveryWork']=str(work)
+                    result.update(status='ERROR',exitCode=2);result['diagnostics'].append('Working directory cleanup failed');result['recoveryWork']=str(work)
             else: result['recoveryWork']=str(work)
         if tool_dir and removable:
             try:
@@ -240,13 +265,13 @@ def run(request):
                     raise ValueError('Tool directory identity changed')
                 shutil.rmtree(tool_dir.parent)
             except BaseException as e:
-                result.update(status='ERROR',exitCode=2);result['diagnostics'].append('Tool cleanup: '+str(e))
+                result.update(status='ERROR',exitCode=2);result['diagnostics'].append('Tool cleanup failed')
                 result['recoveryTools']=str(tool_dir.parent)
         elif tool_dir: result['recoveryTools']=str(tool_dir.parent)
         result['cleanup']='recovery-required' if 'recoveryWork' in result or 'recoveryTools' in result else 'complete'
     return result
 
 if __name__=='__main__':
-    def interrupted(signum, frame): raise InterruptedError('Java quality interrupted by signal '+str(signum))
-    signal.signal(signal.SIGTERM,interrupted);signal.signal(signal.SIGINT,interrupted)
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     print(json.dumps(run(json.load(sys.stdin))))

@@ -125,6 +125,9 @@ def accept(request, progress):
             if (out/step/'errors.json').exists():
                 progress['stage'] = step
                 error = read(out/step/'errors.json')[0]
+                container = Q.J.reports.project_container(error.get('container'))
+                if container:
+                    progress['container'] = container
                 symptom = Q.J.reports.project_resolution(error.get('resolution', {}))
                 if symptom:
                     progress['resolution'] = symptom
@@ -217,4 +220,6 @@ if __name__ == '__main__':
         observation = {'rejectedAt':progress['stage']}
         if 'resolution' in progress:
             observation['resolution'] = progress['resolution']
+        if 'container' in progress:
+            observation['container'] = progress['container']
     print(json.dumps(observation))

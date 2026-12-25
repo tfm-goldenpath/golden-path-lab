@@ -18,6 +18,23 @@ DOCKER_SYMPTOMS = ('client-failure', 'client-unavailable', 'measurement-unavaila
                    'image-unavailable', 'registry-unavailable', 'acquisition-failed')
 
 
+def project_container(value):
+    """Optional diagnostic fields. No text from an error receipt is copied."""
+    if not isinstance(value, dict) or value.get('operation') not in DOCKER_OPERATIONS:
+        return {}
+    item = {'operation': value['operation']}
+    if 'symptom' in value:
+        symptom = value['symptom']
+        if symptom not in DOCKER_SYMPTOMS:
+            return {}
+        if symptom in ('http-401', 'http-403', 'http-429', 'rate-limited', 'image-unavailable',
+                       'authentication-required', 'registry-unavailable', 'denied-or-missing',
+                       'acquisition-failed') and item['operation'] != 'image-acquisition':
+            return {}
+        item['symptom'] = symptom
+    return item
+
+
 def create_symptom(sample):
     """Only a complete Docker error with pull context can describe an implicit pull."""
     signals = set()
@@ -51,13 +68,15 @@ def create_symptom(sample):
                        b'404':'image-unavailable'}.get(code, 'registry-unavailable')
         elif error.startswith(b'toomanyrequests:'):
             symptom = 'rate-limited'
-        elif error.endswith((b'authentication required', b'insufficient_scope: authorization failed')):
+        elif re.fullmatch(rb'(?:(?:head|get) "https://[^"\s]+": )?(?:unauthorized: authentication required|'
+                          rb'insufficient_scope: authorization failed)', detail):
             symptom = 'authentication-required'
-        elif (error.startswith((b'manifest unknown', b'no matching manifest ')) or b': manifest unknown' in error
-              or re.fullmatch(rb'\S+: not found', detail)):
+        elif (detail.startswith((b'manifest unknown', b'no matching manifest '))
+              or re.fullmatch(rb'(?:manifest for \S+ not found: manifest unknown.*|\S+: not found)', detail)):
             symptom = 'image-unavailable'
-        elif error.endswith((b'no such host', b'connection refused', b'i/o timeout',
-                             b'tls handshake timeout', b'context deadline exceeded')):
+        elif re.fullmatch(rb'(?:failed to do request: )?(?:head|get) "https://[^"\s]+": '
+                          rb'(?:dial tcp: lookup [^:\n]+: no such host|dial tcp \S+: (?:connect: )?'
+                          rb'(?:connection refused|i/o timeout)|net/http: tls handshake timeout|context deadline exceeded)', detail):
             symptom = 'registry-unavailable'
         else:
             symptom = 'acquisition-failed'

@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 ENGINE = HERE.parents[2]
 ORIGIN = 'https://github.com/tfm-goldenpath/golden-path-lab'
 contract = runpy.run_path(str(HERE / 'experimental-envelope-observations.py'))
-project_resolution = runpy.run_path(str(ENGINE / 'src/java-test-reports.py'))['project_resolution']
+java_reports = runpy.run_path(str(ENGINE / 'src/java-test-reports.py'))
 Observations = contract['Observations']
 PROFILES = ('fixed', 'node', 'java', 'pair', 'f13', 'retirement', 'kyverno')
 JAVA_SNAPSHOTS = {'apt': 'runnerSnapshotRequest', 'glibc': 'runnerGlibcSnapshotRequest',
@@ -309,6 +309,8 @@ def java_test_observation(line):
                 or data.get('collection') not in ('not-executed', 'complete', 'failed')):
             return None
         item.update({k: data[k] for k in ('processExitCode', 'commandExitCode', 'collection', 'cleanup', 'temporaries')})
+        if data['commandExitCode'] == 1:
+            item.update(java_reports['project_container'](data))
     detail = data.get('diagnostic')
     if isinstance(detail, dict):
         signals = {}
@@ -321,7 +323,7 @@ def java_test_observation(line):
         if type(detail.get('truncated')) is bool:
             signals['truncated'] = detail['truncated']
         if item['phase'] == 'download' and item['category'] == 'dependency-resolution':
-            signals.update(project_resolution(detail))
+            signals.update(java_reports['project_resolution'](detail))
         if signals:
             item['diagnostic'] = signals
     return prefix[1], item

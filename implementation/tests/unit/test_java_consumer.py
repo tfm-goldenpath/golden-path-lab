@@ -520,7 +520,7 @@ class DockerPreparation(unittest.TestCase):
         self.assertEqual(summary.get('operation'), 'image-acquisition', summary)
         self.assertEqual(summary['symptom'], 'http-429')
         self.assertIsNone(summary['processExitCode'])
-        self.assertEqual(summary['cleanup'], 'complete')
+        self.assertEqual(summary['cleanup'], 'pending')
 
     def test_create_without_registry_context_does_not_infer_authentication_or_http(self):
         prefix = 'Error response from daemon: '
@@ -533,7 +533,196 @@ class DockerPreparation(unittest.TestCase):
                 self.out = self.root/str(i)
                 result = self.invoke(prefix+message)
                 self.assertEqual((result['operation'], result['symptom']), (operation, symptom))
-                self.assertEqual(result['temporaries'], 'retired')
+                self.assertEqual(result['temporaries'], 'recovery-pending')
+
+    def test_explicit_access_status_manifest_and_transport(self):
+        prefix = b'docker: Error response from daemon: '
+        resolve = b'failed to resolve reference "registry.invalid:429/pin": '
+        http = b'unexpected status from GET request to https://registry.invalid/v2/demo/manifests/v: '
+        for line, kind in (
+                (resolve+http+b'401 Unauthorized', 'http-401'),
+                (resolve+http+b'403 Forbidden', 'http-403'),
+                (resolve+http+b'429 Too Many Requests', 'http-429'),
+                (resolve+http+b'503 Service Unavailable', 'registry-unavailable'),
+                (resolve+b'registry.invalid/pin: not found', 'image-unavailable'),
+                (b'manifest unknown: manifest unknown', 'image-unavailable'),
+                (b'Head "https://registry.invalid/v2/": dial tcp: lookup registry.invalid: no such host',
+                 'registry-unavailable'),
+                (b'Get "https://registry.invalid/v2/": unauthorized: authentication required',
+                 'authentication-required'),
+                (resolve+b'unrelated body: '+http+b'403 Forbidden', 'acquisition-failed'),
+                (resolve+b'unrelated body: authentication required', 'acquisition-failed'),
+                (resolve+b'unrelated body: manifest unknown', 'acquisition-failed'),
+                (resolve+b'unrelated body: connection refused', 'acquisition-failed')):
+            with self.subTest(kind=kind):
+                self.assertEqual(R.create_symptom(prefix+line+b'\n'), ('image-acquisition', kind))
+        for sample in (http+b'401 Unauthorized\n', b'429\n', prefix+resolve+http+b'429 Too Many Requests',
+                       prefix+resolve+http+b'401 Unauthorized\n'+prefix+resolve+http+b'403 Forbidden\n'):
+            self.assertEqual(R.create_symptom(sample), ('create', 'client-failure'))
+
+    def test_large_concurrent_pipes_are_drained_and_only_a_bounded_tail_is_classified(self):
+        self.client.write_text('#!'+sys.executable+' -I\n'+"""
+import os, sys
+if sys.argv[1] == 'ps':
+    sys.exit(0)
+for _ in range(32):
+    os.write(2, b'x'*65536)
+    os.write(1, b'y'*65536)
+os.write(2, b'\\n::error::SYNTHETIC_SECRET\\nError response from daemon: manifest unknown\\n')
+sys.exit(125)
+""")
+        with patch.object(J, 'DOCKER_TIMEOUT', 5), patch.object(J.reports, 'create_symptom',
+                wraps=R.create_symptom) as parse:
+            result = self.invoke('ignored')
+        self.assertEqual(result['symptom'], 'image-unavailable')
+        self.assertLessEqual(len(parse.call_args.args[0]), J.STDERR_LIMIT)
+        with self.assertRaisesRegex(J.DockerFailure, 'client-failure'):
+            J.docker('inspect', 'untested')
+
+    def test_stalled_metadata_client_reaped_and_timeout_has_no_private_arguments(self):
+        self.client.write_text('#!'+sys.executable+' -I\nimport time\ntime.sleep(30)\n')
+        launched = []
+        popen = subprocess.Popen
+        def launch(*args, **kwargs):
+            launched.append(popen(*args, **kwargs))
+            return launched[-1]
+        with patch.object(J, 'DOCKER_TIMEOUT', .3), patch.object(J.subprocess, 'Popen', side_effect=launch):
+            with self.assertRaises(subprocess.TimeoutExpired) as caught:
+                J.docker('info', 'SYNTHETIC_SECRET')
+        self.assertNotIn('SYNTHETIC_SECRET', repr(caught.exception)+str(vars(caught.exception)))
+        self.assertIsNotNone(launched[0].poll())
+        self.assertTrue(launched[0].stdout.closed and launched[0].stderr.closed)
+
+    def test_failure_parser_never_displaces_failed_create(self):
+        with patch.object(J.reports, 'create_symptom', side_effect=ValueError('SYNTHETIC_SECRET')):
+            result = self.invoke('SYNTHETIC_SECRET')
+        self.assertEqual((result['operation'], result['symptom']), ('create', 'client-failure'))
+        self.assertEqual(result['cleanup'], 'pending')
+        self.out = self.root/'formatter'
+        with patch.object(J.reports, 'project_container', side_effect=ValueError('SYNTHETIC_SECRET')):
+            result = self.invoke('SYNTHETIC_SECRET')
+        self.assertEqual((result['category'], result['cleanup']), ('preparation-failure','pending'))
+
+    def test_incomplete_or_conflicting_stdout_cannot_bind_a_different_receipt(self):
+        for i, error in enumerate((subprocess.TimeoutExpired('SYNTHETIC_SECRET', 60),
+                                    InterruptedError('SYNTHETIC_SECRET'), OSError('SYNTHETIC_SECRET'),
+                                    J.DockerFailure('invalid-response'))):
+            self.out = self.root/str(i)
+            def client(args):
+                (self.out/'java-test-container.id').write_text('b'*64)
+                raise error
+            with patch.object(J, 'client_output', side_effect=client) as request:
+                result = self.invoke('unused')
+                self.assertEqual(result['cleanup'], 'pending')
+                with self.assertRaises(ValueError):
+                    J.cleanup_work(self.out)
+                self.assertEqual(request.call_count, 1)
+
+    def test_failed_create_with_receipt_requires_verified_retirement_before_collection(self):
+        cid = 'a'*64
+        for removal in ('ok', 'failed'):
+            self.out = self.root/removal
+            calls = []
+            def client(args):
+                calls.append(args[0])
+                if args[0] == 'create':
+                    (self.out/'java-test-container.id').write_text(cid)
+                    raise J.DockerFailure('http-403', 'image-acquisition', receipt_only=True)
+                if args[0] == 'ps':
+                    return cid if 'rm' not in calls else ''
+                if args[0] == 'inspect':
+                    return container_info(self.out)
+                if removal == 'failed':
+                    raise subprocess.CalledProcessError(1, 'SYNTHETIC_SECRET', stderr=b'::error::SYNTHETIC_SECRET')
+                return cid
+            with patch.object(J, 'client_output', side_effect=client), patch.object(J, 'collect', wraps=J.collect) as collect:
+                result = self.invoke('unused')
+            self.assertEqual(calls[:4], ['create', 'ps', 'inspect', 'rm'])
+            self.assertEqual(result['symptom'], 'http-403')
+            self.assertEqual(result['operation'], 'image-acquisition')
+            self.assertIsNone(result['processExitCode'])
+            self.assertEqual(collect.call_count, int(removal == 'ok'))
+            self.assertEqual(result['cleanup'], 'complete' if removal == 'ok' else 'pending')
+            self.assertEqual(result['temporaries'], 'retired' if removal == 'ok' else 'recovery-pending')
+
+    def test_malformed_inspect_before_and_after_start_forbids_attribution(self):
+        for when in ('initial-inspect', 'state-inspect'):
+            for i, malformed in enumerate(('{"token":"SYNTHETIC_SECRET', '{"ExitCode":0,"ExitCode":1}', '[]')):
+                self.out = self.root/(when+str(i))
+                def client(args):
+                    if args[0] == 'create':
+                        (self.out/'java-test-container.id').write_text('a'*64)
+                        return 'a'*64
+                    if args[0] == 'ps':
+                        return ''
+                    return malformed if when == 'initial-inspect' or '--format' in args else container_info(self.out)
+                with patch.object(J, 'client_output', side_effect=client), patch.object(J.subprocess, 'run',
+                        return_value=subprocess.CompletedProcess([], 0)) as start:
+                    summary = self.invoke('unused')
+                self.assertEqual(start.call_count, int(when == 'state-inspect'))
+                self.assertEqual(summary['operation'], when)
+                self.assertIsNone(summary['processExitCode'])
+                self.assertIn(summary['symptom'], ('invalid-state', 'invalid-response'))
+
+    def test_make_service_boundary_for_info_space_and_interrupted_create(self):
+        # Exercise the actual wrapper, Make target and entry point. Replace only
+        # Docker and the free-space reading. No daemon or 10 GiB disk required.
+        import shutil
+        make = shutil.which('make', path=os.defpath)
+        (self.root/'make').symlink_to(make)
+        python = self.root/'python3'
+        python.write_text('#!'+sys.executable+' -I\n'+"""
+import os, runpy, shutil, sys, types
+def space(path):
+    if os.environ['CASE'] == 'unmeasured':
+        raise OSError('SYNTHETIC_SECRET')
+    return types.SimpleNamespace(free=0 if os.environ['CASE'] == 'full' else 16*1024**3)
+shutil.disk_usage = space
+sys.argv.pop(0)
+runpy.run_path(sys.argv[0], run_name='__main__')
+""")
+        python.chmod(0o700)
+        self.client.write_text('#!'+sys.executable+' -I\n'+"""
+import os, signal, sys
+if sys.argv[1] == 'ps':
+    sys.exit(0)
+if sys.argv[1] == 'info' and os.environ['CASE'] != 'info':
+    print('/SYNTHETIC_SECRET')
+    sys.exit(0)
+if os.environ['CASE'] == 'interrupt':
+    os.kill(os.getppid(), signal.SIGTERM)
+print('::error::SYNTHETIC_SECRET', file=sys.stderr)
+print('Error response from daemon: failed to resolve reference "SYNTHETIC_SECRET": '
+      'unexpected status from HEAD request to https://registry.invalid/v2/name: 429 Too Many Requests', file=sys.stderr)
+sys.exit(125)
+""")
+        for case, operation, category in (('info', 'docker-info', 'capacity-unavailable'),
+                                          ('unmeasured', 'capacity', 'capacity-unavailable'),
+                                          ('full', 'capacity', 'insufficient-capacity'),
+                                          ('registry', 'image-acquisition', 'preparation-failure'),
+                                          ('interrupt', 'create', 'interrupted')):
+            with self.subTest(case=case):
+                output = self.root/('SYNTHETIC_SECRET-'+case)
+                result = subprocess.run([sys.executable, '-I', '-B', __file__, '--real-service', str(output)],
+                    env=dict(PATH=str(self.root), CASE=case, GITHUB_ACTIONS='true', TMPDIR=str(self.root)),
+                    text=True, capture_output=True, timeout=15)
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn('SYNTHETIC_SECRET', result.stdout+result.stderr)
+                self.assertEqual(result.stdout.count('::error title=Java test summary::'), 1)
+                summary, = [json.loads(line.split('Java test summary ')[1]) for line in result.stderr.splitlines()
+                            if line.startswith('Java test summary ')]
+                annotation, = [json.loads(line.split('summary::')[1]) for line in result.stdout.splitlines()
+                               if line.startswith('::error title=Java test summary::')]
+                self.assertEqual(summary, annotation)
+                self.assertEqual((summary['operation'],summary['category']), (operation, category))
+                self.assertEqual(summary['commandExitCode'], 1)
+                self.assertIsNone(summary['processExitCode'])
+                self.assertEqual(output.exists(), case in ('registry', 'interrupt'))
+                if case in ('registry', 'interrupt'):
+                    self.assertEqual(summary['cleanup'], 'pending')
+                    self.assertIn('recovery material remains pending', result.stdout)
+                if case == 'registry':
+                    self.assertEqual(summary['symptom'], 'http-429')
 
     def test_interrupted_create_with_no_receipt_cannot_be_retired_by_a_later_empty_listing(self):
         self.out.mkdir()
@@ -548,6 +737,83 @@ class DockerPreparation(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'Unconfirmed'):
                 J.cleanup_work(self.out)
             docker.assert_not_called()
+
+    def test_completed_client_without_cid_does_not_prove_daemon_rejection(self):
+        result = self.invoke('error during connect: SYNTHETIC_SECRET connection reset by peer')
+        self.assertEqual(result['operation'], 'create')
+        self.assertEqual((result['cleanup'], result['temporaries'], result['collection']),
+                         ('pending', 'recovery-pending', 'not-executed'))
+        work = Path(J.lifecycle.regular_json(self.out/'java-test-work.json')['path'])
+        self.assertEqual(J.docker('ps', '-aq', '--no-trunc', '--filter', 'label=goldenpath.java-test='+str(self.out)), '')
+        with self.assertRaises(ValueError):
+            J.cleanup_work(self.out)
+        self.assertTrue(work.exists())
+        self.assertFalse((self.out/'java-test-exit.txt').exists())
+
+    def test_signal_while_polling_docker_info_is_not_lost(self):
+        self.client.write_text('#!'+sys.executable+' -I\n'+"""
+import os, signal, time
+os.kill(os.getppid(), signal.SIGTERM)
+time.sleep(.3)
+raise SystemExit(1)
+""")
+        result = subprocess.run([sys.executable, '-I', '-B', str(ROOT/'src/java-tests.py'),
+                                 str(ROOT/'templates/java-http/service'), str(self.out)],
+                                capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 1)
+        summary = json.loads(result.stderr.removeprefix('Java test summary '))
+        self.assertEqual((summary['operation'], summary['category']), ('docker-info', 'interrupted'))
+        self.assertIsNone(summary['processExitCode'])
+        self.assertEqual(summary['temporaries'], 'not-created')
+
+    def test_conflicting_receipt_blocks_wrapper_recovery_until_original_cid_is_verified(self):
+        output, descriptor, identity = create_real_output(self.out)
+        self.addCleanup(os.close, descriptor)
+        original, other = 'a'*64, 'b'*64
+        receipt = output/'java-test-container.id'
+        live = {original}
+        calls = []
+
+        def client(args):
+            calls.append(args)
+            if args[0] == 'create':
+                receipt.write_text(other)
+                return original
+            if args[0] == 'ps':
+                if args[-1].startswith('label='):
+                    return '\n'.join(live)
+                value = args[-1].removeprefix('id=')
+                return value if value in live else ''
+            if args[0] == 'inspect':
+                return container_info(output)
+            if args[0] == 'rm':
+                live.remove(args[-1])
+                return args[-1]
+            raise AssertionError('unexpected operation')
+
+        with patch.object(J, 'capacity'), patch.object(J, 'client_output', side_effect=client), \
+                patch.object(J.subprocess, 'run') as start, contextlib.redirect_stderr(io.StringIO()) as err:
+            with self.assertRaises(ValueError):
+                J.run(ROOT/'templates/java-http/service', output)
+            start.assert_not_called()
+            summary = json.loads(err.getvalue().split('Java test summary ')[1])
+            self.assertEqual((summary['cleanup'], summary['temporaries'], summary['collection']),
+                             ('pending', 'recovery-pending', 'not-executed'))
+            work = Path(J.lifecycle.regular_json(output/'java-test-work.json')['path'])
+            for replacement in (other, None, 'c'*64):
+                if replacement is None:
+                    receipt.unlink()
+                else:
+                    receipt.write_text(replacement)
+                with self.assertRaises(ValueError):
+                    retire_real_output(output, identity, descriptor, output)
+                self.assertEqual(live, {original})
+                self.assertTrue(output.exists() and work.exists())
+                self.assertNotIn('rm', [args[0] for args in calls])
+            receipt.write_text(original)
+            retire_real_output(output, identity, descriptor, output)
+            self.assertEqual([args for args in calls if args[0]=='rm'], [('rm','-f',original)])
+            self.assertFalse(live or output.exists() or work.exists())
 
     def test_bad_initial_identity_prevents_both_start_and_removal(self):
         for key in ('Id', 'Image', 'owner', 'reference'):
@@ -658,7 +924,7 @@ class Execution(unittest.TestCase):
                     else:
                         with self.assertRaises((ValueError,InterruptedError)): J.run(service,out)
                         self.assertFalse((out/'java-tests.json').exists())
-                    cleanup.assert_called_once_with(out, cid='a'*64, creation_attempted=True, create_failed=False)
+                    cleanup.assert_called_once_with(out, cid='a'*64, creation_attempted=True)
                     self.assertTrue((out/'java-test-reports/TEST-synthetic.xml').is_file())
                     self.assertNotEqual((out/'java-test-exit.txt').read_text().strip(), '0' if status else '1')
 
@@ -1000,6 +1266,28 @@ class RunnerDiagnostics(unittest.TestCase):
                     self.assertEqual(summary['symptom'], 'client-failure')
                     self.assertIn('Docker client failed with exit status 9', (self.out/'java-test-errors.json').read_text())
 
+    def test_bad_state_lookup_does_not_replace_first_client_failure_or_invent_a_process_exit(self):
+        self.exit = 125
+        self.state = {'Status':'created', 'Error':'SYNTHETIC_SECRET'}
+        code, result, stdout, stderr = self.invoke()
+        errors = (self.out/'java-test-errors.json').read_text()
+        self.assertEqual((code, result['operation'], result['symptom']), (1, 'start', 'client-failure'))
+        self.assertIsNone(result['processExitCode'])
+        self.assertNotIn('SYNTHETIC_SECRET', errors+stdout+stderr)
+        first, later = json.loads(errors)
+        self.assertEqual(first['message'], 'Docker client failed with exit status 125')
+        self.assertEqual(later['stage'], 'state inspection')
+
+    def test_cleanup_failure_after_success_keeps_verified_process_zero(self):
+        def fail(*args, **kwargs):
+            raise J.DockerFailure('client-failure')
+        self.retire = fail
+        code, result, _, _ = self.invoke()
+        self.assertEqual((code, result['operation'], result['category']), (1, 'cleanup', 'cleanup-failure'))
+        self.assertEqual(result['processExitCode'], 0)
+        self.assertEqual((result['temporaries'], result['collection']), ('recovery-pending', 'not-executed'))
+        self.assertFalse((self.out/'java-tests.json').exists())
+
     def test_never_started_or_malformed_state_cannot_issue_success_or_an_exit_code(self):
         for i, invalid in enumerate((dict(Status='created'), dict(StartedAt='0001-01-01T00:00:00Z'),
                                      dict(ExitCode=False), dict(ExitCode=256), dict(OOMKilled='false'),
@@ -1148,6 +1436,19 @@ class RunnerDiagnostics(unittest.TestCase):
         self.assertNotIn('revision', summary)
         self.assertNotIn('ciRunId', summary)
         self.assertNotIn('ciRunAttempt', summary)
+
+    def test_maven_rate_limit_is_not_a_registry_signal(self):
+        self.failing_process()
+        def produce():
+            with (self.out/'unit-tests.log').open('ab') as log:
+                log.write(b'[ERROR] Could not transfer artifact org.junit.jupiter:junit-jupiter:jar:1 '
+                          b'from/to central (https://SYNTHETIC_SECRET/): HTTP Status: 429\n')
+        self.produce = produce
+        code, result, stdout, stderr = self.invoke()
+        self.assertEqual((code, result['operation'], result['category']), (1, 'start', 'dependency-resolution'))
+        self.assertEqual(result['diagnostic']['httpStatus'], 429)
+        self.assertNotIn('symptom', result)
+        self.assertNotIn('SYNTHETIC_SECRET', stdout+stderr)
 
     def test_resolution_summary_and_annotation_agree_after_retirement(self):
         self.failing_process()
@@ -1312,7 +1613,7 @@ def real_service(output):
     handlers = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGTERM, signal.SIGINT)}
     try:
         process = run_real_command(['make', '-C', str(ROOT/'implementation'), 'test-java',
-            'JAVA_TEST_OUTPUT='+str(output)], producer)
+            'JAVA_TEST_OUTPUT='+str(output), '--silent', '--no-print-directory'], producer)
         status = process.returncode if process.returncode >= 0 else 128-process.returncode
     except BaseException as error:
         primary = error
