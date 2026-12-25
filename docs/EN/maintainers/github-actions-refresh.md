@@ -2,7 +2,7 @@
 
 ## Coordinated review · 23 December 2026
 
-The candidate starts at `b31c152` after stack #135. [#126](https://github.com/tfm-goldenpath/golden-path-lab/pull/126) changed only root workflows. [#127](https://github.com/tfm-goldenpath/golden-path-lab/pull/127) omitted the independent release review. Both original diffs fail their respective controls on this base.
+[Stack #139](cloud-execution-plan.md#m271) integrated #136–138 at `79df2b271685` with reviewed tree `094a9869cb57`. Both original proposals are closed without merging. [#126](https://github.com/tfm-goldenpath/golden-path-lab/pull/126) changed only root workflows. [#127](https://github.com/tfm-goldenpath/golden-path-lab/pull/127) omitted the independent release review. Both original diffs failed their respective controls on `b31c152`.
 
 | Reviewed release | Tag commit | Runtime and access |
 | --- | --- | --- |
@@ -14,7 +14,7 @@ Follow the [coordination checks](dependabot-tooling.md) for all six setup declar
 
 Only the manual main workflow can pass the [verified site](../../../implementation/docs/EN/defense/github-pages.md) to the composite. Keep `include-hidden-files: false`. Linux tar follows links, so the verifier must reject links and unexpected files before packaging. Synthetic byte comparisons cover local packaging. Real upload and deployment remain **NOT_EXECUTED**.
 
-Compare the top layer with its direct base and with main. A test-only layer can have an empty direct dependency list while both cumulative rows remain `REVIEW_REQUIRED`. For rollback, revert the affected workflow calls, starter copies and independent SHA/tag and launcher expectations together. Repeat the policy, launcher, packaging and cumulative checks. Keep the frozen site and its lock intact.
+For a new stack compare the top layer with its direct base and with main before integration. A test-only layer can have an empty direct dependency list while both cumulative rows remain `REVIEW_REQUIRED`. For rollback, revert the affected workflow calls, starter copies and independent SHA/tag and launcher expectations together. Repeat the policy, launcher, packaging and cumulative checks. Keep the frozen site and its lock intact.
 
 ## Historical review · 3 November 2026
 

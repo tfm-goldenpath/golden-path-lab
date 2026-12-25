@@ -2,7 +2,7 @@
 
 ## Revisión coordinada · 23 de diciembre de 2026
 
-El candidato parte de `b31c152` tras el stack #135. [#126](https://github.com/tfm-goldenpath/golden-path-lab/pull/126) solo modificó los workflows de la raíz. [#127](https://github.com/tfm-goldenpath/golden-path-lab/pull/127) omitió la revisión independiente de la versión. En esta base ambos parches originales fallan en sus respectivos controles.
+El [stack #139](cloud-execution-plan.md#m271) integró #136–138 en `79df2b271685` con el árbol revisado `094a9869cb57`. Ambas propuestas originales están cerradas sin integrar. [#126](https://github.com/tfm-goldenpath/golden-path-lab/pull/126) solo modificó los workflows de la raíz. [#127](https://github.com/tfm-goldenpath/golden-path-lab/pull/127) omitió la revisión independiente de la versión. En `b31c152` ambos parches originales fallaron en sus respectivos controles.
 
 La [tabla de commits y cambios upstream](../../EN/maintainers/github-actions-refresh.md) identifica las tres etiquetas revisadas. setup-node v7.2.0 usa node24 internamente y el token predeterminado para la API de GitHub. Si falla esa consulta, la alternativa para el manifiesto en crudo no envía el token. Los alias estables excluyen versiones preliminares por defecto. El único cambio de ejecución de la compuesta upload-pages-artifact v5.0.1 es su acción anidada upload-artifact v7.0.1, que conserva node24 y las entradas y actualiza la biblioteca HTTP incluida. Las subidas directas siguen en v7.0.2.
 
@@ -10,7 +10,7 @@ Aplica los [controles de coordinación](dependabot-tooling.md) a las seis declar
 
 Solo el workflow manual desde main puede entregar el [sitio verificado](../../../implementation/docs/ES/defense/github-pages.md) a la compuesta. Conserva `include-hidden-files: false`. En Linux tar sigue los enlaces, por lo que el verificador debe rechazar enlaces y archivos inesperados antes de empaquetar. La comparación de bytes sintéticos cubre el empaquetado local. Subida y despliegue reales siguen **NOT_EXECUTED**.
 
-Compara la última capa con su base directa y con main. Una capa de pruebas puede tener la lista directa vacía y mantener ambas filas acumuladas en `REVIEW_REQUIRED`. Para revertir, restaura conjuntamente las llamadas afectadas, las copias de las plantillas y los controles independientes de SHA, versión y lanzador. Repite las pruebas de políticas, lanzadores, empaquetado y análisis acumulado. Conserva el sitio congelado y su lock.
+Para un stack nuevo, compara la última capa con su base directa y con main antes de integrarlo. Una capa de pruebas puede tener la lista directa vacía y mantener ambas filas acumuladas en `REVIEW_REQUIRED`. Para revertir, restaura conjuntamente las llamadas afectadas, las copias de las plantillas y los controles independientes de SHA, versión y lanzador. Repite las pruebas de políticas, lanzadores, empaquetado y análisis acumulado. Conserva el sitio congelado y su lock.
 
 ## Revisión histórica · 3 de noviembre de 2026
 

@@ -1,6 +1,6 @@
 # Dependency updates and ownership
 
-[Español](../../ES/maintainers/dependabot-tooling.md) · [Roadmap](cloud-execution-plan.md#m271) · [TODO](../../../implementation/TODO.md)
+[Español](../../ES/maintainers/dependabot-tooling.md) · [Roadmap](cloud-execution-plan.md#m271) · [TODO](../../../implementation/TODO.md) · [Scan and recovery](cloud-execution-plan.md#proposal-review) · [Pilot decision](cloud-execution-plan.md#update-pilot)
 
 ## Who proposes each change?
 
@@ -89,7 +89,7 @@ Three cases need special attention during review.
 
 Other results exit 0 and still require a human decision. The offline reader examines at most 64 known files per tree, 256 KiB each and 2 MiB total. It rejects unsafe paths, symlink changes and comparisons above 160 changed paths.
 
-For #126, add `--suggest-action actions/setup-node` to the two-ref command. This explicit option uses read-only GitHub CLI access to check the official stable release and tag commit, then prints a zero-context diff for recognized stale workflow calls only. Inspect it manually. Review the two starter templates, Node and cache policy, and independently authorize the pins in the Actions and Lane A tests. Ambiguous changes stop the proposal. Never copy a proposed SHA into an authorization list based on this check alone.
+For a setup-node review like the original #126, add `--suggest-action actions/setup-node` to the two-ref command. This explicit option uses read-only GitHub CLI access to check the official stable release and tag commit, then prints a zero-context diff for recognized stale workflow calls only. Inspect it manually. Review the two starter templates, Node and cache policy, and independently authorize the pins in the Actions and Lane A tests. Ambiguous changes stop the proposal. Never copy a proposed SHA into an authorization list based on this check alone.
 
 ### Reading the CI summary
 

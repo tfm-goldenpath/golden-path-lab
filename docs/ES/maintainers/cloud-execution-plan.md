@@ -77,11 +77,31 @@ La base secdb de Alpine debe incluir una sola vez cada origen solicitado de Busy
 
 Ante retiradas recurrentes, priorizar imágenes mantenidas que incorporen las correcciones. Una instantánea inmutable firmada también permitiría reproducir la instalación, con garantías de retención, revisión de caducidad y un proceso de actualización. Conservar las fuentes aprobadas mientras se evalúan las alternativas.
 
-**Actualizaciones simuladas.** Ejecuta `python3 -B implementation/scripts/dependencies/automation.py --family busybox --diff` para ver el parche propuesto en JSON. El [workflow de mantenimiento](../../../.github/workflows/dependency-maintenance.yml) comprueba ambos ecosistemas ante cambios en el adaptador. Una vez en la rama predeterminada se ejecutará también a diario a las 06:17 UTC. Tras un fallo de resolución, selecciona **Run workflow** en `main`, el ecosistema afectado y `resolution-failure`. La detección no reintenta la entrega.
+<a id="proposal-review"></a>
+#### Revisar un análisis de paquetes
 
-Un filtro de automatización como `busybox` comprueba su ecosistema completo. Por defecto se analizan ambos ecosistemas juntos. Todas las familias comparten observaciones o pruebas, así que los cambios simultáneos forman una única propuesta Ready con un parche sobre la misma revisión. Un cambio aislado conserva su rama por familia. Una rama de automatización en conflicto, un cambio de alcance en una PR coordinada, un autor sin verificar o un cambio sin clasificar bloquean la publicación independiente. Los avisos posteriores siguen visibles aunque exista una actualización firmada inferior. La salida 1 exige revisión. Las entradas incompletas devuelven 2.
+Desde una copia de confianza, usa el comando `inventory` anterior y ejecuta las pruebas sin conexión con las herramientas fijadas. Los dos últimos comandos consultan GitHub en modo de lectura. Asigna a `RUN_ID` el identificador de la ejecución que revisas.
 
-El simulador compara versiones, hashes de paquetes, avisos, referencias y ediciones proyectadas. Una consulta posterior de Ubuntu con idéntico contenido conserva la propuesta, instantánea y número de PR originales. Un segundo digest exacto detecta planes obsoletos antes de simular la publicación. La escritura real está deshabilitada.
+```bash
+python3 -B -I -S -m unittest discover -s implementation/tests/unit -p 'test_dependency_*.py'
+gh run list --workflow dependency-maintenance.yml --limit 5
+gh run view "$RUN_ID" --json event,headSha,status,conclusion,jobs,url
+```
+
+Comprueba la revisión exacta, la resolución firmada cuando corresponda, los avisos de simulación y la retirada de sondas. El [workflow](../../../.github/workflows/dependency-maintenance.yml) está programado a las 06:17 UTC. Un análisis autorizado `resolution-failure` en main diagnostica una instalación fallida sin reintentar la entrega. Para un diagnóstico en línea autorizado usa `python3 -B implementation/scripts/dependencies/automation.py --family all --diff`. Una familia concreta comprueba todo su ecosistema. Lee el JSON junto con el código de salida. Los ejemplos siguientes son sintéticos.
+
+| Resultado | Decisión |
+| --- | --- |
+| 0 · `current` o `create` con `repeat=unchanged` | Nada pendiente o un parche simulado. No se envió ninguna PR. Para un cambio manual autorizado, reproduce sobre main actual y verifica avisos, versiones, hashes y ediciones exactas en ambos consumidores. Exige la validación seleccionada que se describe debajo. |
+| 1 · `blocked`, `unclassified`, `pending` o avisos pendientes | Detente aunque haya parche. Contrasta avisos y versiones firmadas. Ante conflictos compara todas las familias y PR competidoras con sus autores. Conserva los cambios humanos y pide al propietario que elija una sola propuesta. Recalcula desde la nueva base tras resolver el conflicto. Nunca reutilices un plan obsoleto ni atribuyas una rama por su nombre. |
+| 2 · `incomplete` | Sin plan utilizable. Localiza el fallo de descubrimiento o de propuesta. Los repositorios inaccesibles y las páginas de PR incompletas o duplicadas dejan el estado desconocido. Una segunda página truncada puede parecer `[]`. Descarta todo el análisis ante respuestas HTTP parciales, longitudes ambiguas o transferencias interrumpidas. Nunca deduzcas una retirada o ausencia. |
+| CI ausente, control omitido o cambio de base/head | Compara el selector esperado, los eventos y el código descargado. Justifica las omisiones previstas. Mantén pendientes los controles exigidos hasta evaluar la revisión correcta. |
+
+Ante 403/429 comprueba el acceso, las cuotas y `Retry-After` o la hora de restablecimiento. Detente sin ampliar permisos ni entrar en bucle. Ante paginación incoherente descarta la lectura completa. Para una incidencia transitoria confirmada, verifica la recuperación mediante una lectura acotada antes de un único reintento autorizado del mismo candidato. [#138 falló](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51376628082/attempts/1) pese a la resolución firmada y [se recuperó](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51376628082/attempts/2). Una firma o hash incorrecto requiere investigación independiente. Conserva las verificaciones y versiones fijadas.
+
+Dentro del mismo proceso, la simulación mantiene la instantánea y el número originales en consultas Ubuntu equivalentes. Un cambio material exige un plan nuevo. Tras verificar la identidad y el head, compara el título y el cuerpo actuales con la última publicación simulada en memoria. Si falta texto o alguien lo ha editado, bloquea la reutilización (`changed-pr-text`) e invalida el plan de actualización anterior (`stale-plan`). Conserva la edición y consulta a su autor. La coincidencia del texto nunca demuestra la autoría.
+
+No hay escritor ni registro persistente. Por ello una PR real de automatización coincidente bloquea la CLI. Una persona debe comprobar también las colisiones fuera de `automation/dependencies/`.
 
 APT, glibc y Shadow avanzan de forma independiente. Las pruebas generan la siguiente instantánea sintética en UTC a partir de la más reciente de las tres y cubren las ocho combinaciones de actualizaciones previas. Aplica parches individuales y coordinados en copias desechables, vuelve a leer el inventario y ejecuta allí la suite de dependencias. Las familias no seleccionadas deben quedar intactas. La validación de producción sigue exigiendo versiones e instantáneas posteriores con nuevos hashes de paquetes.
 
@@ -97,7 +117,15 @@ Revisa los trabajos seleccionados y el SHA de la fusión evaluada. Una fuente si
 
 Reproducir el conflicto de r33 con casos de prueba. Distinguir versiones ausentes, repositorios inaccesibles, firmas o índices inválidos, conflictos de dependencias, arquitectura incorrecta y errores transitorios de red. Las fuentes desconocidas dejan la verificación incompleta. Evaluar repositorios inmutables de paquetes o imágenes base mantenidas ante desapariciones recurrentes.
 
-Aislar las escrituras en un trabajo de confianza con permisos mínimos. Nunca ejecutar código de PR sin confianza con credenciales de escritura. Previa aprobación separada del propietario, usar un token de instalación de GitHub App de corta duración para publicar ramas y abrir PR de forma que se activen los eventos de CI necesarios. Verificar que se ejecutan los controles de push y PR en cada nueva revisión. Detenerse antes de escribir si faltan permisos. Mantener pendientes los controles ausentes. El workflow programado solo requiere acceso de lectura.
+<a id="update-pilot"></a>
+#### Decisión del propietario sobre un futuro piloto
+
+**Seguir en simulación.** Solo una decisión explícita y separada del propietario que cubra todos estos puntos podría autorizar un piloto acotado. Integrar este [diseño](dependabot-tooling.md#package-governance) no concede escritura.
+
+- [ ] Identificar al mantenedor responsable, al revisor independiente y al responsable de revocación. Delimitar repositorio, familias, rutas, duración y operaciones permitidas.
+- [ ] Aprobar las identidades de App, instalación y actor, la firma aislada, los permisos mínimos por función, el estado de confianza y la protección frente a carreras.
+- [ ] Definir cómo observar los controles reales de push y PR en cada head, incluidas aprobaciones, ausencias, alertas y limpieza. Detener el piloto si no se demuestra la propagación.
+- [ ] Acordar la respuesta a incidentes y ensayar la retirada. Ante vencimiento, ambigüedad, fallo de integridad o escrituras imprevistas, detener la publicación, [revocar el token](https://docs.github.com/en/rest/apps/installations#revoke-an-installation-access-token), retirar el acceso de la instalación e impedir nuevas firmas. Inspeccionar referencias y PR parciales con el propietario. Confirmar los análisis de solo lectura y los controles independientes antes de reanudar. Exigir nueva aprobación para otro piloto.
 
 #### Cobertura de Dependabot y revisión coordinada
 
@@ -105,9 +133,11 @@ El [stack #124](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stac
 
 El [stack #131](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/131) integró la CLI, el análisis de dependencias y el resumen de CI en `7516ad359732`. Pasó la [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51274083660). #120 está cerrada.
 
-El [stack #135](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/135) integró el cambio a Surefire 3.7.0 de #125, la [resolución acotada de Maven](java-consumer-validation.md#resolución-de-maven) y la [migración del consumidor](../java-consumer-quickstart.md) en `b31c152`. El árbol coincide con #134 y pasó la [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51356351099). El propietario decide sobre #125.
+El [stack #135](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/135) integró el cambio a Surefire 3.7.0 de #125, la [resolución acotada de Maven](java-consumer-validation.md#resolución-de-maven) y la [migración del consumidor](../java-consumer-quickstart.md) en `b31c152`. El árbol coincide con #134 y pasó la [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51356351099). El 23 de diciembre de 2026 la PR, la incidencia y el listado de abiertas seguían mostrando [#125](https://github.com/tfm-goldenpath/golden-path-lab/pull/125) abierta. Su único cambio ya está integrado.
 
-Revisar el [candidato coordinado de Actions](github-actions-refresh.md) como un único stack. Mantener #126 y #127 como referencias hasta que el propietario verifique ambos cambios en main y los controles posteriores. Después, acotar `design/dependency-update-governance` por separado de `feat/advisory-history-coverage`. Escribir actualizaciones sigue requiriendo autorización independiente del propietario.
+El [stack #139](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/139) integró la [actualización de Actions](github-actions-refresh.md) en `79df2b271685` con el árbol `094a9869cb57` de #138. Pasó la [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51447162297/job/158979112243). #126 y #127 están cerradas sin integrar. Las pruebas de Pages cubrieron solo el empaquetado local. No hubo subida ni despliegue.
+
+**Actual** · Revisar conjuntamente la [gobernanza de paquetes](dependabot-tooling.md#package-governance) y el [procedimiento operativo](#proposal-review). **Siguiente** · Acotar `feat/advisory-history-coverage` para avisos fuera de la ventana limitada, con independencia de cualquier escritor.
 
 Estudiar un proxy Maven gestionado solo si las descargas repetidas en frío o los 429 afectan significativamente a CI. Contrastar peticiones y bytes por job, frecuencia de 429 y percentil 95 de resolución con los costes de almacenamiento y operación. Exigir orígenes de confianza, integridad estricta, acceso aislado de solo lectura por consumidor, sin promover escrituras de jobs, caducidad y cuotas. Requiere una decisión independiente del propietario.
 

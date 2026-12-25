@@ -77,11 +77,31 @@ Alpine secdb must include each requested BusyBox or OpenSSL origin once. A verif
 
 For recurring withdrawals, prefer maintained images containing the fixes where feasible. A signed immutable snapshot would also preserve reproducibility but needs guaranteed retention, expiry review and a process for new fixes. Keep the approved live sources until that trade-off is reviewed.
 
-**Simulated updates.** Run `python3 -B implementation/scripts/dependencies/automation.py --family busybox --diff` to print the proposed patch in JSON. The [maintenance workflow](../../../.github/workflows/dependency-maintenance.yml) checks both ecosystems on changes to the adapter. Once on the default branch it also runs daily at 06:17 UTC. After a resolution failure, select **Run workflow** on `main`, the affected ecosystem and `resolution-failure`. A detection run never retries delivery.
+<a id="proposal-review"></a>
+#### Review a package scan
 
-An automation filter such as `busybox` checks its whole ecosystem. The default scans both ecosystems together. All affected families share observations or tests, so simultaneous changes form one Ready proposal with one patch against the same checkout. The single-family branch remains available for an isolated change. A conflicting open automation branch, a change of scope on a coordinated PR, an unknown author or an unclassified change blocks independent publication. A later notice remains visible even if a signed lower update is available. Exit 1 requires review. Incomplete input exits 2.
+From a trusted checkout, use `inventory` above and run the offline suite with the pinned tools. For an existing run, the last two commands query GitHub read-only. Set `RUN_ID` to the ID under review.
 
-The simulator compares versions, package hashes, notices, pins and projected edits. A later Ubuntu query returning the same content keeps the original proposal, snapshot and PR number. A separate exact digest detects a stale plan before simulated publication. There is no live writer.
+```bash
+python3 -B -I -S -m unittest discover -s implementation/tests/unit -p 'test_dependency_*.py'
+gh run list --workflow dependency-maintenance.yml --limit 5
+gh run view "$RUN_ID" --json event,headSha,status,conclusion,jobs,url
+```
+
+Check the exact revision, signed resolution when selected, simulation notices and probe retirement. The [workflow](../../../.github/workflows/dependency-maintenance.yml) is scheduled for 06:17 UTC. An authorized `resolution-failure` scan on main diagnoses a failed install without retrying delivery. For an authorized online diagnosis use `python3 -B implementation/scripts/dependencies/automation.py --family all --diff`. A named family checks its whole ecosystem. Read the JSON and exit status together. The following examples are synthetic.
+
+| Result | Decision |
+| --- | --- |
+| 0 · `current` or `create` with `repeat=unchanged` | Nothing to update or one simulated patch. No PR was sent. For an authorized manual change, reproduce against current main, check advisories, pins, hashes and the exact edits across both consumers. Require the selected validation below. |
+| 1 · `blocked`, `unclassified`, `pending` or outstanding notices | Stop even if a patch exists. Triage notices against signed versions. For conflicts compare all families and competing PRs with their authors. Preserve human edits and ask the owner to choose one proposal. Recompute from the new base after resolution. Never reuse a stale plan or claim a branch by name. |
+| 2 · `incomplete` | No usable plan. Identify discovery or proposal failure. Treat inaccessible repositories and incomplete or duplicate PR pages as unknown. A truncated second page can look like `[]`. Discard the whole scan on partial HTTP responses, ambiguous lengths or interrupted transfers. Never infer withdrawal or absence. |
+| Missing CI, skipped check or changed base/head | Compare the expected selector, events and actual checkout. Explain intentional skips. Keep required checks pending until the correct revision runs. |
+
+For 403/429 check access, quotas and `Retry-After` or reset time. Stop without escalating access or looping. For inconsistent pagination discard the entire read. For a confirmed transient incident, verify recovery with one bounded read before a single authorized retry on the same candidate. [#138 failed](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51376628082/attempts/1) despite signed resolution and [recovered](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51376628082/attempts/2). A signature or hash mismatch requires independent investigation. Keep verification and pins intact.
+
+The simulation retains the original snapshot and number across equivalent Ubuntu scans in the same process. A material change requires a fresh plan. After checking identity and head, it compares the current title and body with the last simulated publication in memory. Missing or edited text blocks reuse (`changed-pr-text`) and invalidates an earlier update (`stale-plan`). Preserve the edit and consult its author. Matching text never proves ownership.
+
+There is no writer or persistent record. A matching live automation PR therefore blocks the CLI. A human must also check for collisions outside `automation/dependencies/`.
 
 APT, glibc and Shadow advance independently. Tests derive the next synthetic UTC snapshot from the latest of the three pins and cover all eight combinations of previous updates. Apply individual and coordinated patches in disposable copies, reread the inventory and rerun the dependency suite there. Unselected families must remain unchanged. Production validation still requires a newer snapshot and version with fresh package hashes.
 
@@ -97,7 +117,15 @@ Check the selected jobs and the tested merge SHA. An unresolved source stops the
 
 Replay the r33 conflict with fixtures. Distinguish missing pins from inaccessible repositories, invalid signatures or indexes, dependency conflicts, wrong architecture and transient network errors. Unknown sources leave verification incomplete. Evaluate immutable package repositories or maintained bases for recurring losses.
 
-Isolate writes in a trusted job with minimal permissions. Never execute untrusted PR code with write credentials. Subject to separate owner approval, use a short-lived GitHub App installation token for branch pushes and PR creation so required CI events can fire. Verify push and PR checks actually run for each new head. Stop before writing if permissions are missing. Keep missing checks pending. The scheduled workflow needs only read access.
+<a id="update-pilot"></a>
+#### Owner decision on a future pilot
+
+**Stay in simulation.** Only a separate, explicit owner decision covering every item below could authorize a bounded pilot. Merging this [design](dependabot-tooling.md#package-governance) grants no write access.
+
+- [ ] Name the accountable maintainer, independent reviewer and revocation owner. Limit the repository, package families, paths, duration and permitted operations.
+- [ ] Approve the App, installation and actor identities, isolated signing, minimum permissions per role, trusted state and race protection.
+- [ ] Specify how to observe real push and PR checks on each head, including approval gates, missing checks, alerts and cleanup. Stop the pilot if propagation is unproven.
+- [ ] Agree on incident handling and rehearse withdrawal. On expiry, ambiguity, integrity failure or unexpected writes, stop publication, [revoke the token](https://docs.github.com/en/rest/apps/installations#revoke-an-installation-access-token), withdraw installation access and disable further signing. Inspect partial refs and PRs with the owner. Confirm read-only scans and independent checks before resuming. Require fresh approval for any new pilot.
 
 #### Dependabot coverage and coordinated review
 
@@ -105,9 +133,11 @@ Isolate writes in a trusted job with minimal permissions. Never execute untruste
 
 [Stack #131](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/131) integrated the CLI, dependency analysis and CI summary at `7516ad359732`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51274083660) passed. #120 is closed.
 
-[Stack #135](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/135) integrated the Surefire 3.7.0 change from #125, the [bounded Maven resolution](java-consumer-validation.md#maven-resolution) and [consumer migration](../java-consumer-quickstart.md) at `b31c152`. The tree matches #134 and [main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51356351099) passed. The owner decides the disposition of #125.
+[Stack #135](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/135) integrated the Surefire 3.7.0 change from #125, the [bounded Maven resolution](java-consumer-validation.md#maven-resolution) and [consumer migration](../java-consumer-quickstart.md) at `b31c152`. The tree matches #134 and [main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51356351099) passed. On 23 December 2026 the PR, issue and open list still showed [#125](https://github.com/tfm-goldenpath/golden-path-lab/pull/125) open. Its only change is already integrated.
 
-Review the [coordinated Actions candidate](github-actions-refresh.md) as one stack. Keep #126 and #127 for comparison until the owner verifies both changes on main and the post-merge checks. Next, scope `design/dependency-update-governance` separately from `feat/advisory-history-coverage`. Writing updates still needs separate owner approval.
+[Stack #139](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/139) integrated the [Actions refresh](github-actions-refresh.md) at `79df2b271685` with #138's tree `094a9869cb57`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51447162297/job/158979112243) passed. #126 and #127 are closed without merging. Pages checks covered local packaging only. No upload or deployment.
+
+**Current** · Review [package governance](dependabot-tooling.md#package-governance) and the [operating procedure](#proposal-review) together. **Next** · Scope `feat/advisory-history-coverage` for notices beyond the bounded window, independently of any writer.
 
 Consider a managed Maven proxy only if repeated cold downloads or 429s materially affect CI. Measure requests and bytes per job, 429 frequency and p95 resolution time against storage and operating costs. Require trusted upstreams, strict integrity checks, read-only isolated consumer access, no promotion of job writes, expiry and storage quotas. This needs a separate owner decision.
 
