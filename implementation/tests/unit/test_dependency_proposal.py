@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'implementation/scripts/dependencies'))
-from proposal import Simulation, plan
+from proposal import APK_SOURCE, Simulation, plan
 from inventory import DEB, inventory, JAVA, SOURCES
 from updates import GUIDES, JAVA_TEST, paths, render, render_many
 sys.path.pop(0)
@@ -48,6 +48,58 @@ def render_batch(root, batch):
 
 
 class ProposalTests(unittest.TestCase):
+    def test_coordinated_review_binds_all_five_families_to_one_exact_plan(self):
+        registry = Simulation()
+        pins = inventory(ROOT)['families']
+        self.assertEqual(set(pins), {'apt', 'busybox', 'glibc', 'openssl', 'shadow'})
+
+        def scan(day):
+            date = next_ubuntu_snapshot(pins, day)
+            withdrawal = dict(classification='withdrawn', advisories=[], source=APK_SOURCE)
+            changes = {name: ubuntu_change(pin, date) if name in DEB else (pin, advance(pin), withdrawal)
+                       for name, pin in pins.items()}
+            return changes, render_batch(ROOT, changes)
+
+        first, later = scan(1), scan(2)
+        planned = registry.preview_many(*first)
+        refreshed = registry.preview_many(*later)
+        self.assertEqual(planned['families'], sorted(pins))
+        self.assertEqual(planned['fingerprint'], refreshed['fingerprint'])
+        self.assertNotEqual(planned['contentDigest'], refreshed['contentDigest'])
+        created = registry.publish_many(planned, *first, authorized=True)
+        self.assertEqual((created['action'], created['number']), ('create', 1))
+        before = copy.deepcopy(vars(registry))
+        repeated = registry.preview_many(*later)
+        self.assertEqual(repeated['action'], 'unchanged')
+        for field in ('fingerprint', 'contentDigest', 'number', 'body'):
+            self.assertEqual(repeated[field], created[field])
+        self.assertEqual(registry.publish_many(repeated, *later, authorized=True), repeated)
+
+        changes = dict(later[0])
+        changes.pop('openssl')
+        partial = changes, render_batch(ROOT, changes)
+        conflict = registry.preview_many(*partial)
+        self.assertEqual(conflict['reason'], 'changed-proposal-scope')
+        self.assertEqual(registry.publish_many(conflict, *partial, authorized=True)['action'], 'blocked')
+        changes['openssl'] = pins['openssl'], advance(pins['openssl'], steps=2), later[0]['openssl'][2]
+        updated = changes, render_batch(ROOT, changes)
+        update = registry.preview_many(*updated)
+        self.assertEqual(update['action'], 'update')
+        self.assertEqual(update['expectedHead'], repeated['expectedHead'])
+        for field in ('fingerprint', 'contentDigest'):
+            self.assertNotEqual(update[field], repeated[field])
+        self.assertEqual(registry.publish_many(update, *updated)['reason'], 'missing-authority')
+        self.assertEqual(registry.publish_many(repeated, *updated, authorized=True)['reason'], 'stale-plan')
+        self.assertEqual(vars(registry), before)
+        self.assertEqual(registry.publish_many(update, *updated, authorized=True), update)
+        after = copy.deepcopy(vars(registry))
+        self.assertEqual(registry.publish_many(update, *updated, authorized=True)['reason'], 'stale-plan')
+        self.assertEqual(vars(registry), after)
+        current = registry.preview_many(*updated)
+        self.assertEqual((current['action'], current['number']), ('unchanged', created['number']))
+        self.assertEqual(current['contentDigest'], update['contentDigest'])
+        self.assertNotEqual(current['expectedHead'], repeated['expectedHead'])
+
     def test_batch_dedup_never_overwrites_a_sibling_on_a_partial_rescan(self):
         original = inventory(ROOT)
         pins = original['families']
@@ -109,7 +161,8 @@ class ProposalTests(unittest.TestCase):
         registry = Simulation()
         created = registry.publish(registry.preview(*args), *args, authorized=True)
         key, = registry._published
-        for invalid in [created['fingerprint'], {}, dict(created, contentDigest='0'*64)]:
+        for invalid in [created['fingerprint'], {}, dict(created, contentDigest='0'*64),
+                        dict(created, title=None), dict(created, body=None)]:
             with self.subTest(invalid=invalid):
                 registry._published[key] = invalid
                 self.assertEqual(registry.preview(*args)['action'], 'blocked')
@@ -128,6 +181,7 @@ class ProposalTests(unittest.TestCase):
         self.assertEqual(repeated['action'], 'unchanged')
         self.assertEqual(registry.pulls, before)
         self.assertEqual(repeated['number'], created['number'])
+        self.assertEqual(repeated['title'], created['title'])
         self.assertEqual(repeated['body'], created['body'])
         self.assertIn(first[2]['snapshot'], repeated['body'])
         self.assertNotIn(later[2]['snapshot'], repeated['body'])
@@ -217,13 +271,16 @@ class ProposalTests(unittest.TestCase):
 
     def test_simulation_create_repeat_update_preserves_number(self):
         registry = Simulation()
+        sibling = dict(number=7, head=dict(ref='human-change'))
+        registry.pulls.append(copy.deepcopy(sibling))
         args = fixture()
         first = registry.publish(registry.preview(*args), *args, authorized=True)
         self.assertEqual(first['action'], 'create')
-        copy_before = copy.deepcopy(registry.pulls)
+        self.assertEqual(first['number'], 8)
+        copy_before = copy.deepcopy(vars(registry))
         same = registry.publish(registry.preview(*args), *args, authorized=True)
         self.assertEqual(same['action'], 'unchanged')
-        self.assertEqual(registry.pulls, copy_before)
+        self.assertEqual(vars(registry), copy_before)
         args[2]['version'] = '1.37.0-r35'
         args[4].update(classification='withdrawn', advisories=[])
         args[3][next(iter(args[3]))] += ' change'
@@ -231,12 +288,13 @@ class ProposalTests(unittest.TestCase):
         self.assertEqual(second['action'], 'update')
         self.assertEqual(first['number'], second['number'])
         self.assertNotEqual(first['fingerprint'], second['fingerprint'])
-        self.assertEqual(len(registry.pulls), 1)
+        self.assertEqual(len(registry.pulls), 2)
+        self.assertIn(sibling, registry.pulls)
         self.assertEqual(registry.preview(*args)['action'], 'unchanged')
 
     def test_foreign_unverified_or_duplicate_pr_cannot_be_updated(self):
         args = fixture()
-        for change in ('fork', 'base', 'draft', 'user', 'head', 'number', 'duplicate', 'auto_merge'):
+        for change in ('fork', 'base', 'draft', 'closed', 'user', 'head', 'number', 'duplicate', 'auto_merge'):
             registry = Simulation()
             registry.publish(registry.preview(*args), *args, authorized=True)
             pr = registry.pulls[0]
@@ -247,6 +305,8 @@ class ProposalTests(unittest.TestCase):
                 pr['base']['ref'] = 'other'
             elif change == 'draft':
                 pr['draft'] = True
+            elif change == 'closed':
+                pr['state'] = 'closed'
             elif change == 'user':
                 pr['user']['id'] += 1
             elif change == 'number':
@@ -257,30 +317,96 @@ class ProposalTests(unittest.TestCase):
                 registry.pulls.append(copy.deepcopy(pr))
             else:
                 pr['auto_merge'] = {'enabled': True}
-            before = copy.deepcopy(registry.pulls)
+            before = copy.deepcopy(vars(registry))
             with self.subTest(change=change):
                 blocked = registry.preview(*args)
                 self.assertEqual(blocked['action'], 'blocked')
                 self.assertEqual(registry.publish(blocked, *args, authorized=True)['action'], 'blocked')
-                self.assertEqual(registry.pulls, before)
+                self.assertEqual(vars(registry), before)
+
+    def test_missing_or_ambiguous_simulated_pr_cannot_be_replaced(self):
+        for case in ('missing', 'renamed', 'orphan', 'collision', 'boolean', 'zero', 'unnumbered'):
+            registry = Simulation()
+            args = fixture()
+            registry.publish(registry.preview(*args), *args, authorized=True)
+            args[2]['version'] = '1.37.0-r35'
+            if case == 'missing':
+                registry.pulls.clear()
+            elif case == 'renamed':
+                registry.pulls[0]['head']['ref'] = 'human-change'
+            elif case == 'orphan':
+                key, = registry._published
+                registry._published[key[0], 2, key[2]] = registry._published[key].copy()
+            else:
+                # True compares equal to 1 in Python. Never remove a sibling by accident.
+                numbers = dict(collision=1, boolean=True, zero=0, unnumbered=None)
+                registry.pulls.append(dict(number=numbers[case], head=dict(ref='human-change')))
+            with self.subTest(case=case):
+                before = copy.deepcopy(vars(registry))
+                proposal = registry.preview(*args)
+                result = registry.publish(proposal, *args, authorized=True)
+                self.assertEqual(vars(registry), before)
+                self.assertEqual((proposal['action'], result['action']), ('blocked', 'blocked'))
+
+    def test_simulation_requires_exact_plan_field_types(self):
+        for field, value in (('number', True), ('number', 1.0), ('draft', 0), ('autoMerge', 0)):
+            with self.subTest(field=field, value=value):
+                registry = Simulation()
+                args = fixture()
+                registry.publish(registry.preview(*args), *args, authorized=True)
+                args[2]['version'] = '1.37.0-r35'
+                expected = registry.preview(*args)
+                self.assertEqual(expected['action'], 'update')
+                before = copy.deepcopy(vars(registry))
+                altered = {**expected, field: value}
+                result = registry.publish(altered, *args, authorized=True)
+                self.assertEqual(result, dict(action='blocked', reason='stale-plan'))
+                self.assertEqual(vars(registry), before)
+
+    def test_simulation_preserves_human_edits_between_preview_and_publish(self):
+        for field in ('title', 'body'):
+            for edit in ('changed', 'missing'):
+                with self.subTest(field=field, edit=edit):
+                    registry = Simulation()
+                    args = fixture()
+                    registry.publish(registry.preview(*args), *args, authorized=True)
+                    args[2]['version'] = '1.37.0-r35'
+                    pending = registry.preview(*args)
+                    self.assertEqual(pending['action'], 'update')
+                    pull, = registry.pulls
+                    if edit == 'changed':
+                        pull[field] += ' (review in progress)'
+                    else:
+                        del pull[field]
+                    before = copy.deepcopy(vars(registry))
+                    repeat = registry.preview(*fixture())
+                    update = registry.preview(*args)
+                    result = registry.publish(pending, *args, authorized=True)
+                    self.assertEqual((repeat['action'], update['action'], result['action']),
+                                     ('blocked', 'blocked', 'blocked'))
+                    self.assertEqual(update['reason'], 'changed-pr-text')
+                    self.assertEqual(result['reason'], 'stale-plan')
+                    self.assertEqual(vars(registry), before)
 
     def test_matching_pr_text_does_not_authorize_an_unknown_head(self):
         registry = Simulation()
         args = fixture()
         pr = registry.publish(registry.preview(*args), *args, authorized=True)
-        registry.pulls[0]['body'] = pr['body'] + pr['fingerprint']
         registry.pulls[0]['head']['sha'] = 'f' * 40
-        result = registry.preview(*args)
-        self.assertEqual(result['action'], 'blocked')
-        self.assertEqual(result['reason'], 'unverified-owner-or-head')
+        for body in (pr['body'], pr['body'] + pr['fingerprint']):
+            registry.pulls[0]['body'] = body
+            result = registry.preview(*args)
+            self.assertEqual(result['action'], 'blocked')
+            self.assertEqual(result['reason'], 'unverified-owner-or-head')
 
     def test_simulation_rechecks_authority_and_detects_races(self):
         registry = Simulation()
         args = fixture()
         expected = registry.preview(*args)
-        for override in ({}, {'authorized': 'yes'}):
+        for override in ({}, {'authorized': 'yes'}, {'authorized': 1}):
             self.assertEqual(registry.publish(expected, *args, **override)['action'], 'blocked')
             self.assertFalse(registry.pulls)
+            self.assertFalse(registry._published)
         registry.publish(expected, *args, authorized=True)
         before = copy.deepcopy(registry.pulls)
         self.assertEqual(registry.publish(expected, *args, authorized=True)['action'], 'blocked')
@@ -289,8 +415,9 @@ class ProposalTests(unittest.TestCase):
         pending = registry.preview(*args)
         self.assertEqual(pending['action'], 'update')
         registry.pulls[0]['head']['sha'] = 'd' * 40
+        before = copy.deepcopy(vars(registry))
         self.assertEqual(registry.publish(pending, *args, authorized=True)['action'], 'blocked')
-        self.assertEqual(registry.pulls[0]['head']['sha'], 'd' * 40)
+        self.assertEqual(vars(registry), before)
 
 
 if __name__ == '__main__':

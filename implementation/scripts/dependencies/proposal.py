@@ -76,8 +76,9 @@ def _matches(existing, branch):
         if not isinstance(pull, dict) or not isinstance(pull.get('head'), dict):
             raise ValueError('Invalid pull request')
         ref = pull['head'].get('ref')
-        if not isinstance(ref, str) or not ref:
-            raise ValueError('Missing pull request branch')
+        # Reject malformed names rather than trimming a possible collision.
+        if not isinstance(ref, str) or not ref or re.search(r'[\x00-\x20\x7f\ud800-\udfff]', ref):
+            raise ValueError('Invalid pull request branch')
         if ref == branch:
             yield pull
 
@@ -165,13 +166,17 @@ def plan_many(changes, files, existing, *, trusted_bot_id=None, published=None):
             or not isinstance(published, dict) or (branch, number, sha) not in published):
         return dict(result, action='blocked', reason='unverified-owner-or-head')
     prior = published[branch, number, sha]
-    if (not isinstance(prior, dict) or not isinstance(prior.get('body'), str)
+    if (not isinstance(prior, dict)
+            or not all(isinstance(prior.get(k), str) and prior[k] for k in ('title', 'body'))
             or not all(isinstance(prior.get(k), str) and re.fullmatch('[a-f0-9]{64}', prior[k])
                        for k in ('fingerprint', 'contentDigest'))
             or prior['contentDigest'][:40] != sha):
         return dict(result, action='blocked', reason='invalid-publication-record')
     if prior.get('families') != families:
         return dict(result, action='blocked', reason='changed-proposal-scope')
+    # Text can veto reuse after the identity checks. An edit need not move the Git head.
+    if pull.get('title') != prior['title'] or pull.get('body') != prior['body']:
+        return dict(result, action='blocked', reason='changed-pr-text')
     if prior['fingerprint'] == digest:
         return dict(result, action='unchanged', number=number, expectedHead=sha,
                     body=prior['body'], contentDigest=prior['contentDigest'])
@@ -189,7 +194,17 @@ class Simulation:
         return self.preview_many(_single(family, current, candidate, findings), files)
 
     def preview_many(self, changes, files):
-        return plan_many(changes, files, self.pulls, trusted_bot_id=1, published=self._published)
+        proposal = plan_many(changes, files, self.pulls, trusted_bot_id=1, published=self._published)
+        if proposal['action'] == 'blocked':
+            return proposal
+        # A simulation owns at most one coordinated PR and its current head.
+        if len(self._published) > 1 or (self._published and proposal['action'] == 'create'):
+            return dict(proposal, action='blocked', reason='orphaned-publication')
+        # Number allocation and replacement both depend on the entire list.
+        numbers = [p.get('number') for p in self.pulls]
+        if any(type(n) is not int or n < 1 for n in numbers) or len(set(numbers)) != len(numbers):
+            return dict(proposal, action='blocked', reason='invalid-pr-numbers')
+        return proposal
 
     def publish(self, expected, family, current, candidate, files, findings, *, authorized=False):
         return self.publish_many(expected, _single(family, current, candidate, findings), files,
@@ -199,7 +214,8 @@ class Simulation:
         if authorized is not True:
             return dict(action='blocked', reason='missing-authority')
         proposal = self.preview_many(changes, files)
-        if proposal != expected:
+        # Dictionary equality alone treats booleans and equal numbers as interchangeable.
+        if proposal != expected or any(type(expected[k]) is not type(v) for k, v in proposal.items()):
             return dict(action='blocked', reason='stale-plan')
         if proposal['action'] not in ('create', 'update'):
             return proposal
@@ -213,6 +229,6 @@ class Simulation:
         self.pulls = [p for p in self.pulls if p['number'] != number] + [pull]
         self._published.pop((branch, number, proposal['expectedHead']), None)
         self._published[branch, number, sha] = dict(
-            fingerprint=proposal['fingerprint'], body=proposal['body'], contentDigest=proposal['contentDigest'],
-            families=proposal['families'].copy())
+            fingerprint=proposal['fingerprint'], contentDigest=proposal['contentDigest'],
+            title=proposal['title'], body=proposal['body'], families=proposal['families'].copy())
         return dict(proposal, number=number)

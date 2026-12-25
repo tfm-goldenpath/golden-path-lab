@@ -1,9 +1,22 @@
-"""Synthetic package revisions for isolated dependency tests."""
+"""Synthetic package revisions and HTTP responses for isolated dependency tests."""
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
+from http.client import HTTPResponse
+from io import BytesIO
 import re
+from unittest.mock import Mock
 
 SNAPSHOT_FORMAT = '%Y%m%dT%H%M%SZ'
+
+
+def response(body, *headers, status=200):
+    """Parse the wire bytes with the same HTTP reader as urllib, without a socket."""
+    lines = [f'HTTP/1.1 {status} Test', *headers, '', '']
+    socket = Mock()
+    socket.makefile.return_value = BytesIO('\r\n'.join(lines).encode('ascii') + body)
+    result = HTTPResponse(socket)
+    result.begin()
+    return result
 
 
 def next_ubuntu_snapshot(pins, days=1):
