@@ -7,7 +7,7 @@ import re
 import sys
 
 from inventory import read_source
-from maintenance import ROOT, FAMILIES, inventory, scan
+from maintenance import ROOT, FAMILIES, inventory, report_coverage, scan
 from proposal import REPOSITORY, Simulation, plan_many
 from sources import get
 from updates import render_many
@@ -99,6 +99,7 @@ def main():
         results = preview(report, diff=args.diff)
         print(json.dumps(dict(mode='simulation', **report, proposals=results), sort_keys=True))
         if actions:
+            report_coverage(report)
             for name, result in results.items():
                 print(f"::notice title=Simulation::{name} {result['action']}")
             for name, entry in report['families'].items():

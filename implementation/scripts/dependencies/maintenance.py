@@ -9,7 +9,7 @@ import sys
 
 from inventory import APK, DEB, inventory, consumer_status
 from packages import discover
-from sources import manifest, advisories, assess
+from sources import NOBLE_ORIGINS, manifest, advisories, assess
 
 ROOT = Path(__file__).resolve().parents[3]
 FAMILIES = ('all', 'apk', 'deb', *APK, *DEB)
@@ -35,10 +35,19 @@ def scan(inv, family, *, simulate):
         rows = discover(dict(inv, families=groups), ecosystem, snapshot=date)
         if rows.keys() != groups.keys():
             raise ValueError('incomplete package discovery')
-        notices = advisories(ecosystem, groups) if simulate else {}
+        coverage = {}
+        notices = advisories(ecosystem, groups, coverage=coverage) if simulate else {}
+        if coverage:
+            result['advisoryCoverage'] = coverage
+            coverage['deb']['atOrBeforePin'] = {}
         for name, current in groups.items():
             observation = rows[name]
             finding = assess(name, current, observation, notices)
+            if coverage:
+                # Each USN has one validated fix per source. assess partitions
+                # later fixes with dpkg. Keep prior counts out of proposal identity.
+                prior = coverage['deb']['matches'][name] - len(finding['advisories']) - len(finding['pendingAdvisories'])
+                coverage['deb']['atOrBeforePin'][name] = prior
             if date:
                 # This is the authenticated query cutoff, distinct from the pin
                 # retained when the fresh index still has identical payloads.
@@ -50,6 +59,22 @@ def scan(inv, family, *, simulate):
             result['families'][name] = dict(current=current, candidate=candidate, **finding) if simulate else {
                 'available': True, 'version': current['version']}
     return result
+
+
+def report_coverage(report):
+    """Only locally defined labels and counters belong in an Actions annotation."""
+    data = report.get('advisoryCoverage', {}).get('deb')
+    if not data:
+        return
+    caps = data['limits']
+    counts = ' '.join(f"{name}={data['matches'][name]:d}/{data['beyond100'][name]:d}"
+                      for name in sorted(NOBLE_ORIGINS.intersection(data['matches'])))
+    print(f"::notice title=Advisory coverage::ubuntu.com/security/notices.json noble public-source-USN "
+          f"complete nontransactional total={data['total']:d} matches/beyond100 {counts} "
+          f"pages={data['pages']:d}/{caps['pages']:d} requests={data['requests']:d}/{caps['requests']:d} "
+          f"bytes={data['bytes']:d}/{caps['bytes']:d} largest={data['largestPageBytes']:d}/{caps['responseBytes']:d} "
+          f"fixes={data['distinctFixes']:d}/{caps['distinctFixes']:d} ms={data['elapsedMs']:d}/{caps['seconds'] * 1000:d} "
+          f"processPeakKiB={data['processPeakKiB']:d} addressSpaceBytes={data['addressSpaceBytes']:d}")
 
 
 def main():
@@ -72,6 +97,8 @@ def main():
             phase = 'discovery'
             report.update(scan(inv, args.family, simulate=args.mode == 'simulate'))
         print(json.dumps(report, sort_keys=True))
+        if os.environ.get('GITHUB_ACTIONS') == 'true':
+            report_coverage(report)
         review = any(item.get('pendingAdvisories') or item.get('unattributedFixes')
                      or item.get('classification') == 'unclassified'
                      for item in report.get('families', {}).values())
