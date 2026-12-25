@@ -55,6 +55,64 @@ Use separate identities and [endpoint permissions](https://docs.github.com/en/re
 2. Serialize per repository. Immediately recheck policy, base, expected head or absence, identity, exact patch and all competing refs and PRs. Require atomic creation or an expected-head guard. [Fast-forward alone](https://docs.github.com/en/rest/git/refs#update-a-reference) cannot compare the old SHA. Stop on uncertainty. Never push to main, force, approve or merge. Recheck after each operation. On drift or a partial write freeze the proposal for human reconciliation without overwriting work.
 3. Before reuse, independently authenticate publication state. [Simulation](../../../implementation/scripts/dependencies/proposal.py) uses bot ID 1 and the first 40 characters of `contentDigest` as a fictitious head. The fingerprint ignores equivalent Ubuntu query times. The exact plan digest includes the snapshot. Neither proves a Git commit. Bind verified repository, installation, actor, PR, branch, base and real head SHAs, tree, family set and both digests to the authorized policy. Recompute wherever possible. Missing, stale, revoked or conflicting bindings block reuse even with identical text. Trusted storage, invalidation and recovery remain design decisions. No record is persisted here.
 
+<a id="notice-coverage"></a>
+### Reading Ubuntu history
+
+Use the [read-only commands and recovery procedure](cloud-execution-plan.md#proposal-review).
+Only `simulate` and `automation.py` read advisories. `inventory` stays offline.
+`verify` checks signed package resolution. A signed index supplies the version,
+hashes and snapshot. A notice can classify a candidate but cannot supply one.
+
+For Noble, read the [public API](https://github.com/canonical/ubuntu-com-security-api/blob/430f9ee4b193a07c67cf27d59af2b85889dbcb8e/webapp/views.py#L727-L814)
+in [pages of 20](https://github.com/canonical/ubuntu-com-security-api/blob/430f9ee4b193a07c67cf27d59af2b85889dbcb8e/webapp/schemas.py#L262-L312).
+Use the reported total and check each page. Text search, dates, USN numbers and
+the first occurrence of the pin cannot establish coverage. Adjacent pages share
+one record. Compare its ID and selected source fixes, reject other duplicate
+IDs and recheck the first page after a multi-page scan. Require evidence for
+every requested origin. Keep distinct USNs for the same fix.
+
+Read `advisoryCoverage.deb` in the JSON or **Advisory coverage** in Actions.
+`complete` means every position in the reported public Noble result was checked.
+`matches/beyond100` gives each origin's source USNs and how many lay beyond
+the former window. `atOrBeforePin` counts prior and equal fixes. Compare
+`advisories` (after the pin through the candidate) and `pendingAdvisories`
+(after the candidate) using Debian ordering, including epochs. The scan does
+not establish a transactional snapshot. Cache lag, undetectable edits between
+pages, hidden or unpublished notices and other releases remain outside that guarantee.
+
+**Synthetic example.** With glibc pinned to `2.39-0ubuntu8.13`, a fix at
+position 101 for a signed `2.39-0ubuntu8.14` is now attributed to that update.
+If the signed candidate is still `.13`, the fix remains pending. Stop and
+review even if a different family has a patch.
+
+[A hosted read](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51843777950/job/160280403351)
+on 25 December 2026 checked 2,062 notices. Of 13 source matches, 11 were outside
+the first 100 (apt 1/1, glibc 11/10, shadow 1/0, total/beyond). All 13 fixes
+were at or before the pin. All five families were current with no pending fixes.
+The simulation step took 265 s and the whole job took 296 s.
+
+| Noble reader | Observed | Stop limit |
+| --- | ---: | ---: |
+| Pages / requests including head check | 109 / 110 | 256 / 257 |
+| Largest / cumulative body bytes | 6,799,972 / 96,233,475 | 16 / 128 MiB |
+| Distinct source and version pairs | 13 | 256 |
+| Reader elapsed time | 245.267 s | 480 s |
+
+The byte ceiling was 72% used. Read one identity-encoded page at a time,
+without decompression or a persistent index. Keep only IDs, page comparisons
+and selected fixes across reads. The Linux process peaked at 80,368 KiB RSS.
+The separate address-space ceiling is 512 MiB or a tighter inherited limit.
+The [first simulation](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51842261352)
+took 315 s including resolution. The reader budget leaves 12 minutes of the
+20-minute job for other work. Reassess growth before increasing any limit.
+
+On `incomplete`, discard all families and inspect the failing phase. Follow the
+[retry rules](cloud-execution-plan.md#proposal-review). Confirm a complete
+read, signed resolution, expected origin counts and probe cleanup before reuse.
+To roll back, revert the reader and its callers and tests together, keeping
+pins and security checks intact. Treat the former window as incomplete and
+review missing history manually until full coverage is restored.
+
 ## Proposals observed on 21 December 2026
 
 At `8c40068` the [npm job](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50799988731) had an existing [CLI proposal #120](https://github.com/tfm-goldenpath/golden-path-lab/pull/120). [Maven](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50799989581) proposed Surefire 3.7.0 in #125. [Actions](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50799988742) proposed setup-node 7.2.0 in #126 and upload-pages-artifact 5.0.1 in #127. All three jobs succeeded. Compatibility remains a separate decision for each proposal. #23 and #72 closed without merging. Main already had AJV 8.20.0, fast-uri 3.1.9 and CLI 0.92.0.

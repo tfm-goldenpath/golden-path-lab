@@ -55,6 +55,69 @@ Usar identidades separadas y [permisos por operación](https://docs.github.com/e
 2. Serializar por repositorio. Volver a comprobar justo antes la política, base, head esperado o ausencia, identidad, parche exacto y todas las referencias y PR competidoras. Exigir creación atómica o una precondición sobre el head. [Avanzar sin forzar](https://docs.github.com/en/rest/git/refs#update-a-reference) no compara el SHA anterior. Parar ante dudas. Nunca escribir en main, forzar, aprobar ni integrar. Verificar tras cada operación. Ante divergencias o escritura parcial, congelar la propuesta para conciliación humana sin sobrescribir trabajo.
 3. Antes de reutilizar, autenticar de forma independiente el estado de publicación. [Simulation](../../../implementation/scripts/dependencies/proposal.py) usa el ID de bot 1 y los primeros 40 caracteres de `contentDigest` como head ficticio. La huella ignora horas de consulta Ubuntu equivalentes. El digest exacto del plan incluye la instantánea. Ninguno acredita un commit Git. Vincular repositorio, instalación, actor, PR, rama, SHA de base y head real, árbol, familias y ambos digests verificados a la política autorizada. Recalcular siempre que sea posible. Un vínculo ausente, obsoleto, revocado o contradictorio bloquea la reutilización incluso con texto idéntico. Queda por decidir el almacenamiento de confianza, su invalidación y recuperación. Aquí no se persiste ningún registro.
 
+<a id="notice-coverage"></a>
+### Cómo interpretar el historial de Ubuntu
+
+Usa los [comandos de lectura y recuperación](cloud-execution-plan.md#proposal-review).
+Solo `simulate` y `automation.py` leen avisos. `inventory` funciona sin red.
+`verify` comprueba la resolución firmada de paquetes. El índice firmado aporta
+la versión, los hashes y la instantánea. El aviso solo clasifica la candidata.
+
+Para Noble, consulta la [API pública](https://github.com/canonical/ubuntu-com-security-api/blob/430f9ee4b193a07c67cf27d59af2b85889dbcb8e/webapp/views.py#L727-L814)
+en [páginas de 20](https://github.com/canonical/ubuntu-com-security-api/blob/430f9ee4b193a07c67cf27d59af2b85889dbcb8e/webapp/schemas.py#L262-L312).
+Usa el total declarado y comprueba cada página. La búsqueda textual, las fechas,
+los números USN y la primera aparición de la versión fijada no acreditan
+cobertura. Las páginas contiguas comparten un registro. Contrasta su ID y las
+correcciones de los orígenes seleccionados, rechaza otros ID repetidos y vuelve
+a comprobar la primera página tras una lectura de varias páginas. Exige avisos
+para cada origen solicitado. Conserva los USN distintos sobre una misma corrección.
+
+Consulta `advisoryCoverage.deb` en el JSON o **Advisory coverage** en Actions.
+`complete` indica que se comprobó cada posición del resultado público declarado
+para Noble. `matches/beyond100` muestra los USN por paquete fuente y cuántos
+quedaban fuera de la ventana anterior. `atOrBeforePin` cuenta correcciones previas
+o iguales a la versión fijada. Compara `advisories` (posteriores a esa versión
+hasta la candidata inclusive) y `pendingAdvisories` (posteriores a la candidata)
+según el orden de Debian, incluida la época. La API carece de instantánea
+transaccional. Quedan fuera de la garantía el retraso de caché, los cambios
+indetectables entre páginas, avisos ocultos o sin publicar y otras series.
+
+**Ejemplo sintético.** Con glibc fijada en `2.39-0ubuntu8.13`, una corrección
+en la posición 101 para la candidata firmada `2.39-0ubuntu8.14` queda ahora
+atribuida a la actualización. Si la candidata firmada sigue en `.13`, la
+corrección queda pendiente. Detente y revisa aunque otra familia tenga un parche.
+
+[La lectura en Actions](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51843777950/job/160280403351)
+del 25 de diciembre de 2026 comprobó 2.062 avisos. De 13 coincidencias por origen,
+11 quedaban fuera de los primeros 100 (apt 1/1, glibc 11/10, shadow 1/0,
+total/fuera). Las 13 correcciones eran anteriores o iguales a la versión fijada.
+Las cinco familias estaban al día, sin correcciones pendientes.
+El paso de simulación duró 265 s y el job completo 296 s.
+
+| Lector de Noble | Observado | Límite de parada |
+| --- | ---: | ---: |
+| Páginas / solicitudes incluida la comprobación inicial repetida | 109 / 110 | 256 / 257 |
+| Bytes del mayor cuerpo / acumulados | 6.799.972 / 96.233.475 | 16 / 128 MiB |
+| Pares distintos de origen y versión | 13 | 256 |
+| Duración del lector | 245,267 s | 480 s |
+
+Se consumió el 72 % del límite de bytes. Se lee una página sin comprimir cada
+vez, sin descompresión ni índice persistente. Entre lecturas solo se guardan ID,
+comparaciones de páginas y correcciones seleccionadas. El proceso Linux alcanzó
+80.368 KiB de memoria residente. El límite independiente de espacio de direcciones
+es de 512 MiB o el heredado si es menor. La
+[primera simulación](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51842261352)
+duró 315 s incluida la resolución. El presupuesto del lector deja 12 minutos de
+los 20 del job para el resto. Revisar el crecimiento antes de ampliar límites.
+
+Ante `incomplete`, descarta todas las familias e identifica la fase fallida.
+Aplica las [reglas de reintento](cloud-execution-plan.md#proposal-review).
+Confirma lectura completa, resolución firmada, conteos previstos por origen y
+retirada de sondas antes de reutilizar el resultado. Para volver atrás, revierte
+juntos el lector, sus consumidores y sus pruebas, manteniendo las versiones y los
+controles de seguridad. Considera incompleta la ventana anterior y revisa a mano
+el historial omitido hasta recuperar la cobertura.
+
 ## Propuestas observadas el 21 de diciembre de 2026
 
 En `8c40068` el [job de npm](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50799988731) ya tenía la [propuesta de CLI #120](https://github.com/tfm-goldenpath/golden-path-lab/pull/120). [Maven](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50799989581) propuso Surefire 3.7.0 en #125. [Actions](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50799988742) propuso setup-node 7.2.0 en #126 y upload-pages-artifact 5.0.1 en #127. Pasaron los tres jobs. La compatibilidad se revisa por separado en cada propuesta. #23 y #72 se cerraron sin integrar. Main ya incluía AJV 8.20.0, fast-uri 3.1.9 y CLI 0.92.0.
