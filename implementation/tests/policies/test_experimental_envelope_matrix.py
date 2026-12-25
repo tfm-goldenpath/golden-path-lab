@@ -230,7 +230,7 @@ class JavaRuntimeTests(unittest.TestCase):
         self.matrix.template = dict(spec=dict(template=dict(spec=copy.deepcopy(spec))))
         self.matrix.get = Mock(return_value=dict(spec=spec))
         self.packages = {'apt':'2.8.4ubuntu0.1', 'libapt-pkg6.0t64':'2.8.4ubuntu0.1',
-                         'libc6':'2.39-0ubuntu8.13', 'libc-bin':'2.39-0ubuntu8.13', 'locales':'2.39-0ubuntu8.13',
+                         'libc6':'2.39-0ubuntu8.14', 'libc-bin':'2.39-0ubuntu8.14', 'locales':'2.39-0ubuntu8.14',
                          'login':'1:4.13+dfsg1-4ubuntu3.4', 'passwd':'1:4.13+dfsg1-4ubuntu3.4'}
         self.components = []
         for name, version in self.packages.items():

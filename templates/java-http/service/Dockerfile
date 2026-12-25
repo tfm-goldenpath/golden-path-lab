@@ -18,7 +18,7 @@ trap 'rm -rf -- "$work"' EXIT
 chmod 0755 "$work"
 mkdir "$work/empty-sources"
 apt_snapshot=20261109T000000Z
-glibc_snapshot=20261210T150000Z
+glibc_snapshot=20261224T232803Z
 shadow_snapshot=20261217T100000Z
 snapshot_apt() {
     timeout -k 5s 60s apt-get -o Acquire::Retries=0 -o Acquire::https::Timeout=15 \
@@ -115,10 +115,10 @@ update_pinned_packages apt "$apt_snapshot" apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2
 ad2ea7f107f250ba88b0bfdba31812a341e3247589647aa2b03b9dc4e8abf8ed  apt_2.8.4ubuntu0.1_amd64.deb
 a50f3e68a793f90b05f44a4b5f2f59f3ec7687e39b5d8bbd1da44c84671fa3d6  libapt-pkg6.0t64_2.8.4ubuntu0.1_amd64.deb
 APT_HASHES
-update_pinned_packages glibc "$glibc_snapshot" libc-bin=2.39-0ubuntu8.13 libc6=2.39-0ubuntu8.13 locales=2.39-0ubuntu8.13 <<'GLIBC_HASHES'
-12b06e00f91375635149b5f6a20da4bb85da6f916a57128dbb429653764fb18b  libc-bin_2.39-0ubuntu8.13_amd64.deb
-e6fe66bfd5bbb40043020611458689937464965f928832128bb952deb6c4e37f  libc6_2.39-0ubuntu8.13_amd64.deb
-235236bc5c63de7e79a1ae940a808b3e3418ea631fb9ecbe8dab7358965e64aa  locales_2.39-0ubuntu8.13_all.deb
+update_pinned_packages glibc "$glibc_snapshot" libc-bin=2.39-0ubuntu8.14 libc6=2.39-0ubuntu8.14 locales=2.39-0ubuntu8.14 <<'GLIBC_HASHES'
+0e0338d2f768c6956f36de80d2687a78f383039aed87858460480026529e712b  libc-bin_2.39-0ubuntu8.14_amd64.deb
+d8a19cfaa7f524f8027ba84763c984c2ca1667cc73f22c8bf9b9f8160e1019b6  libc6_2.39-0ubuntu8.14_amd64.deb
+1afb4a9ad1686b93c757f3bb93377cb0b8269afdd2b66eb7bb6f1b7b11b805ed  locales_2.39-0ubuntu8.14_all.deb
 GLIBC_HASHES
 # APT percent-encodes the epoch in cache names. Ubuntu pool paths omit it.
 update_pinned_packages shadow "$shadow_snapshot" login=1:4.13+dfsg1-4ubuntu3.4 passwd=1:4.13+dfsg1-4ubuntu3.4 <<'SHADOW_HASHES'

@@ -13,7 +13,7 @@ NODE_APK = {'busybox': '1.37.0-r34', 'busybox-binsh': '1.37.0-r34', 'ssl_client'
             'libcrypto3': '3.5.10-r0', 'libssl3': '3.5.10-r0'}
 
 JAVA_DEB = {'apt': '2.8.4ubuntu0.1', 'libapt-pkg6.0t64': '2.8.4ubuntu0.1',
-            'libc-bin': '2.39-0ubuntu8.13', 'libc6': '2.39-0ubuntu8.13', 'locales': '2.39-0ubuntu8.13',
+            'libc-bin': '2.39-0ubuntu8.14', 'libc6': '2.39-0ubuntu8.14', 'locales': '2.39-0ubuntu8.14',
             'login': '1:4.13+dfsg1-4ubuntu3.4', 'passwd': '1:4.13+dfsg1-4ubuntu3.4'}
 JAVA_RUNTIME = dict(installedDeb=JAVA_DEB, uid=10001, memoryLimit='192Mi', maxHeap='64m', advisories={'CVE-2026-150246':'ABSENT'},
                     javaVersion=json.loads((Path(__file__).resolve().parents[3] / 'src/java-toolchain.json').read_bytes())['java'])

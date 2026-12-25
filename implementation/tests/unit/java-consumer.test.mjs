@@ -267,7 +267,7 @@ test('Java runtime installs only the pinned APT, glibc and shadow groups from se
   ].join('\n'), {mode:0o700});
   fs.writeFileSync(join(temp, 'dpkg-query'), [
     '#!/bin/sh', 'case "$3" in apt|libapt-pkg6.0t64) version=2.8.4ubuntu0.1 ;;',
-    'libc6|libc-bin|locales) version=2.39-0ubuntu8.13 ;;',
+    'libc6|libc-bin|locales) version=2.39-0ubuntu8.14 ;;',
     'login|passwd) version=1:4.13+dfsg1-4ubuntu3.4 ;; *) exit 2 ;; esac',
     'case "$MODE:$3" in',
     '  wrong:locales) version=2.39-0ubuntu8.9 ;;',
@@ -278,7 +278,7 @@ test('Java runtime installs only the pinned APT, glibc and shadow groups from se
   const calls = join(temp, 'apt-calls');
   const groups = [
     ['apt','20261109T000000Z','apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2.8.4ubuntu0.1'],
-    ['glibc','20261210T150000Z','libc-bin=2.39-0ubuntu8.13 libc6=2.39-0ubuntu8.13 locales=2.39-0ubuntu8.13'],
+    ['glibc','20261224T232803Z','libc-bin=2.39-0ubuntu8.14 libc6=2.39-0ubuntu8.14 locales=2.39-0ubuntu8.14'],
     ['shadow','20261217T100000Z','login=1:4.13+dfsg1-4ubuntu3.4 passwd=1:4.13+dfsg1-4ubuntu3.4'],
   ];
   for (const [mode, expectedStatus, reason, failedGroup='shadow'] of [

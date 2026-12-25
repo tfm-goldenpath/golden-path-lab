@@ -244,7 +244,7 @@ def success(profile):
             report['consumerCheck'] = 'PASS'
             report['checkedConsumerCommit'] = checks['source']
             for material, key, date in (('apt','runnerSnapshotRequest','20261109T000000Z'),
-                                         ('glibc','runnerGlibcSnapshotRequest','20261210T150000Z'),
+                                         ('glibc','runnerGlibcSnapshotRequest','20261224T232803Z'),
                                          ('shadow','runnerShadowSnapshotRequest','20261217T100000Z')):
                 report[key] = dict(snapshot=date, resource='noble-security/InRelease', curlExit=0, httpStatus='200')
                 rows.append('#7 0.6 Java APT verified material=' + material)
