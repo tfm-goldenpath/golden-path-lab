@@ -145,10 +145,13 @@ de instalarlos y verifica las versiones instaladas. Solo los fallos transitorios
 de descarga admiten un segundo intento con caché nueva. Los errores de firma o
 de hash detienen la construcción.
 
-La actualización de Surefire de 3.6.1 a 3.7.0 cambia el POM revisado. Los
-consumidores pueden mantener juntos el motor y el POM anteriores. Si mezcla
-las revisiones en cualquier sentido, `check` rechaza el POM antes de ejecutar
-código del consumidor.
+[USN-9923-1](https://ubuntu.com/security/notices/USN-9923-1) sustituye
+`2.39-0ubuntu8.13` solo en el entorno de ejecución Java. El constructor se conserva.
+Actualice juntos los dos binarios amd64 y locales, independiente de la arquitectura.
+La instantánea firmada proporciona el índice y el archivo de Ubuntu los bytes.
+Un consumidor existente requiere migración manual. Si mezcla revisiones del motor
+y el Dockerfile o del POM de Surefire 3.6.1 y 3.7.0, `check` falla antes de
+ejecutar código del consumidor.
 
 1. Anote el commit actual del consumidor y el SHA del motor. Compare
    `templates/java-http/` en las revisiones anterior y nueva del motor.
@@ -157,15 +160,21 @@ código del consumidor.
 2. En un único commit dedicado del consumidor, actualice `engine.commit` en
    `golden-path.json` al nuevo SHA completo y haga coincidir `service/pom.xml`,
    `service/Dockerfile` y `service/.dockerignore` byte a byte con la plantilla
-   nueva. Revise también los cambios de `.github/workflows/ci.yml`. Si hay
-   conflictos con personalizaciones, mantenga la pareja anterior hasta resolverlos.
-3. Utilice un checkout limpio del motor en el nuevo SHA. Ejecute `check` y la
-   entrega de desarrollo anteriores sobre el commit del consumidor. Repita
-   `quality` si está habilitado.
+   nueva. Revise también los cambios de `.github/workflows/ci.yml`. Detenga
+   la entrega si hay conflictos.
+3. Antes y después de migrar, compare con el motor de destino limpio mediante
+   `python3 -B "$ENGINE/implementation/scripts/dependencies/maintenance.py" inventory --consumer "$CONSUMER"`.
+   El código 1 enumera las rutas desactualizadas. Exija 0 y `compatible` antes de
+   ejecutar `check` y la entrega de desarrollo anteriores. Repita `quality` si está
+   habilitado. La coincidencia de archivos por sí sola no autentica paquetes.
+   Contraste las versiones instaladas con el SBOM del digest desplegado y revise
+   el análisis del sistema operativo.
 
-**Reversión.** Revierta el commit de migración del consumidor con el SHA,
-el POM y los demás cambios de contrato juntos. Vuelva a apuntar `ENGINE` al
-SHA anotado y repita los controles. Conserve los cambios ajenos a la migración.
+**Recuperación.** En caso de fallo, aísle el servicio afectado. Restablezca juntos
+el SHA del motor y los archivos fijos desde una revisión segura, aprobada y verificada.
+Conserve los cambios ajenos. Revierta el commit de migración solo si su padre sigue
+siendo seguro. Repita los controles en el SHA recuperado. Nunca vuelva a desplegar
+la revisión vulnerable.
 
 ## Puerta optativa de calidad Java
 

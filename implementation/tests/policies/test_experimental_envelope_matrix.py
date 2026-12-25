@@ -284,6 +284,23 @@ class JavaRuntimeTests(unittest.TestCase):
                 with patch.dict(self.outputs, {dpkg:self.outputs[dpkg].replace(row,bad)}), self.assertRaisesRegex(ValueError, 'installed'):
                     self.matrix.java_runtime()
 
+    def test_java_runtime_binds_each_glibc_version_and_architecture_to_the_sbom(self):
+        for name in ('libc-bin', 'libc6', 'locales'):
+            item = next(c for c in self.components if c['name'] == name)
+            others = [c for c in self.components if c is not item]
+            purl = item['purl']
+            arch = 'arch=all' if name == 'locales' else 'arch=amd64'
+            for reason, replacement in [
+                ('absent', []),
+                ('old version', [dict(item, version='2.39-0ubuntu8.13')]),
+                ('old PURL', [dict(item, purl=purl.replace(item['version'], '2.39-0ubuntu8.13'))]),
+                ('missing arch', [dict(item, purl=purl.replace(arch + '&', ''))]),
+                ('wrong arch', [dict(item, purl=purl.replace(arch, 'arch=arm64'))]),
+            ]:
+                with self.subTest(package=name, reason=reason), patch.dict(self.sbom, components=others + replacement):
+                    with self.assertRaisesRegex(ValueError, 'Unexpected SBOM package: ' + name):
+                        self.matrix.java_runtime()
+
     def test_java_runtime_rejects_inconsistent_sbom_or_other_digest(self):
         passwd = self.components[-1]
         for bad in ([], [passwd, passwd], [dict(passwd, version='0')],

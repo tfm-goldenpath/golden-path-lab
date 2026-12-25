@@ -86,6 +86,19 @@ class UpdateTests(unittest.TestCase):
             with self.subTest(family=family, candidate=candidate), self.assertRaises(ValueError):
                 render(self.root, family, candidate)
 
+    def test_glibc_rejects_regression_reused_snapshot_and_one_stale_hash(self):
+        pins = inventory(self.root)['families']
+        current = pins['glibc']
+        candidate = advance(current, next_ubuntu_snapshot(pins))
+        stale = dict(candidate['hashes'], locales=current['hashes']['locales'])
+        for change, error in [
+            (dict(version='2.39-0ubuntu8.13'), 'Expected a later Ubuntu patch'),
+            (dict(snapshot=current['snapshot']), 'Expected a later Ubuntu patch and snapshot'),
+            (dict(hashes=stale), 'Stale package checksum'),
+        ]:
+            with self.subTest(change=change), self.assertRaisesRegex(ValueError, error):
+                render(self.root, 'glibc', dict(candidate, **change))
+
     def test_simultaneous_updates_preserve_all_edits_in_shared_files(self):
         for names in (('busybox', 'openssl'), ('apt', 'glibc', 'shadow'),
                       ('busybox', 'openssl', 'apt', 'glibc', 'shadow')):

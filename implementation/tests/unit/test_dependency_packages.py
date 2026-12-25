@@ -79,6 +79,33 @@ class Packages(unittest.TestCase):
         self.assertEqual(list(result), ['apt', 'glibc'])
         self.assertTrue(all(v['available'] for v in result.values()))
 
+    def test_glibc_pins_bind_each_member_to_its_index_record(self):
+        # Exercise the metadata comparison, not APT authentication or the .deb bytes.
+        inv = inventory()
+        names = ['libc-bin', 'libc6', 'locales']
+        hashes = {name: str(i) * 64 for i, name in enumerate(names, 1)}
+        version = '2.39-0ubuntu8.14'
+        inv['families'] = {'glibc': dict(ecosystem='deb', version=version, packages=names,
+                                         snapshot=DATE, hashes=hashes)}
+        rows = [f'Package: {name}\nSource: glibc\nVersion: {version}\nSHA256: {hashes[name]}\n'
+                f'Architecture: {"all" if name == "locales" else "amd64"}\n\n' for name in names]
+        with patch.object(packages, '_run', return_value=''.join(rows)):
+            self.assertTrue(packages.discover(inv, 'deb')['glibc']['available'])
+        binary, library, data = rows
+        for reason, metadata, error in [
+            ('partial', binary + library, 'deb: incomplete source family'),
+            ('mixed', binary + library + data.replace(version, '2.39-0ubuntu8.13'), 'deb: incomplete source family'),
+            ('missing version', binary + library.replace(f'Version: {version}\n', '') + data, 'invalid package metadata'),
+            ('stale', binary + library.replace(hashes['libc6'], 'a' * 64) + data, 'deb: checksum mismatch'),
+            ('swapped', binary.replace(hashes['libc-bin'], hashes['libc6']) +
+             library.replace(hashes['libc6'], hashes['libc-bin']) + data, 'deb: checksum mismatch'),
+            ('wrong arch', binary + library + data.replace('all', 'amd64'), 'deb: architecture'),
+            ('missing arch', binary.replace('Architecture: amd64\n', '') + library + data, 'invalid package metadata'),
+        ]:
+            with self.subTest(reason=reason), patch.object(packages, '_run', return_value=metadata):
+                with self.assertRaisesRegex(ValueError, error):
+                    packages.discover(inv, 'deb')
+
     def test_retirement_requires_fresh_signed_evidence_and_resolvable_replacement(self):
         with patch.object(packages, '_run', side_effect=[json.dumps(apk_rows()), '']) as run:
             result = packages.discover(inventory(), 'apk')['busybox']
