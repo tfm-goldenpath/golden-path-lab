@@ -163,6 +163,11 @@ class Lifecycle(unittest.TestCase):
             rows=Q.J.collect(work,out,quality_limit=4096)
             self.assertEqual(rows[0]['sha256'],Q.digest(data));self.assertEqual((out/'java-quality-files/service/target/classes/A.class').read_bytes(),data)
 
+def container_info(out):
+    return json.dumps([dict(Id='a'*64, Image='sha256:'+'b'*64,
+                            Config=dict(Image=Q.J.PIN['builderImage'], Labels={'goldenpath.java-test':str(out)}))])
+
+
 class Faults(unittest.TestCase):
     def test_all_maven_failures_and_oom_stay_errors_and_retire(self):
         for status,oom in [(1,False),(0,True)]:
@@ -171,9 +176,10 @@ class Faults(unittest.TestCase):
                 def docker(*args):
                     if args[0]=='create':
                         self.assertIn('2',args);self.assertIn('1g',args);self.assertIn('--read-only',args)
+                        (out/'java-test-container.id').write_text('a'*64)
                         return 'a'*64
-                    if args[:2]==('inspect','--format'):return json.dumps(dict(ExitCode=status,OOMKilled=oom,Running=False,Error=''))
-                    return '[{"Image":"sha256:synthetic"}]'
+                    if args[:2]==('inspect','--format'):return json.dumps(dict(ExitCode=status,OOMKilled=oom,Running=False,Error='', Status='exited', StartedAt='2026-01-01T00:00:00Z'))
+                    return container_info(out)
                 with patch.object(Q.J,'docker',side_effect=docker),patch.object(Q.J,'bounded_client',return_value=status),patch.object(Q.J,'cleanup') as cleanup:
                     code,_,_,retired,errors=Q.J.execute(work,out,['mvn'],CONFIG['limits'])
                     self.assertNotEqual(code,0);self.assertTrue(retired);self.assertEqual(errors[0][0],'execution');cleanup.assert_called_once()
@@ -181,7 +187,11 @@ class Faults(unittest.TestCase):
         for failure in [TimeoutError('original timeout'),InterruptedError('original SIGTERM'),OSError('original ENOSPC')]:
             with self.subTest(failure=failure),tempfile.TemporaryDirectory() as d:
                 work=Path(d)/'work';out=Path(d)/'out';work.mkdir();out.mkdir()
-                def docker(*args):return 'a'*64 if args[0]=='create' else '[{"Image":"sha256:synthetic"}]'
+                def docker(*args):
+                    if args[0]=='create':
+                        (out/'java-test-container.id').write_text('a'*64)
+                        return 'a'*64
+                    return container_info(out)
                 with patch.object(Q.J,'docker',side_effect=docker),patch.object(Q.J,'bounded_client',side_effect=failure),patch.object(Q.J,'cleanup',side_effect=ValueError('cleanup failed')) as cleanup:
                     _,_,_,retired,errors=Q.J.execute(work,out,['mvn'],CONFIG['limits'])
                     self.assertFalse(retired);self.assertIs(errors[0][1],failure);self.assertEqual(errors[1][0],'cleanup');cleanup.assert_called_once()
