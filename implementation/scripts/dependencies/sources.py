@@ -1,11 +1,14 @@
 """Read bounded public metadata. Only signed package indexes may supply candidate versions."""
+from contextlib import contextmanager
 import hashlib
 from http.client import HTTPException
 import json
 import os
 import re
+import signal
 import subprocess
 import tempfile
+import time
 from urllib.error import HTTPError, URLError
 from urllib.request import build_opener, HTTPRedirectHandler
 
@@ -17,19 +20,24 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def get(url):
+MAX_RESPONSE = 16 * 1024**2
+
+
+def get(url, *, limit=MAX_RESPONSE):
     """Fixed public vendor and repository APIs only."""
     try:
         with build_opener(NoRedirect).open(url, timeout=25) as response:
             headers = response.headers
             lengths = headers.get_all('Content-Length', [])
             encodings = headers.get_all('Transfer-Encoding', [])
+            coding = headers.get_all('Content-Encoding', [])
             if (response.status != 200 or 'Content-Range' in headers or headers.defects
+                    or (coding and (len(coding) != 1 or coding[0].lower() != 'identity'))
                     or len(lengths) > 1 or len(encodings) > 1
                     or (encodings and (lengths or encodings[0].lower() != 'chunked'))):
                 raise HTTPException('unexpected metadata framing')
-            data = response.read(16 * 1024**2 + 1)
-            if len(data) > 16 * 1024**2:
+            data = response.read(limit + 1)
+            if len(data) > limit:
                 raise ValueError('metadata too large')
             # A bounded HTTPResponse.read can return a short body without raising IncompleteRead.
             if lengths:
@@ -95,22 +103,28 @@ def manifest(pin):
 # Presence has been checked for these origins in Alpine 3.23 main. New
 # inventory entries need a separate coverage decision before classification.
 SECDB_ORIGINS = frozenset({'busybox', 'openssl'})
+NOBLE_ORIGINS = frozenset({'apt', 'glibc', 'shadow'})
 NOBLE_PAGE = 20
-NOBLE_COVERAGE = 100
+NOBLE_MAX_PAGES = 256
+NOBLE_MAX_BYTES = 128 * 1024**2
+NOBLE_SECONDS = 360
+NOBLE_MAX_FIXES = 256
 DEB_VERSION = r'(?:[0-9]+:)?[0-9][0-9a-zA-Z.+~-]{0,127}'
 
 
-def _feed(url):
+def _feed(data):
     def unique(pairs):
         record = dict(pairs)
         if len(record) != len(pairs):
             raise ValueError('duplicate field in advisory metadata')
         return record
 
-    data = get(url)
+    def reject_constant(_):
+        raise ValueError('invalid advisory JSON')
+
     try:
-        feed = json.loads(data, object_pairs_hook=unique)
-    except (UnicodeError, json.JSONDecodeError, RecursionError):
+        feed = json.loads(data.decode('utf-8'), object_pairs_hook=unique, parse_constant=reject_constant)
+    except (ValueError, RecursionError):
         raise ValueError('invalid advisory JSON') from None
     if not isinstance(feed, dict):
         raise ValueError('invalid advisory metadata')
@@ -122,46 +136,131 @@ def _package_name(name):
     return isinstance(name, str) and re.fullmatch(r'[!-~]+', name) is not None
 
 
-def _noble_notices():
-    """Check every observable pagination invariant. Canonical has no snapshot token."""
-    seen = set()
+@contextmanager
+def _history_timeout():
+    """Bound even DNS and trickling responses in the single-threaded Linux CLI."""
+    class Deadline(Exception):
+        pass
+
+    def expired(*_):
+        raise Deadline
+
+    if signal.getitimer(signal.ITIMER_REAL)[0]:
+        raise ValueError('Ubuntu notices timer unavailable')
+    previous = signal.signal(signal.SIGALRM, expired)
+    try:
+        signal.setitimer(signal.ITIMER_REAL, NOBLE_SECONDS)
+        yield
+    except Deadline:
+        raise ValueError('Ubuntu notices time limit') from None
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def _noble_row(notice, origins):
+    """Project only the public Noble source fixes, never release text or binary names."""
+    code = notice.get('id') if isinstance(notice, dict) else None
+    if (not isinstance(code, str) or not re.fullmatch(r'(?:USN|LSN|SSN)-[0-9]{1,5}-[0-9]{1,2}', code)
+            or notice.get('is_hidden', False) is not False):
+        raise ValueError('invalid Ubuntu notice ID')
+    releases = notice.get('release_packages')
+    packages = releases.get('noble') if isinstance(releases, dict) else None
+    if not isinstance(packages, list) or not packages:
+        raise ValueError('missing Noble notice packages')
+    fixes = {}
+    for pkg in packages:
+        if (not isinstance(pkg, dict) or type(pkg.get('is_source')) is not bool
+                or not _package_name(pkg.get('name'))
+                or not isinstance(pkg.get('version'), str) or not pkg['version'].strip()):
+            raise ValueError('invalid Ubuntu notice package')
+        name = pkg['name']
+        if name not in origins or not pkg['is_source']:
+            continue
+        if (not code.startswith('USN-') or pkg.get('package_type', 'deb') != 'deb'
+                or len(pkg['version']) > 128 or not re.fullmatch(DEB_VERSION, pkg['version'])):
+            raise ValueError('unsupported Ubuntu source advisory')
+        if name in fixes:
+            raise ValueError('ambiguous Ubuntu source advisory')
+        fixes[name] = pkg['version']
+    return code, tuple(sorted(fixes.items()))
+
+
+def _noble_history(origins):
+    """Check page boundaries and revisit the head. This API has no snapshot token."""
+    if not origins or not origins <= NOBLE_ORIGINS:
+        raise ValueError('unknown Ubuntu package coverage')
+    started = time.monotonic()
+    size = largest = requests = 0
     total = None
-    for offset in range(0, NOBLE_COVERAGE, NOBLE_PAGE):
-        page = _feed(f'https://ubuntu.com/security/notices.json?release=noble&limit={NOBLE_PAGE}&offset={offset}')
+
+    def read(offset, *, revisit=False):
+        nonlocal size, largest, requests
+        remaining = NOBLE_MAX_BYTES - size
+        if remaining <= 0:
+            raise ValueError('Ubuntu notices byte limit')
+        # Explicit and default newest order use different cache keys for the final check.
+        url = f'https://ubuntu.com/security/notices.json?release=noble&limit={NOBLE_PAGE}&offset={offset}'
+        data = get(url if revisit else url + '&order=newest', limit=min(MAX_RESPONSE, remaining))
+        requests += 1
+        size += len(data)
+        largest = max(largest, len(data))
+        page = _feed(data)
         if (any(type(page.get(k)) is not int for k in ('offset', 'limit', 'total_results'))
-                or page['offset'] != offset or page['limit'] != NOBLE_PAGE or page['total_results'] < 0
+                or page['offset'] != offset or page['limit'] != NOBLE_PAGE or page['total_results'] <= 0
                 or (total is not None and total != page['total_results'])):
             raise ValueError('inconsistent Ubuntu notices pagination')
-        total = page['total_results']
-        coverage = min(total, NOBLE_COVERAGE)
-        notices = page.get('notices')
-        if not isinstance(notices, list) or len(notices) != min(NOBLE_PAGE, coverage - offset):
+        count = page['total_results']
+        if count > 1 + NOBLE_MAX_PAGES * (NOBLE_PAGE - 1):
+            raise ValueError('Ubuntu notices page limit')
+        rows = page.get('notices')
+        if not isinstance(rows, list) or len(rows) != min(NOBLE_PAGE, count - offset):
             raise ValueError('incomplete Ubuntu notices page')
-        for notice in notices:
-            code = notice.get('id') if isinstance(notice, dict) else None
-            if (not isinstance(code, str) or not re.fullmatch(r'(?:USN|LSN|SSN)-[0-9]{1,5}-[0-9]{1,2}', code)
-                    or code in seen):
-                raise ValueError('invalid or duplicate Ubuntu notice ID')
-            seen.add(code)
-            releases = notice.get('release_packages')
-            packages = releases.get('noble') if isinstance(releases, dict) else None
-            if not isinstance(packages, list) or not packages:
-                raise ValueError('missing Noble notice packages')
-            for pkg in packages:
-                if (not isinstance(pkg, dict) or type(pkg.get('is_source')) is not bool
-                        or not _package_name(pkg.get('name'))
-                        or not isinstance(pkg.get('version'), str) or not pkg['version'].strip()):
-                    raise ValueError('invalid Ubuntu notice package')
-            yield notice
-        if len(seen) == coverage:
-            return
+        return count, [_noble_row(row, origins) for row in rows]
+
+    result, seen = {}, set()
+    counts = dict.fromkeys(origins, 0)
+    older = dict.fromkeys(origins, 0)
+    with _history_timeout():
+        total, first = read(0)
+        rows = first
+        while True:
+            for code, fixes in rows:
+                if code in seen:
+                    raise ValueError('duplicate Ubuntu notice ID')
+                seen.add(code)
+                for name, version in fixes:
+                    counts[name] += 1
+                    if len(seen) > 100:
+                        older[name] += 1
+                    result.setdefault((name, version), []).append(
+                        dict(id=code, url='https://ubuntu.com/security/notices/' + code))
+                    if len(result) > NOBLE_MAX_FIXES:
+                        raise ValueError('Ubuntu notices fix limit')
+            if len(seen) == total:
+                break
+            # One shared record catches a shifted boundary even at a constant total.
+            _, following = read(len(seen) - 1)
+            if following[0] != rows[-1]:
+                raise ValueError('inconsistent Ubuntu notices boundary')
+            rows = following[1:]
+        pages = requests
+        if pages > 1 and read(0, revisit=True)[1] != first:
+            raise ValueError('changed Ubuntu notices head')
+        if not all(counts.values()):
+            raise ValueError('incomplete Ubuntu origin coverage')
+    elapsed = time.monotonic() - started
+    if elapsed >= NOBLE_SECONDS:
+        raise ValueError('Ubuntu notices time limit')
+    return result, dict(total=total, pages=pages, requests=requests, bytes=size, largestPageBytes=largest,
+                        elapsedMs=round(elapsed * 1000), matches=counts, beyond100=older)
 
 
 def _alpine_advisories(families):
     expected = set(families)
     if not expected or not expected <= SECDB_ORIGINS:
         raise ValueError('unknown Alpine package coverage')
-    feed = _feed('https://secdb.alpinelinux.org/v3.23/main.json')
+    feed = _feed(get('https://secdb.alpinelinux.org/v3.23/main.json'))
     if (feed.get('distroversion') != 'v3.23' or feed.get('reponame') != 'main'
             or not isinstance(feed.get('packages'), list)):
         raise ValueError('unknown Alpine feed')
@@ -193,17 +292,7 @@ def advisories(ecosystem, families):
         return _alpine_advisories(families)
     if ecosystem != 'deb':
         raise ValueError('unknown ecosystem')
-    result = {}
-    for notice in _noble_notices():
-        usn = notice['id']
-        for pkg in notice['release_packages']['noble']:
-            if pkg['name'] not in families or not pkg['is_source']:
-                continue
-            if not usn.startswith('USN-') or not re.fullmatch(DEB_VERSION, pkg['version']):
-                raise ValueError('unsupported Ubuntu source advisory')
-            key = (pkg['name'], pkg['version'])
-            result.setdefault(key, []).append(dict(id=usn, url='https://ubuntu.com/security/notices/' + usn))
-    return result
+    return _noble_history(set(families))[0]
 
 
 def _later(ecosystem, version, baseline):

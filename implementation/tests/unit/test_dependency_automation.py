@@ -93,7 +93,8 @@ class Automation(unittest.TestCase):
         for name in APK:
             fixes = {intermediate[name]: ['CVE-2026-12345']} if name in selected else {}
             alpine['packages'].append(dict(pkg=dict(name=name, secfixes=fixes)))
-        items = [dict(name=name, is_source=True, version=intermediate[name]) for name in DEB if name in selected]
+        items = [dict(name=name, is_source=True, version=intermediate.get(name, pins[name]['version']))
+                 for name in DEB]
         notices = [dict(id='USN-9998-1', release_packages={'noble': items})]
         if 'shadow' in selected:
             later = advance(pins['shadow'], cutoff, steps=3)['version']

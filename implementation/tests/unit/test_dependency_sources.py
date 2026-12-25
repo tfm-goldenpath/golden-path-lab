@@ -22,11 +22,15 @@ def noble_page(total, offset=0):
 
 
 def feed(kind, families, *pages):
-    with patch.object(sources, 'get', side_effect=[json.dumps(p).encode() for p in pages]) as get:
+    revisit = kind == 'deb' and len(pages) > 1
+    reads = [*pages, pages[0]] if revisit else pages
+    with patch.object(sources, 'get', side_effect=[json.dumps(p).encode() for p in reads]) as get:
         results = sources.advisories(kind, families)
     if kind == 'deb':
-        expected = [f'https://ubuntu.com/security/notices.json?release=noble&limit=20&offset={i*20}'
+        expected = [f'https://ubuntu.com/security/notices.json?release=noble&limit=20&offset={i*19}&order=newest'
                     for i in range(len(pages))]
+        if revisit:
+            expected.append('https://ubuntu.com/security/notices.json?release=noble&limit=20&offset=0')
         if [call.args[0] for call in get.call_args_list] != expected:
             raise AssertionError('unexpected pagination')
     return results
@@ -43,6 +47,8 @@ class TestSources(unittest.TestCase):
                 ('short', response(b'[]', 'Content-Length: 192'), None),
                 ('unfinished', response(b'2\r\n[]\r\n', 'Transfer-Encoding: chunked'), None),
                 ('partial', response(b'[]', status=206), None),
+                ('compressed', response(b'[]', 'Content-Encoding: gzip'), None),
+                ('ambiguous coding', response(b'[]', 'Content-Encoding: identity', 'Content-Encoding: identity'), None),
                 ('range', response(b'[]', 'Content-Range: bytes 0-1/192'), None),
                 ('duplicate', response(b'[]', 'Content-Length: 2', 'Content-Length: 192'), None),
                 ('combined', response(b'[]', 'Content-Length: 2, 192'), None),
@@ -82,7 +88,8 @@ class TestSources(unittest.TestCase):
         url = 'https://example.invalid/?token=PRIVATE'
         for error, reason in ((HTTPException('PRIVATE'), 'metadata transport error'),
                               (sources.HTTPError(url, 403, 'PRIVATE', {}, None), 'metadata HTTP 403'),
-                              (sources.HTTPError(url, 429, 'PRIVATE', {}, None), 'metadata HTTP 429')):
+                              (sources.HTTPError(url, 429, 'PRIVATE', {}, None), 'metadata HTTP 429'),
+                              (sources.HTTPError(url, 503, 'PRIVATE', {}, None), 'metadata HTTP 503')):
             with self.subTest(reason=reason), patch.object(sources, 'build_opener') as opener, \
                     self.assertRaisesRegex(ValueError, f'^{reason}$'):
                 opener.return_value.open.side_effect = error
@@ -258,25 +265,105 @@ class TestSources(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     sources.advisories(kind, ['busybox'])
 
-    def test_noble_coverage_stops_at_total_or_one_hundred(self):
-        for total in (0, 1, 20, 33, 40, 100, 101, 2043):
+    def test_noble_recovers_an_applicable_notice_at_position_101(self):
+        from urllib.parse import parse_qs, urlsplit
+
+        def vendor(url, **kwargs):
+            offset = int(parse_qs(urlsplit(url).query)['offset'][0])
+            page = noble_page(101, offset)
+            for notice in page['notices']:
+                if notice['id'] == 'USN-1-1':
+                    notice['release_packages']['noble'] = [
+                        dict(name='glibc', is_source=True, version='2.39-0ubuntu8.14')]
+            return json.dumps(page).encode()
+
+        with patch.object(sources, 'get', side_effect=vendor):
+            matches = sources.advisories('deb', ['glibc'])
+        self.assertIn(('glibc', '2.39-0ubuntu8.14'), matches)
+        self.assertEqual([row['id'] for row in matches['glibc', '2.39-0ubuntu8.14']], ['USN-1-1'])
+
+    def test_noble_coverage_checks_the_entire_total_with_overlapping_pages(self):
+        for total in (1, 20, 21, 33, 39, 40, 99, 100, 101, 210):
             with self.subTest(total=total):
-                coverage = min(total, 100)
-                pages = [noble_page(total, offset) for offset in range(0, max(coverage, 1), 20)]
+                pages = [noble_page(total, offset) for offset in range(0, max(total - 1, 1), 19)]
                 notices = feed('deb', ['apt'], *pages)
                 self.assertEqual([row['id'] for group in notices.values() for row in group],
-                                 [f'USN-{i}-1' for i in range(total, total-coverage, -1)])
+                                 [f'USN-{i}-1' for i in range(total, 0, -1)])
 
     def test_noble_pages_cannot_skip_a_notice_without_duplicates(self):
-        first, shifted = noble_page(101), noble_page(100, 20)
+        first, shifted = noble_page(101), noble_page(100, 19)
         self.assertEqual(first['notices'][-1]['id'], 'USN-82-1')
-        self.assertEqual(shifted['notices'][0]['id'], 'USN-80-1')
+        self.assertEqual(shifted['notices'][0]['id'], 'USN-81-1')
         with self.assertRaisesRegex(ValueError, 'pagination'):
-            feed('deb', ['apt'], first, shifted, *(noble_page(100, i) for i in (40, 60, 80)))
+            feed('deb', ['apt'], first, shifted)
+
+    def test_constant_total_cannot_hide_a_changed_boundary_duplicate_or_changed_head(self):
+        first = noble_page(22)
+        for reason in ('id', 'fix', 'duplicate', 'head'):
+            second, check = noble_page(22, 19), noble_page(22)
+            if reason == 'id':
+                second['notices'][0]['id'] = 'USN-499-1'
+            elif reason == 'fix':
+                second['notices'][0]['release_packages']['noble'][0]['version'] = '2.8.4ubuntu0.98'
+            elif reason == 'duplicate':
+                second['notices'][1] = first['notices'][0]
+            else:
+                check['notices'][0]['id'] = 'USN-498-1'
+            reads = [json.dumps(p).encode() for p in (first, second, check)]
+            with self.subTest(reason=reason), patch.object(sources, 'get', side_effect=reads):
+                with self.assertRaisesRegex(ValueError, 'boundary|duplicate|changed'):
+                    sources.advisories('deb', ['apt'])
+
+    def test_unverified_history_is_not_an_empty_security_result(self):
+        with self.assertRaisesRegex(ValueError, 'pagination'):
+            feed('deb', ['apt'], noble_page(0))
+        with self.assertRaisesRegex(ValueError, 'origin coverage'):
+            feed('deb', ['apt', 'glibc'], noble_page(2))
+        for change in (dict(is_source=False), dict(name='unrelated'), dict(package_type='python')):
+            page = noble_page(1)
+            pkg = page['notices'][0]['release_packages']['noble'][0]
+            page['notices'][0]['release_packages']['jammy'] = [pkg.copy()]
+            pkg.update(change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                feed('deb', ['apt'], page)
+        page = noble_page(1)
+        page['notices'][0]['release_packages']['noble'].append(dict(name='apt', version='3', is_source=True))
+        with self.assertRaisesRegex(ValueError, 'ambiguous'):
+            feed('deb', ['apt'], page)
+
+    def test_noble_limits_fail_before_returning_a_partial_result(self):
+        first, second = noble_page(21), noble_page(21, 19)
+        with patch.object(sources, 'NOBLE_MAX_PAGES', 2):
+            self.assertEqual(len(feed('deb', ['apt'], noble_page(39), noble_page(39, 19))), 39)
+        with patch.object(sources, 'NOBLE_MAX_PAGES', 1), self.assertRaisesRegex(ValueError, 'page limit'):
+            feed('deb', ['apt'], first)
+        with patch.object(sources, 'NOBLE_MAX_FIXES', 20), self.assertRaisesRegex(ValueError, 'fix limit'):
+            feed('deb', ['apt'], first, second)
+        data = json.dumps(first).encode()
+        with patch.object(sources, 'NOBLE_MAX_BYTES', len(data)), self.assertRaisesRegex(ValueError, 'byte limit'):
+            feed('deb', ['apt'], first)
+        with patch.object(sources, 'NOBLE_MAX_BYTES', len(data) + 1), patch.object(sources, 'build_opener') as opener:
+            opener.return_value.open.side_effect = [response(data), response(json.dumps(second).encode())]
+            with self.assertRaisesRegex(ValueError, 'too large'):
+                sources.advisories('deb', ['apt'])
+        with patch.object(sources.time, 'monotonic', side_effect=[0, sources.NOBLE_SECONDS]):
+            with self.assertRaisesRegex(ValueError, 'time limit'):
+                feed('deb', ['apt'], noble_page(1))
+
+    def test_history_deadline_interrupts_a_stalled_read_and_restores_the_handler(self):
+        import signal
+        previous = signal.getsignal(signal.SIGALRM)
+        with patch.object(sources, 'get', side_effect=lambda *a, **k: signal.raise_signal(signal.SIGALRM)):
+            with self.assertRaisesRegex(ValueError, 'time limit'):
+                sources.advisories('deb', ['apt'])
+        self.assertEqual(signal.getsignal(signal.SIGALRM), previous)
+        self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0, 0))
 
     def test_ambiguous_json_or_unrecognized_applicable_notice_is_incomplete(self):
-        for raw in (b'{"notices": [], "offset": 0, "offset": 0, "limit": 20, "total_results": 0}',
-                    b'{"notices":', b'[]'):
+        valid = json.dumps(noble_page(1)).encode()
+        for raw in (valid.replace(b'"is_source": true', b'"is_source": false, "is_source": true'),
+                    b'{"notices":', b'[]', valid.decode().encode('utf-16'),
+                    *(b'{"unused":' + n + b',' + valid[1:] for n in (b'NaN', b'Infinity', b'-Infinity'))):
             with patch.object(sources, 'get', return_value=raw), self.assertRaises(ValueError):
                 sources.advisories('deb', ['apt'])
         page = noble_page(2)
@@ -303,10 +390,10 @@ class TestSources(unittest.TestCase):
 
     def test_noble_rejects_incomplete_or_repeated_later_pages(self):
         for fields in (dict(offset=0), dict(limit=1), dict(notices=[]),
-                       dict(notices=noble_page(22, 20)['notices'][:1]),
-                       dict(notices=noble_page(22)['notices'][:2])):
+                       dict(notices=noble_page(22, 19)['notices'][:1]),
+                       dict(notices=noble_page(22)['notices'][:3])):
             with self.subTest(fields=fields), self.assertRaises(ValueError):
-                feed('deb', ['apt'], noble_page(22), dict(noble_page(22, 20), **fields))
+                feed('deb', ['apt'], noble_page(22), dict(noble_page(22, 19), **fields))
 
     def test_malformed_noble_notice_is_not_skipped(self):
         valid = noble_page(1)['notices'][0]
@@ -315,7 +402,8 @@ class TestSources(unittest.TestCase):
             None, {}, [], [None], [{}], [dict(name='', is_source=True, version='1')],
             [dict(name='apt ', is_source=True, version='1')], [dict(name='apt', is_source=True)],
             [dict(name='apt', is_source=True, version=None)],
-            [dict(name='apt', is_source=True, version='bad version')]))
+            [dict(name='apt', is_source=True, version='bad version')],
+            [dict(name='apt', is_source=True, version='1' * 128 + ':1')]))
         for row in bad:
             page = noble_page(2)
             page['notices'][-1] = row
