@@ -60,8 +60,10 @@ Usar identidades separadas y [permisos por operación](https://docs.github.com/e
 
 Usa los [comandos de lectura y recuperación](cloud-execution-plan.md#proposal-review).
 Solo `simulate` y `automation.py` leen avisos. `inventory` funciona sin red.
-`verify` comprueba la resolución firmada de paquetes. El índice firmado aporta
-la versión, los hashes y la instantánea. El aviso solo clasifica la candidata.
+`verify` comprueba la resolución firmada de paquetes. La CLI elige el instante UTC
+de consulta (`checkedSnapshot`). El índice firmado autentica las versiones y los
+hashes en ese instante. Si la versión no cambia, se conserva la instantánea
+original. El aviso solo clasifica la candidata.
 
 Para Noble, consulta la [API pública](https://github.com/canonical/ubuntu-com-security-api/blob/430f9ee4b193a07c67cf27d59af2b85889dbcb8e/webapp/views.py#L727-L814)
 en [páginas de 20](https://github.com/canonical/ubuntu-com-security-api/blob/430f9ee4b193a07c67cf27d59af2b85889dbcb8e/webapp/schemas.py#L262-L312).

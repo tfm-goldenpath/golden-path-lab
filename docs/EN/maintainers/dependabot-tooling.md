@@ -60,8 +60,10 @@ Use separate identities and [endpoint permissions](https://docs.github.com/en/re
 
 Use the [read-only commands and recovery procedure](cloud-execution-plan.md#proposal-review).
 Only `simulate` and `automation.py` read advisories. `inventory` stays offline.
-`verify` checks signed package resolution. A signed index supplies the version,
-hashes and snapshot. A notice can classify a candidate but cannot supply one.
+`verify` checks signed package resolution. The CLI chooses the UTC query cutoff
+(`checkedSnapshot`). The signed index authenticates versions and hashes at that
+cutoff. An unchanged version keeps its original snapshot. A notice can classify
+a candidate but cannot supply one.
 
 For Noble, read the [public API](https://github.com/canonical/ubuntu-com-security-api/blob/430f9ee4b193a07c67cf27d59af2b85889dbcb8e/webapp/views.py#L727-L814)
 in [pages of 20](https://github.com/canonical/ubuntu-com-security-api/blob/430f9ee4b193a07c67cf27d59af2b85889dbcb8e/webapp/schemas.py#L262-L312).
