@@ -7,11 +7,11 @@
 [M2.7 owner acceptance](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710) covers stack #115 at `f22a64d`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) passed on the reviewed #114 tree. [M2.7.1](../docs/EN/maintainers/cloud-execution-plan.md#m271) integrated via #119 at `995ff0f` on 21 December 2026. [Post-merge CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50751170562) passed on the reviewed #118 tree. Signed package detection remains read-only. [Dependabot coverage](../docs/EN/maintainers/dependabot-tooling.md) merged in #124 at `8c40068`. Main CI and the first npm, Maven and Actions jobs on that revision passed. #23 and #72 closed without merging.
 [Stack #131](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/131) integrated #128–130 at `7516ad359732`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51274083660) passed. #120 is closed.
 
-[Stack #135](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/135) integrated [Surefire 3.7.0 and bounded Maven concurrency](../docs/EN/maintainers/java-consumer-validation.md#surefire-compatibility) at `b31c152` with the reviewed #134 tree. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51356351099) passed. [#125](https://github.com/tfm-goldenpath/golden-path-lab/pull/125) still appeared open on 23 December 2026 despite its sole change being integrated.
+[Stack #135](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/135) integrated [Surefire 3.7.0 and bounded Maven concurrency](../docs/EN/maintainers/java-consumer-validation.md#surefire-compatibility) at `b31c152` with the reviewed #134 tree. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51356351099) passed. [#125](https://github.com/tfm-goldenpath/golden-path-lab/pull/125) closed without merging on 24 December after its only change landed through #135.
 
 [Stack #139](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/139) integrated the [Actions refresh](../docs/EN/maintainers/github-actions-refresh.md) at `79df2b271685` with the reviewed #138 tree. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51447162297/job/158979112243) passed. #126 and #127 are closed without merging. Pages packaging was checked offline. Upload and deployment remain NOT_EXECUTED.
 
-Review the [update authority boundary](../docs/EN/maintainers/dependabot-tooling.md#package-governance), offline regressions and [recovery procedure](../docs/EN/maintainers/cloud-execution-plan.md#proposal-review) together. Linux package publication stays disabled. A [future pilot](../docs/EN/maintainers/cloud-execution-plan.md#update-pilot) requires separate owner approval.
+[Package governance #143](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/143) at `bca2c99462b6` ([CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51745971122)) and the [glibc stack #147](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/147) at `3d079cc48ace` ([CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51840671194)) are integrated. Linux package publication stays disabled. A [future pilot](../docs/EN/maintainers/cloud-execution-plan.md#update-pilot) requires separate owner approval.
 
 ### BLOCKED
 
@@ -19,7 +19,7 @@ Technical M2, M3 and GP-RC1 need supported independent admission and exact selec
 
 ### NEXT
 
-1. Scope `feat/advisory-history-coverage` next. Address missed notices outside the bounded window independently of any writer.
+1. Review `feat/advisory-history-coverage`, its simulation and [operator guidance](../docs/EN/maintainers/dependabot-tooling.md#notice-coverage) together. If integrated, compare the first scheduled scan on that base with the PR checks for origin counts, incident handling and remaining budget. No manual dispatch or writer.
 2. Keep [D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) PROPOSED / PENDING_OWNER_APPROVAL. The fixed matrix remains PARTIAL. F13 pre-issuance admission remains NOT_EXECUTED. Prefer option 2 for GP-RC1 and option 4 while support is missing.
 3. Reopen M2.8 on `spike/supported-admission-revalidation` only for a maintained release with a supported patched Kubernetes combination and a credible path to exact selection. Follow the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27) through M2 closure, M3, GP-RC1 and distribution.
 
