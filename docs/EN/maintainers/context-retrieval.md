@@ -25,6 +25,95 @@ normal CI model call. `AGENTS.md`, product/laboratory behavior and global pins a
 unchanged. The admission investigation remains **INCONCLUSIVE**; merged PR #68
 is not approval of its adoption or human review.
 
+## SpannerCG feasibility — 24 December 2026
+
+**Defer adoption. Effective savings: NOT_EXECUTED.** Keep the [repository map](repository-map.md),
+`rg` and `jq`. Pilot [#69](https://github.com/tfm-goldenpath/golden-path-lab/pull/69)
+remains inconclusive (eligible A/B/C 6/5/0). The [vendor post][scg-blog]
+was inaccessible through the proxy, as were pricing and Omni licensing details.
+Its reported ceiling of 50% has no verified date or methodology here and gives
+no estimate for Codex or this repository.
+
+### What can be checked today
+
+At `e810c3c0cf60551119bf83c149b5f8e49bdb9359`, counting regular files by basename and suffix
+from `git ls-tree -rl HEAD` (modes 100644/100755) gives 698 files, 8791751 bytes
+and 243 separate symlinks. Markdown 225, JS including MJS/CJS 173, Python 142,
+shell (.sh) 52, JSON 51, YAML 12, Dockerfile 10, Rego 3, Java 2, XML 1, other 27.
+Only metadata was counted. From this checkout, the scoped searches below emit
+21/2904, 6/582, 18/2282 and 10/705 lines/bytes respectively, including paths
+and newlines. These describe retrieval volume. They cannot establish symbol
+accuracy, graph use or token savings.
+
+```bash
+d=implementation/scripts/dependencies
+u=implementation/tests/unit
+count_scoped_matches() { rg --no-config -n --no-heading --color never --with-filename "$@" | wc -lc; }
+count_scoped_matches 'glibc|libc-bin|libc6|locales' templates/java-http/service/Dockerfile "$d"/{inventory,packages,updates}.py implementation/tests/integration/experimental-envelope-observations.py "$u"/java-consumer.test.mjs
+count_scoped_matches 'action_uses|uses:|namespace workflow' .github/workflows/ci.yml implementation/policies/conftest/workflow.rego implementation/scripts/check-policies.sh
+count_scoped_matches 'preview\(|render_many\(' "$d"/{automation,updates}.py "$u"/test_dependency_{automation,updates}.py
+jq -c '.entries[]|select(.path|startswith("implementation/scripts/dependencies/"))|[.path,.profile]' docs/EN/maintainers/repository-inventory.json | wc -lc
+```
+
+The [23 December source][scg-spec] declares `@google-cloud/spannercg` 0.1.19
+(Node ^22.16.0 or >=24). [Unreleased changes][scg-changes] include Omni and
+`--no-local-state`. Evaluate this commit separately from a published package.
+
+- Verify glibc's three pins across the Dockerfile shell transaction, Python
+  inventory and renderer, observations and JS tests. The built-in
+  [grammars][scg-parser] cover JS, Python and Java (317 paths by extension),
+  leaving shell, Dockerfile, Rego, Markdown and generic JSON to text searches.
+  Maven POMs do not get MyBatis mappings.
+- Trace workflow `uses` through the shell namespace selection to Rego
+  `action_uses` and its `ACTION_SHA` denial rule. YAML file tracking cannot prove that rule.
+- Follow `preview` → `render_many` into both test modules. Use the inventory
+  to check responsibilities and check call sites in source. Tree-sitter extracts nodes.
+  [SCIP][scg-scip] requires language-specific indexes for resolved cross-file
+  edges. Verify heuristic links outside coverage. The [CLI][scg-cli] offers
+  index, sync, query, explore, callers, callees and impact. With stdio MCP,
+  require actual results because [advice can mask a backend error][scg-mcp].
+
+### Decision and possible follow-up
+
+A [local SQLite index][scg-local] persists a database and uses WAL. Disposable
+scratch with [`--no-local-state`][scg-writer] still needs Spanner (Cloud or
+Omni, including local Omni). Even with [source storage off][scg-config],
+[paths, hashes, signatures and docstrings][scg-schema]
+can persist. [Cloud Spanner][scg-cloud] needs project approval, ADC, IAM,
+catalog and repository databases. Price compute (including idle), storage,
+transfer and sync by region before considering its 1–3 node Enterprise setup.
+[Omni][scg-omni] avoids ADC but the Linux x86-64 Docker example uses host
+networking, a persistent volume and 4 CPUs at 4 GB each. That leaves no CPU
+or RAM margin here (4 CPUs, 16 GB RAM, 32 GB disk). No backend is authorized.
+
+**Deferred task for owner review.** Only after privacy, budget and lifecycle
+approval, consider a disposable SQLite-only pilot with an explicit source allowlist.
+Exclude secrets, evidence and generated data. Verify deletion and expiry.
+Freeze the same SHA, tasks above, blind scoring rubric, instructions, model,
+initial context, tool and time budgets. Counterbalance AB/BA in isolated sessions.
+A uses the map and text commands. B adds graph access. Require a preflight,
+a successful graph query in B and source citations in both. Apply #69 validity
+checks, retain invalid attempts and timeouts in totals and score valid failures.
+Compare accuracy, tool calls, latency, limits hit and input (uncached plus
+cached once) and output tokens separately. Measure initial and incremental
+index time, staleness, peak RAM and disk. Require equivalent or better quality,
+reproducible net savings and enough uses before expiry to amortize each rebuild
+(build cost divided by positive savings per task after sync and operating costs).
+
+[scg-spec]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/package.json#L1-L78
+[scg-changes]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/CHANGELOG.md#L8-L22
+[scg-parser]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/extraction/grammars.ts#L67-L210
+[scg-scip]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/extraction/scip-adapter.ts#L10-L29
+[scg-cli]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/bin/codegraph.ts#L1455-L1466
+[scg-mcp]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/mcp/tools.ts#L870-L901
+[scg-local]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/bin/codegraph.ts#L1519-L1532
+[scg-writer]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/bin/codegraph.ts#L1489-L1494
+[scg-cloud]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/README.md#L191-L210
+[scg-omni]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/README.md#L397-L435
+[scg-schema]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/db/schema.spanner.sql#L35-L84
+[scg-config]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/db/spanner-config.ts#L128-L147
+[scg-blog]: https://cloud.google.com/blog/products/databases/cut-ai-coding-agent-token-costs-with-code-graphs-on-spanner
+
 ## Frozen comparison
 
 Source: `a6cda3203f0ab39ac5d37569d851ae35f9d4068c` (updated main, PR #68 merge).

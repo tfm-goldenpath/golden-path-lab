@@ -25,6 +25,103 @@ defecto y sin llamadas a modelos desde CI. `AGENTS.md`, pins globales, controles
 productores y demos no cambian. La investigación de admisión sigue
 **INCONCLUSIVE**; la fusión de #68 no acredita adopción ni revisión humana.
 
+## Viabilidad de SpannerCG — 24 de diciembre de 2026
+
+**Posponer la adopción. Ahorro efectivo: NOT_EXECUTED.** Conservar el
+[mapa del repositorio](../../EN/maintainers/repository-map.md), `rg` y `jq`.
+El piloto [#69](https://github.com/tfm-goldenpath/golden-path-lab/pull/69)
+sigue sin evidencia suficiente (elegibles A/B/C 6/5/0). El proxy bloqueó el
+[artículo del proveedor][scg-blog], las tarifas y las licencias de Omni. No
+se pudieron verificar la fecha ni la metodología del máximo anunciado del 50 %.
+Esa cifra no permite estimar el ahorro en Codex o este repositorio.
+
+### Qué se puede comprobar hoy
+
+En `e810c3c0cf60551119bf83c149b5f8e49bdb9359`, el recuento por nombre y extensión de los archivos
+regulares de `git ls-tree -rl HEAD` (modos 100644/100755) da 698 archivos,
+8791751 bytes y 243 enlaces simbólicos aparte. Markdown 225, JS con MJS/CJS 173,
+Python 142, shell (.sh) 52, JSON 51, YAML 12, Dockerfile 10, Rego 3, Java 2,
+XML 1, otros 27. Solo se contaron metadatos. En esa revisión, las búsquedas
+acotadas siguientes devuelven respectivamente 21/2904, 6/582, 18/2282 y
+10/705 líneas/bytes, con rutas y saltos de línea. El volumen recuperado
+no acredita precisión de símbolos, uso del grafo ni ahorro de tokens.
+
+```bash
+d=implementation/scripts/dependencies
+u=implementation/tests/unit
+count_scoped_matches() { rg --no-config -n --no-heading --color never --with-filename "$@" | wc -lc; }
+count_scoped_matches 'glibc|libc-bin|libc6|locales' templates/java-http/service/Dockerfile "$d"/{inventory,packages,updates}.py implementation/tests/integration/experimental-envelope-observations.py "$u"/java-consumer.test.mjs
+count_scoped_matches 'action_uses|uses:|namespace workflow' .github/workflows/ci.yml implementation/policies/conftest/workflow.rego implementation/scripts/check-policies.sh
+count_scoped_matches 'preview\(|render_many\(' "$d"/{automation,updates}.py "$u"/test_dependency_{automation,updates}.py
+jq -c '.entries[]|select(.path|startswith("implementation/scripts/dependencies/"))|[.path,.profile]' docs/EN/maintainers/repository-inventory.json | wc -lc
+```
+
+El [código del 23 de diciembre][scg-spec] declara `@google-cloud/spannercg`
+0.1.19 (Node ^22.16.0 o >=24). Los [cambios sin publicar][scg-changes]
+incluyen Omni y `--no-local-state`. Evaluar este commit por separado del
+paquete publicado.
+
+- Contrastar las tres versiones fijadas de glibc en la transacción shell del
+  Dockerfile, el inventario y generador Python, las observaciones y las pruebas JS.
+  Las [gramáticas integradas][scg-parser] cubren JS, Python y Java (317 rutas
+  por extensión). Shell, Dockerfile, Rego, Markdown y JSON genérico requieren
+  búsqueda textual. El POM de Maven queda fuera del análisis de MyBatis.
+- Seguir `uses` del workflow por la selección de espacio de nombres en shell
+  hasta `action_uses` y la denegación `ACTION_SHA` de Rego. El registro del archivo YAML
+  no demuestra esa regla.
+- Seguir `preview` → `render_many` hasta ambos módulos de pruebas. Consultar
+  las responsabilidades en el inventario y comprobar las llamadas en la fuente.
+  Tree-sitter extrae nodos. [SCIP][scg-scip] requiere índices por lenguaje para
+  resolver referencias entre archivos. Verificar los enlaces heurísticos fuera
+  de cobertura. La [CLI][scg-cli] ofrece index, sync, query, explore, callers,
+  callees e impact. Con MCP por stdio, exigir resultados porque
+  [un consejo puede ocultar un error del servicio][scg-mcp].
+
+### Decisión y posible seguimiento
+
+El [índice SQLite local][scg-local] conserva una base y usa WAL. El espacio temporal
+de [`--no-local-state`][scg-writer] requiere Spanner (Cloud u Omni, incluso
+Omni local). Aun con el
+[almacenamiento de código desactivado][scg-config], pueden persistir
+[rutas, hashes, firmas y cadenas de documentación][scg-schema]. [Cloud Spanner][scg-cloud]
+exige aprobación del proyecto, ADC, IAM, catálogo y bases por repositorio.
+Cotizar por región cómputo incluso inactivo, almacenamiento, transferencia y
+sincronización para su configuración Enterprise de 1–3 nodos.
+[Omni][scg-omni] prescinde de ADC pero el ejemplo Docker para Linux x86-64 usa
+red del host, volumen persistente y 4 CPU a 4 GB cada una. Aquí agotaría el
+margen de CPU y RAM (4 CPU, 16 GB de RAM, 32 GB de disco). Ninguna opción
+está autorizada.
+
+**Tarea aplazada para revisión del propietario.** Solo tras aprobar privacidad,
+presupuesto y ciclo de vida, valorar un piloto SQLite efímero con lista explícita
+de fuentes permitidas. Excluir secretos, evidencias y datos generados. Verificar
+caducidad y borrado. Fijar el mismo SHA, tareas anteriores, rúbrica ciega,
+instrucciones, modelo, contexto inicial y límites de herramientas y tiempo.
+Compensar el orden AB/BA en sesiones aisladas. A usa el mapa y comandos de texto.
+B añade el grafo. Exigir comprobación previa, consulta efectiva en B y citas de
+fuentes en ambos. Aplicar los controles de validez de #69, contar intentos
+inválidos y tiempos agotados y puntuar los fallos válidos. Comparar precisión,
+llamadas, latencia, topes alcanzados y tokens de entrada (sin caché y en caché
+una sola vez) y salida por separado. Medir tiempos de indexación inicial e
+incremental, desfase, RAM máxima y disco. Exigir calidad igual o superior, ahorro
+neto reproducible y usos suficientes antes de caducar para amortizar cada
+reconstrucción (coste inicial dividido por el ahorro positivo por tarea tras
+sincronización y operación).
+
+[scg-spec]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/package.json#L1-L78
+[scg-changes]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/CHANGELOG.md#L8-L22
+[scg-parser]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/extraction/grammars.ts#L67-L210
+[scg-scip]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/extraction/scip-adapter.ts#L10-L29
+[scg-cli]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/bin/codegraph.ts#L1455-L1466
+[scg-mcp]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/mcp/tools.ts#L870-L901
+[scg-local]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/bin/codegraph.ts#L1519-L1532
+[scg-writer]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/bin/codegraph.ts#L1489-L1494
+[scg-cloud]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/README.md#L191-L210
+[scg-omni]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/README.md#L397-L435
+[scg-schema]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/db/schema.spanner.sql#L35-L84
+[scg-config]: https://github.com/cloudspannerecosystem/spannercg/blob/74ada9f2c3754b084ad21ba70c4278d1cb7e2ecc/src/db/spanner-config.ts#L128-L147
+[scg-blog]: https://cloud.google.com/blog/products/databases/cut-ai-coding-agent-token-costs-with-code-graphs-on-spanner
+
 ## Protocolo ejecutado
 
 La fuente común es `a6cda3203f0ab39ac5d37569d851ae35f9d4068c`: 464 archivos
