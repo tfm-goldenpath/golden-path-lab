@@ -22,9 +22,10 @@ No host Java installation or devcontainer rebuild is needed for the supported
 container test command. Reuse verified tooling; `make doctor` checks engine tools.
 Inspect CPU/RAM, `df -B1`, `df -i`, Docker containers, volumes and builders first.
 The Java cold-start gate requires **10 GiB free on Docker storage** (3 GiB reserve,
-5 GiB existing cold growth, 2 GiB Java allowance). Evidence needs 3.5 GiB free;
-Java DB source and snapshot filesystems each need 7 GiB free. Shared-filesystem
-allowances may accumulate: measure actual growth before each protected stage.
+5 GiB existing cold growth, 2 GiB Java allowance). Test output needs 3.5 GiB free and
+the temporary filesystem needs 5 GiB. During delivery, the Java DB source and
+snapshot filesystems each need 7 GiB free. Allowances can accumulate on shared
+filesystems. Measure actual growth before each protected stage.
 Tests use two CPUs, 1 GiB RAM, one Maven/Surefire worker and a fresh temporary
 repository. Run one workload at a time. `/tmp` helps only if it is a separate,
 sufficiently large mount; it does not enlarge Docker storage. Never prune another
@@ -82,10 +83,6 @@ retirement cannot be confirmed, no generated output is collected and work/owners
 receipts remain for recovery. Cleanup requires exact ID, owner and pinned image;
 a label alone cannot authorize deletion. Repeated cleanup confirms absence.
 
-A failed standalone run prints one `Java test summary` JSON record. Read `phase`, `category` and `reason` first. `processExitCode` is the observed container process status and may be null. `commandExitCode` is the Python command status. Make can report 2 when the command exits 1. `cleanup` and `temporaries` describe the owned producer and private work directory. A fresh report destination you supplied remains yours to retire.
-
-The runner counts assertions from fresh Surefire XML after producer retirement. For compilation, resolution and JVM failures it checks at most the last 4 KiB and 40 lines of its own log. If Actions reports `dependency-resolution`, check `failureKind`, the reviewed component alias and any explicit HTTP status. Conflicting or incomplete signals can yield `unknown`. Keep strict checksums enabled. The summary and failure annotation survive report cleanup. See [Maven diagnostics and limits](maintainers/java-consumer-validation.md#maven-resolution).
-
 ```bash
 TEST_OUTPUT=/absolute/fresh-java-test-evidence
 python3 "$ENGINE/src/java-tests.py" "$CONSUMER/service" "$TEST_OUTPUT"
@@ -119,6 +116,29 @@ completeness are outside the conclusion.
 
 Run the development delivery from committed consumer inputs. Use `--evidence-mode candidate` to retain originals for final validation. See [retention modes and cleanup](legitimate-delivery.md#evidence-and-retirement).
 
+### Reading a Java test failure
+
+Start with the first `Java test summary` in the failed step. The failure annotation
+carries the same key fields. When present, `operation` names the attempted action. Read `phase`,
+`category`, optional `symptom` and `reason` together. Only an observed container
+exit supplies `processExitCode`. A null value means no confirmed exit. The CLI
+reports `commandExitCode=1` on failure and Make can return 2.
+
+| Observation | Safe check | Next action |
+| --- | --- | --- |
+| `docker-info` or `capacity` | Check daemon availability and the three [free-space reserves](#prerequisites-and-initialization). | Restore measurement for `capacity-unavailable`. For `insufficient-capacity`, free only confirmed owned resources. |
+| `image-acquisition` during create | Check the pinned reference and registry availability. `denied-or-missing` leaves login and availability unresolved. | Check existing access for `http-401` or `http-403`. Respect the server delay for `http-429`. |
+| `create`, `initial-inspect` or `prepare-output` | Verify the full ID, owner, pinned image and fresh destination privately. | Stop on a mismatch. Do not start a suspect container. |
+| `start` or `state-inspect` | Compare the client symptom with the observed exit. Require an explicit OOM flag for `out-of-memory`. | Investigate client, state or limits first. A timeout or interruption alone cannot establish a test failure. |
+| `cleanup=pending` or `temporaries=recovery-pending` | Check the first failure and `collection` independently. | Follow [standalone recovery](#standalone-test-recovery). Never collect from a possibly live producer. |
+
+**Synthetic example.** `operation=image-acquisition symptom=http-429 processExitCode=null`
+describes an implicit Docker download. After start, `dependency-resolution` with
+`diagnostic.httpStatus=429` describes a Maven transfer. A fresh Surefire report
+can establish `assertion-failure` even if an assertion mentions 429. Treat
+`unknown` as inconclusive and keep strict checksums enabled.
+See [diagnostic limits, retry and rollback](maintainers/java-consumer-validation.md#container-diagnostics).
+
 <a id="standalone-test-recovery"></a>
 
 For an interrupted standalone Java test, close the test process and inspect its reports. Use the original output directory to retire the identified container and any recorded private working directory:
@@ -127,11 +147,19 @@ For an interrupted standalone Java test, close the test process and inspect its 
 python3 "$ENGINE/src/java-tests.py" cleanup-work "$TEST_OUTPUT"
 ```
 
+Keep the original private directory while retirement is uncertain. An empty
+`.java-create-pending` marker or a conflict with the CID receipt blocks automatic
+closure even after an empty listing. The marker cannot authorize deletion. Never
+edit it, reconstruct an ID from a label or delete the work to clear a failure.
+Reconcile identity with the runner owner first. CI removes confirmed temporary
+reports and leaves unresolved work to hosted runner teardown. The summary
+cannot reconstruct discarded logs or XML.
+
 The `cleanup` subcommand retires only the container. After verification, the caller also retires its own report directory `TEST_OUTPUT`.
 
 Common failures: committed source drift/missing inputs (`consumer-inputs.json`,
 `run.log`); test/download failures (`unit-tests.log`, `java-test-exit.txt`,
-`java-test-reports/`); image/tool download diagnostics (original command output);
+`java-test-reports/`); builder acquisition (the structured test summary);
 DB/scan failures (`database-download.log`, `java-database-download.log`,
 `database-identity.json`, `sbom-generation.log`, `vulnerability-scan.log`);
 policy rejection (`analysis.json`, `admission-failure.json`). A download error is
