@@ -144,7 +144,7 @@ El **nivel 1** audita integridad y decisiones registradas. El **nivel 2**, únic
 | Categoría y mínimo que conservar | Qué se puede comprobar | Responsable y plazo propuestos | Qué excluir y por qué |
 |---|---|---|---|
 | Candidato, revisiones de fuente y motor, digest de configuración, políticas y umbrales | Qué entradas y reglas se aplicaron | Custodio, 12 meses | La configuración privada y los secretos exponen accesos |
-| Digest del artefacto y plataforma, identidades de herramientas y bases de datos | Objetos exactos y contexto del análisis | Custodio, 12 meses | Las entradas completas de compilación y las cachés añaden coste de reproducción |
+| Digest del artefacto y plataforma de destino (`linux/amd64`), identidades de herramientas y bases de datos | Objetos exactos y contexto del análisis | Custodio, 12 meses | Las entradas completas de compilación y las cachés añaden coste de reproducción |
 | Cuatro originales simulados independientes por objeto cuando se hayan emitido —firma de imagen, SBOM, procedencia y resultados— y material público de verificación | Función, objeto y verificación registrada de cada evidencia | Custodio, 12 meses | Las claves privadas y credenciales permiten actuar en nombre de terceros |
 | Entradas por caso, informes originales, decisiones esperadas y observadas, errores, límites y etapas no alcanzadas | Éxito, rechazo atribuible, error operativo o `NOT_EXECUTED` | Custodio, 12 meses | Los logs crudos pueden filtrar datos. Un registro ausente no justifica ninguna conclusión |
 | Inventario, tamaños, digests, referencias lógicas e instrucciones de recuperación | Integridad y bytes restaurados frente a una expectativa independiente | Custodio, 12 meses | Duplicar bytes añade coste sin aportar contexto |
@@ -154,9 +154,47 @@ Dentro de un mismo ámbito de confianza, recalcula SHA-256 sobre los bytes efect
 
 El [modelo](../../implementation/tests/release/synthetic_custody.py) cuenta bytes (B) por función y en total. La base suma los cuerpos de todas las referencias y sus filas de asociación (JSON ASCII compacto con LF). El destino suma las mismas filas, los cuerpos únicos y una clave de ámbito y digest por cuerpo único. Los bytes compartidos se imputan una sola vez a la primera función. El ahorro neto es la base menos el destino. Cada transferencia cuenta las claves, cuerpos y filas copiados a la zona de preparación. Al verificar de nuevo un ID idéntico se copian cero bytes.
 
-El pico de trabajo es la mayor suma simultánea de un origen (cuerpos lógicos y filas), destino y bytes nuevos en preparación. Se informa del desglose en ese instante. Cada sujeto tiene 18 referencias de hasta 1.024 B de cuerpo y 256 B de fila. Se reservan 2 KiB por referencia con índice incluido para dos sujetos (72 KiB en total) y 144 KiB para trabajo. Son límites del modelo. Se excluyen memoria del intérprete, búferes de codificación, expectativas independientes y estado de control. No se miden almacenamiento físico, compresión, réplicas, cabeceras de transporte ni tarifas.
+El pico de envío es la mayor suma simultánea de un origen (cuerpos lógicos y filas), destino y bytes nuevos en preparación. La columna `peak` desglosa por función el máximo global, que aquí se alcanza durante la recuperación. Cada sujeto tiene 18 referencias de hasta 1.024 B de cuerpo y 256 B de fila. Se reservan 2 KiB por referencia con índice incluido para dos sujetos (72 KiB en total) y 144 KiB para trabajo. Son límites del modelo. Se excluyen memoria del intérprete, búferes de codificación, expectativas independientes y estado de control. No se miden almacenamiento físico, compresión, réplicas, cabeceras de transporte ni tarifas.
 
 Mantén aparte el material privado imprescindible para recuperar, con acceso restringido, responsable y caducidad. El estado vigente de autorización y revocación queda fuera del material restaurado. Restaurar nunca autoriza un despliegue.
+
+### Comprobación de un minuto para el custodio propuesto
+
+Desde la raíz del repositorio, usa Python 3.11 o posterior con su biblioteca estándar. El ensayo no admite argumentos, funciona sin red y solo muestra recuentos y estado. No abre ejecuciones ni crea archivos de evidencias ni invoca M1.
+
+```bash
+python3 -B -I -S implementation/tests/release/synthetic_custody.py
+```
+
+Busca dos resúmenes `SYNTHETIC-only` y el mensaje final de recuperación y retirada con salida 0. Hay dos candidatos ficticios con cuatro casos cada uno. La pareja con reutilización comparte política, material público de verificación, identidades de herramientas y entradas de prueba. La otra cambia esos bytes sin cambiar su longitud. Cada referencia conserva candidato, ámbito de confianza, caso, función, resultado, tamaño y SHA-256. Unas constantes independientes fijan todas las filas en orden. Las [regresiones](../../implementation/tests/release/test_synthetic_custody.py) rechazan incluso una alteración coordinada del cuerpo y su fila.
+
+| Bytes medidos por pareja | Con reutilización | Sin reutilización |
+|---|---:|---:|
+| Originales lógicos + filas de asociación | 11.520 + 5.108 | 11.520 + 5.108 |
+| Base sin deduplicar | 16.628 | 16.628 |
+| Originales únicos + índice adicional | 6.656 + 2.210 | 11.520 + 3.060 |
+| Destino con filas incluidas | 13.974 | 19.688 |
+| **Ahorro neto** | **2.654** | **−3.060** |
+| Inicial + interrupción + reintento incremental + repetición | 8.053 + 100 + 5.921 + 0 | 9.844 + 100 + 9.844 + 0 |
+| Transferidos al destino, incluido el fallo | 14.074 | 19.788 |
+| Recuperados por separado, ambos / solo B retenido | 13.974 / 8.053 | 19.688 / 9.844 |
+| Pico de envío (destino + 8.314 B de origen) | 22.288 | 28.002 |
+| Pico global al recuperar / margen de trabajo | 27.948 / 119.508 | 39.376 / 108.080 |
+| Margen de almacenamiento | 59.754 | 54.040 |
+
+Los 100 B del corte solo añaden tráfico. El reintento parte de la última versión verificada. La recuperación mantiene el destino y una copia aislada a la vez, de modo que el pico global duplica los bytes almacenados. El ahorro neto de almacenamiento por sí solo no garantiza un pico de recuperación menor. Sin reutilización, el índice supone un coste neto. **Proyección hipotética** — 12 × parejas al mes × B almacenados por pareja, con grupos independientes, sin bloqueos de conservación ni retirada anticipada. Dos parejas al mes ocuparían 335.376 B o 472.512 B antes del primer vencimiento. No permite estimar el coste ni la capacidad del repositorio real.
+
+En M1, `create` registra la autenticidad de los bundles conservados que comprueba con una clave local independiente o `NOT_EXECUTED` si falta esa clave. M1 `verify` y `restore` muestran ese registro sin volver a comprobar las firmas. Esta simulación nunca maneja firmas reales.
+
+Sin el origen, el ensayo copia el destino completo en memoria nueva, vuelve a verificar las identidades y recupera `PASS`, `POLICY_REJECTED`, `ERROR` y `NOT_EXECUTED` con sus límites originales. La confirmación separada exige verificación y limpieza satisfactorias. Si falla la transferencia se conserva la versión anterior. Tras diagnosticar la causa, reintenta con la misma entrada. Una transferencia incompleta, un inventario dañado o un fallo de recuperación impiden la retirada.
+
+**Supuestos de confianza.** El ensayo presupone que son fiables las expectativas independientes, el reloj UTC, la fecha de confirmación, los bloqueos de conservación y la identidad del custodio. Antes de una custodia real hay que decidir quién podrá modificar estos controles, protegerlos por separado frente a alteraciones y auditar cada cambio.
+
+El plazo empieza en la primera confirmación. Se mantienen la hora UTC y el día 12 meses naturales después, ajustando al último día del mes si hace falta. El 29 de febrero de 2024 a las 13:30 UTC pasa al 28 de febrero de 2025 a las 13:30 UTC. El vencimiento solo permite estimar qué podría retirarse. Se exige una decisión explícita para ese sujeto tras levantar cualquier bloqueo de conservación. Mientras B está retenido, solo se considerarían retirables los 5.921 B o 9.844 B exclusivos de A. El ensayo vuelve a restaurar B antes de levantar el bloqueo y simular su retirada. No se elimina ningún dato real.
+
+**Decisión pendiente del propietario.** Se recomienda el nivel 2 en un almacén privado y versionado fuera del runner, con acceso limitado a custodios designados, revisión independiente de recuperación, escrituras auditadas y protección frente a cambios. Revisar bloqueos y excepciones organizativas antes del vencimiento. Presupuestar con tamaños y tarifas reales, incluidos reintentos, copias y espacio de recuperación. Ensayar trimestralmente y tras cambios de verificador o almacén para detectar entradas ausentes. El nivel 1 cuesta menos y no acredita recuperación. El ensayo no fija plazos legales ni operativos.
+
+El uso real exige aprobar D3, identificar al candidato y autorizar por separado su validación y finalización, verificar el destino y la autenticidad de los originales y autorizar expresamente la transferencia. Si falla, comunicar la custodia incompleta y proteger solo la copia temporal imprescindible según lo indicado arriba. Para retirar el ensayo, quitar juntos sus dos archivos Python, entradas de inventario y referencias en las guías. M1 permanece intacto.
 
 ## Alcance actual
 

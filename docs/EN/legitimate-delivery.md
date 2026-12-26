@@ -145,7 +145,7 @@ Both commands verify the expected identities, outer hash, internal inventory and
 | Category and minimum retained | What an auditor can check | Proposed owner and term | Exclude and why |
 |---|---|---|---|
 | Candidate, source and engine revisions, configuration digest, policies and thresholds | Which inputs and rules applied | Custodian, 12 months | Private configuration and secrets expose access |
-| Artifact digest and platform, tool and database identities | Exact subjects and analysis context | Custodian, 12 months | Full build inputs and caches add reproduction cost |
+| Artifact digest and target platform (`linux/amd64`), tool and database identities | Exact subjects and analysis context | Custodian, 12 months | Full build inputs and caches add reproduction cost |
 | Four distinct simulated originals per subject where issued — image signature, SBOM, provenance and results — plus public verification material | Role, subject and recorded verification for each object | Custodian, 12 months | Private keys and credentials confer authority |
 | Case inputs, original reports, expected and observed decisions, errors, limits and unreached steps | Success, attributable rejection, operational error or `NOT_EXECUTED` | Custodian, 12 months | Raw logs can leak data. Missing records justify no conclusion |
 | Inventory, sizes, digests, logical references and recovery instructions | Completeness and restored bytes against an independent expectation | Custodian, 12 months | Duplicate bytes add cost without adding context |
@@ -155,9 +155,47 @@ Within one trust scope, recompute SHA-256 over the actual bytes and verify exist
 
 The [model](../../implementation/tests/release/synthetic_custody.py) counts bytes (B) by role and in total. The baseline is the sum of all referenced bodies plus all association rows (compact ASCII JSON with LF). The destination counts the same rows plus unique bodies and one scope/digest key per unique body. Charge shared bytes to the first referencing role once. Net saving equals baseline minus destination. A transfer counts the keys, bodies and rows actually copied into staging. Rechecking an identical ID copies zero bytes.
 
-The working peak is the largest simultaneous sum of one source (logical bodies and rows), destination and newly staged bytes. Report the roles at that peak. Each subject has 18 slots, each bounded to 1,024 B of body and 256 B of row. Reserve 2 KiB per slot including index across two subjects (72 KiB total), and 144 KiB for work. These are model limits. Exclude interpreter allocations, transient encoding buffers, independent expectations and control state. Physical storage, compression, provider replicas, transport framing and fees remain unmeasured.
+The sending peak is the largest simultaneous sum of one source (logical bodies and rows), destination and newly staged bytes. The printed `peak` column breaks down the overall maximum by role, reached during recovery here. Each subject has 18 slots, each bounded to 1,024 B of body and 256 B of row. Reserve 2 KiB per slot including index across two subjects (72 KiB total), and 144 KiB for work. These are model limits. Exclude interpreter allocations, transient encoding buffers, independent expectations and control state. Physical storage, compression, provider replicas, transport framing and fees remain unmeasured.
 
 Keep any indispensable private recovery material separate, access-controlled and temporary with a named owner and expiry. Live authorization and revocation state stays outside the restored material. Restoration never authorizes deployment.
+
+### One-minute check for the proposed custodian
+
+Run this from the repository root with Python 3.11+ and its standard library. The exercise takes no arguments, works offline and prints only counts and status. It never opens a run, creates an archive or calls M1.
+
+```bash
+python3 -B -I -S implementation/tests/release/synthetic_custody.py
+```
+
+Look for two `SYNTHETIC-only` summaries and a final recovery and retirement message with exit 0. Two fictional candidates each have four cases. The shared pair reuses policy, public verification material, tool identities and test inputs. The distinct pair changes those bytes at equal lengths. Each reference keeps its candidate, trust boundary, case, role, outcome, length and SHA-256. Independent constants in the test pin all ordered rows. The [regressions](../../implementation/tests/release/test_synthetic_custody.py) reject even a matching change to a body and its row.
+
+| Measured bytes for the pair | Shared | Distinct |
+|---|---:|---:|
+| Logical originals + association rows | 11,520 + 5,108 | 11,520 + 5,108 |
+| Baseline without deduplication | 16,628 | 16,628 |
+| Unique originals + additional index | 6,656 + 2,210 | 11,520 + 3,060 |
+| Destination including rows | 13,974 | 19,688 |
+| **Net saving** | **2,654** | **−3,060** |
+| First + interrupted + incremental retry + repeat | 8,053 + 100 + 5,921 + 0 | 9,844 + 100 + 9,844 + 0 |
+| Transferred to destination, including failures | 14,074 | 19,788 |
+| Recovered separately, both / held B only | 13,974 / 8,053 | 19,688 / 9,844 |
+| Sending peak (destination + 8,314 B source) | 22,288 | 28,002 |
+| Overall peak during recovery / remaining work budget | 27,948 / 119,508 | 39,376 / 108,080 |
+| Remaining storage budget | 59,754 | 54,040 |
+
+The interrupted 100 B add traffic only. The retry starts from the last verified version. Recovery holds the destination and an isolated copy at once, so the overall peak is twice the stored bytes. Net storage savings alone cannot guarantee a lower recovery peak. No reuse makes the index a net cost. **Hypothesis only** — 12 × pairs per month × stored B per pair, assuming independent cohorts, no holds or early retirement. Two pairs per month would occupy 335,376 B or 472,512 B before the first expiry. This gives no price or capacity forecast for the repository.
+
+M1 `create` records authenticity for retained bundles checked with a supplied independent local key, or `NOT_EXECUTED` without it. M1 `verify` and `restore` report that record without checking signatures again. This simulation never handles real signatures.
+
+Without the source, the test copies the entire destination to fresh memory, rechecks identities and recovers `PASS`, `POLICY_REJECTED`, `ERROR` and `NOT_EXECUTED` with their original limits. Only successful verification and cleanup permit separate confirmation. A failed transfer leaves the prior version intact. Retry the identical input after diagnosis. Incomplete transfer, damaged inventory or failed recovery blocks retirement.
+
+**Trust assumptions.** The exercise trusts the independent expectations, UTC clock, confirmation time, retention holds and custodian identity. Before real custody, decide who may change these controls, protect them separately against tampering and audit every change.
+
+The first confirmation starts the clock. Use the same UTC instant 12 calendar months later, clamping the day to month end. 29 February 2024 at 13:30 UTC becomes 28 February 2025 at 13:30 UTC. Expiry alone estimates eligibility. Require an explicit decision for that subject after clearing any hold. Only A's exclusive 5,921 B or 9,844 B qualify while B is held. The exercise restores B again before releasing the hold and simulating its retirement. No real data is removed.
+
+**Owner decision pending.** Prefer level 2 in a private versioned store outside the runner, with restricted custodian access, independent recovery review, audited writes and modification protection. Review holds and organizational exceptions before expiry. Require a real size and provider budget including retries, copies and recovery space. Rehearse recovery quarterly and after verifier or storage changes to catch missing inputs. Level 1 costs less but cannot establish recovery. This test sets no legal or operational retention period.
+
+Before real use require D3 approval, separate authority to validate and finalize an identified candidate, a trusted destination, original authentication checks and a separately authorized transfer. On failure report incomplete custody and protect only the necessary temporary copy as described above. To withdraw this test, remove its two Python files, inventory entries and guide references together. M1 remains unchanged.
 
 ## Current scope
 
