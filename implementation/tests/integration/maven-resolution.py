@@ -52,6 +52,107 @@ def graph():
     return project, files
 
 
+# Only these closed dimensions leave the fixture. The raw path is local to the
+# existing transfer-set and retry assertions. Count accepted writes, not headers.
+KINDS = {'pom': 'pom', 'jar': 'jar', 'xml': 'metadata', 'sha1': 'checksum', 'md5': 'checksum'}
+SIGNALS = {signal.SIGTERM, signal.SIGINT}
+SUITE = ('immediate', 'recover', 'persistent', 'seconds', 'date', 'excessive', 'invalid',
+         '502', '503', '504', '401', '403', '404', 'missing', 'mismatch', 'timeout', 'refused',
+         'tls', 'graph-original', 'graph-final')
+
+
+def respond(handler, request, status, data):
+    site = handler.server
+    observed = None
+    sent = 0
+    complete = False
+    try:
+        if status is None:  # Deliberate inactivity, no HTTP response.
+            return
+        handler.send_response(status)
+        if status >= 400 and site.after:
+            header = formatdate(time.time() + 6, usegmt=True) if site.after == 'date' else site.after
+            handler.send_header('Retry-After', header)
+        handler.send_header('Content-Length', str(len(data)))
+        handler.end_headers()
+        observed = status
+        # The default header writer is unbuffered. sendall would lose the
+        # successful prefix if a later write failed.
+        while sent < len(data):
+            count = handler.connection.send(memoryview(data)[sent:])
+            if not 0 < count <= len(data) - sent:
+                raise OSError('incomplete write')
+            sent += count
+        complete = True
+    except OSError:
+        site.failed = True
+    finally:
+        ended = time.monotonic() if complete else None
+        original = site.files.get(handler.path)
+        if handler.path.endswith('.sha1') and handler.path[:-5] in site.files:
+            original = hashlib.sha1(site.files[handler.path[:-5]]).hexdigest().encode()
+        matches = complete and observed == 200 and data == original
+        with site.lock:
+            site.observations[request] = (observed, sent, matches, ended)
+
+
+def traffic(site):
+    """First GET through last complete server write, including any intervening waits."""
+    require(set(site.observations) == set(range(1, len(site.requests) + 1)), 'incomplete measurements')
+    status = collections.Counter()
+    groups = {}
+    last = None
+    partial = unanswered = 0
+    for i, (path, _) in enumerate(site.requests, 1):
+        kind = KINDS.get(path.rsplit('.', 1)[-1])
+        require(kind is not None, 'unexpected request type')
+        group = groups.setdefault(kind, dict(requests=0, bodyBytes=0, matchedBytes=0))
+        code, sent, matches, ended = site.observations[i]
+        group['requests'] += 1
+        group['bodyBytes'] += sent
+        if matches:
+            group['matchedBytes'] += sent
+        if code is None:
+            unanswered += 1
+        else:
+            require(code in (200, 401, 403, 404, 429, 502, 503, 504), 'unexpected status')
+            status[code] += 1
+        if ended is None:
+            partial += sent
+        else:
+            last = max(last or ended, ended)
+    window = None
+    if last is not None and not unanswered and not site.failed:
+        window = round(1000 * (last - site.requests[0][1]))
+    return dict(status=status, unanswered=unanswered, windowMs=window, partialBytes=partial,
+                bodyBytes=sum(g['bodyBytes'] for g in groups.values()),
+                matchedBytes=sum(g['matchedBytes'] for g in groups.values()), byKind=groups)
+
+
+def job_totals(cases):
+    """Descriptive counts within one complete loopback suite, never upstream traffic."""
+    require(tuple(case['case'] for case in cases) == SUITE, 'incomplete or mixed suite')
+    result = collections.Counter()
+    status = collections.Counter()
+    by_kind = collections.Counter()
+    for case in cases:
+        metrics = case['traffic']
+        require(sum(metrics['status'].values()) + metrics['unanswered'] == case['requests']
+                == sum(g['requests'] for g in metrics['byKind'].values()), 'request totals')
+        require(all(type(metrics.get(k)) is int and metrics[k] >= 0
+                    for k in ('bodyBytes', 'matchedBytes', 'partialBytes', 'unanswered'))
+                and all(sum(g[k] for g in metrics['byKind'].values()) == metrics[k]
+                        for k in ('bodyBytes', 'matchedBytes'))
+                and metrics['matchedBytes'] + metrics['partialBytes'] <= metrics['bodyBytes'], 'body totals')
+        status.update(metrics['status'])
+        by_kind.update({k: g['bodyBytes'] for k, g in metrics['byKind'].items()})
+        for key in ('requests', 'repeated', 'statusRetries'):
+            result[key] += case[key]
+        for key in ('bodyBytes', 'matchedBytes', 'partialBytes', 'unanswered'):
+            result[key] += case['traffic'][key]
+    return dict(result, status=status, bytesByKind=by_kind)
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     timeout = 5
 
@@ -68,6 +169,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         site = self.server
         kind = self.path.rsplit('.', 1)[-1]
         with site.lock:
+            if len(site.requests) >= 64:
+                site.failed = True
+                return
             site.requests.append((self.path, time.monotonic()))
             site.active += 1
             site.peak = max(site.peak, site.active)
@@ -80,7 +184,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             if site.name == 'timeout':
                 time.sleep(1)  # Socket inactivity, not a slow external server.
-                return
+                return respond(self, request, None, b'')
             if site.name.startswith('graph-'):
                 # The extension descriptor itself is serial. Hold only the first
                 # independent batch of each kind, then simulate identical latency.
@@ -103,14 +207,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with site.lock:
                 site.active -= 1
                 site.current[kind] -= 1
-        self.send_response(status)
-        if status >= 400 and site.after:
-            header = formatdate(time.time() + 6, usegmt=True) if site.after == 'date' else site.after
-            self.send_header('Retry-After', header)
-        self.send_header('Content-Length', str(len(data or b'')))
-        self.end_headers()
-        if data:
-            self.wfile.write(data)
+        respond(self, request, status, data or b'')
 
 
 class Site(http.server.ThreadingHTTPServer):
@@ -127,6 +224,30 @@ class Site(http.server.ThreadingHTTPServer):
         self.batch = 3 if name == 'graph-original' else 2
         self.inconclusive = False
         self.sleeps = []
+        self.worker = None
+        self.failed = False
+        self.observations = {}
+
+    def handle_error(self, request, client_address):
+        # A handler failure is fatal even if Maven later succeeds. Never print peer data.
+        self.failed = True
+
+    def __exit__(self, *exc):
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+        try:
+            if self.worker:
+                self.shutdown()
+                self.worker.join()
+            self.server_close()  # wait for all request handlers before reading counts
+            if self.failed and self.worker:
+                # A failed Maven invocation can unwind before probe() returns.
+                # Preserve known lower bounds without claiming a complete sample.
+                prefix = sum(sent for _, sent, _, end in self.observations.values() if end is None)
+                print(json.dumps(dict(incomplete=True, partialBytes=prefix,
+                                      observedBytes=sum(row[1] for row in self.observations.values())),
+                                 separators=(',', ':')), file=sys.stderr)
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
 
     def get_request(self):
         connection, address = super().get_request()
@@ -148,7 +269,12 @@ class Site(http.server.ThreadingHTTPServer):
             self.context.load_cert_chain(root / 'cert.pem', root / 'key.pem')
         self.server_activate()
         thread = threading.Thread(target=self.serve_forever, args=(.02,))
-        thread.start()
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, SIGNALS)
+        try:
+            thread.start()
+            self.worker = thread
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
         return thread
 
 
@@ -218,14 +344,11 @@ def probe(deadline, name, errors=(), *, after=None, waits=(), expected=None):
         root = Path(folder)
         (root / 'pom.xml').write_text(project)
         with Site(name, files, errors, after) as site:
-            thread = site.start(root)
-            try:
-                diagnostic, elapsed = validate(root, site, deadline)
-            finally:
-                if thread:
-                    site.shutdown()
-                    thread.join()
+            site.start(root)
+            diagnostic, elapsed = validate(root, site, deadline)
     require(not root.exists() and not site.active, name + ' cleanup')
+    metrics = traffic(site)
+    require(not site.failed and metrics['unanswered'] == int(name == 'timeout'), name + ' incomplete response')
     if site.inconclusive:
         raise SystemExit('Maven loopback INCONCLUSIVE: ' + name + ' first batch timed out')
     require(not site.other_method, name + ' unexpected method')
@@ -239,6 +362,8 @@ def probe(deadline, name, errors=(), *, after=None, waits=(), expected=None):
     times = [stamp for path, stamp in site.requests if path == PARENT]
     delays = [round((b - a) * 1000) for a, b in zip(times, times[1:])]
     if not expected:
+        require(metrics['bodyBytes'] == metrics['matchedBytes'] ==
+                sum(map(len, files.values())) + 40 * len(files), name + ' incomplete originals')
         require(set(paths) == files.keys() | {path + '.sha1' for path in files}, name + ' transfer set')
         require(len(site.requests) == 2 * len(files) + len(errors), name + ' request count')
     elif name == 'missing':
@@ -254,7 +379,8 @@ def probe(deadline, name, errors=(), *, after=None, waits=(), expected=None):
     counts = collections.Counter(path.rsplit('.', 1)[-1] for path, _ in site.requests)
     return dict(case=name, result=expected or 'success', requests=len(site.requests), peak=site.peak,
                 repeated=len(site.requests)-len(paths), statusRetries=len(delays) if errors else 0,
-                waitsMs=delays if errors else [], durationMs=elapsed, types=counts, peakByType=site.peaks)
+                waitsMs=delays if errors else [], durationMs=elapsed, types=counts, peakByType=site.peaks,
+                traffic=metrics)
 
 
 def main():
@@ -285,7 +411,7 @@ def main():
         require(baseline['peakByType'][kind] > 2 and final['peakByType'][kind] == 2, kind + ' parallelism')
     summary = dict(passed=len(cases), transport='ApacheTransporter', resolver='2.0.24',
                    waitsMs={case['case']: case['waitsMs'] for case in cases if case['waitsMs']},
-                   original=baseline, final=final)
+                   original=baseline, final=final, loopbackTotals=job_totals([*cases, baseline, final]))
     for case in cases:
         print(json.dumps(case, separators=(',', ':')))
     return summary
