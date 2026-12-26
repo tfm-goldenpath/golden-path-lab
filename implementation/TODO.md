@@ -13,9 +13,11 @@
 
 [Package governance #143](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/143) at `bca2c99462b6` ([CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51745971122)) and the [glibc stack #147](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/147) at `3d079cc48ace` ([CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51840671194)) are integrated. Linux package publication stays disabled. A [future pilot](../docs/EN/maintainers/cloud-execution-plan.md#update-pilot) requires separate owner approval.
 
-[Stack #151](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/151) integrated [Noble history coverage](../docs/EN/maintainers/dependabot-tooling.md#notice-coverage) at `e3d496f9bcf2` with the reviewed #150 tree `2707e38247bd`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51856918680) passed. The first subsequent scheduled maintenance scan remains a separate follow-up.
+[Stack #151](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/151) integrated [Noble history coverage](../docs/EN/maintainers/dependabot-tooling.md#notice-coverage) at `e3d496f9bcf2` with the reviewed #150 tree `2707e38247bd`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51856918680) passed. The [first scheduled scan after #151](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51953424707/job/160630196393) passed at `cde1d51ec0fc`. Five families current, no writer, 2,062 notices and 13 matches including 11 beyond the latest 100. Probes retired.
 
 [Stack #155](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/155) integrated [Java container diagnostics](../docs/EN/maintainers/java-consumer-validation.md#container-diagnostics) at `cde1d51ec0fc` with the reviewed #154 tree `4fbce2261013`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51948314024) passed.
+
+[Stack #159](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/159) integrated the [Trivy CLI 0.76.2 assessment](../docs/EN/maintainers/security-toolchain-refresh-validation.md#trivy-patch) at `f92991ca066a`, tree `24386ccc39d2` matching #158. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51963071693) passed on attempt 1. Adoption remains INCONCLUSIVE. Keep 0.76.1.
 
 ### BLOCKED
 
@@ -23,10 +25,9 @@ Technical M2, M3 and GP-RC1 need supported independent admission and exact selec
 
 ### NEXT
 
-1. Review `chore/dependency-maintenance-refresh`, its comparison and the [Trivy patch decision](../docs/EN/maintainers/security-toolchain-refresh-validation.md#trivy-patch) together. Adoption INCONCLUSIVE. Keep the product pin unchanged. Independently check the first `schedule` after #151 for origin counts, remaining budget and retirement. No manual dispatch or writer.
-2. Keep [D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) PROPOSED / PENDING_OWNER_APPROVAL. The fixed matrix remains PARTIAL. F13 pre-issuance admission remains NOT_EXECUTED. Prefer option 2 for GP-RC1 and option 4 while support is missing.
-3. Reopen M2.8 on `spike/supported-admission-revalidation` only for a maintained release with a supported patched Kubernetes combination and a credible path to exact selection. Follow the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27) through M2 closure, M3, GP-RC1 and distribution.
-4. After joint review, consider `design/release-evidence-custody` with synthetic inputs only. Estimate storage and test recovery against D3 as a proposal. No real candidate archive or adoption authority.
+Review the three layers of [synthetic custody](../docs/EN/legitimate-delivery.md#synthetic-custody) together and decide whether to retain the proposed D3 level 2 design for future validation. In memory, one pair saved 2,654 B and the other cost 3,060 B extra. Both recovered after an interrupted transfer and preserved the held subject. No real custody or finalization authority.
+
+[D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) remain PROPOSED / PENDING_OWNER_APPROVAL. The fixed matrix remains PARTIAL. F13 pre-issuance admission remains NOT_EXECUTED. Option 2 for GP-RC1 and option 4 while support is missing remain proposals. M2.8 stays gated on a maintained release, supported patched Kubernetes and credible exact selection under the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27).
 
 ### POST_RC1
 

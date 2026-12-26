@@ -141,7 +141,7 @@ Replay the r33 conflict with fixtures. Distinguish missing pins from inaccessibl
 
 [Stack #151](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/151) integrated [Noble history coverage](dependabot-tooling.md#notice-coverage). The reviewed heads of #148, #149 and #150 were `a2aff5b280e8`, `6c38addf005b` and `5158ed152d76`. Their merges were `e8b202d6ee7b`, `57df31e045f3` and `e3d496f9bcf2`. The final tree `2707e38247bd` matches #150. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51856918680) passed on attempt 1.
 
-Track the first post-merge `schedule` event for [read-only maintenance](#proposal-review) separately. Compare the actual revision, origin counts, remaining budget and probe retirement. A PR run cannot establish the scheduled result. Package writing remains disabled.
+The [first scheduled scan after #151](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51953424707/job/160630196393) passed at `cde1d51ec0fc`. Five families current, no writer, 2,062 notices and 13 matches including 11 beyond the latest 100. Probes retired.
 
 Consider a managed Maven proxy only if repeated cold downloads or 429s materially affect CI. Measure requests and bytes per job, 429 frequency and p95 resolution time against storage and operating costs. Require trusted upstreams, strict integrity checks, read-only isolated consumer access, no promotion of job writes, expiry and storage quotas. This needs a separate owner decision.
 
@@ -149,11 +149,12 @@ Consider a managed Maven proxy only if repeated cold downloads or 429s materiall
 
 [Stack #155](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/155) integrated the [Java container diagnostics](java-consumer-validation.md#container-diagnostics). The reviewed heads of #152, #153 and #154 were `b2edbbbe110b`, `9b3eeedebc6f`, `f3dddc457536`. Their merges were `d0815cfc7732`, `ba3d584e1fdd`, `cde1d51ec0fc`. Tree `4fbce2261013` matched #154 and passed [main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51948314024) on attempt 1.
 
+[Stack #159](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/159) integrated the [Trivy CLI 0.76.2 assessment](security-toolchain-refresh-validation.md#trivy-patch) at `f92991ca066a`, tree `24386ccc39d2` matching #158. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51963071693) passed on attempt 1. Adoption remains INCONCLUSIVE. Keep 0.76.1.
+
 | Branch and deliverable | Inputs and acceptance | Owner decision |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · reuse terms and security policy | Review rights and dependencies, verify private reporting and supported versions with a named maintainer. | D5 before granting rights, publishing contacts or changing settings. |
-| `chore/dependency-maintenance-refresh` · [Trivy CLI 0.76.2](security-toolchain-refresh-validation.md#trivy-patch) | Review verified releases, identical base and DB, policy rejection, fixture limits and recovery together. | Joint review pending. Adoption INCONCLUSIVE. Keep 0.76.1. |
-| `design/release-evidence-custody` · recovery plan and size budget | Use D3 and synthetic inputs. Demonstrate deduplication, restoration, tamper rejection and expiry without real candidate data. | Design can proceed. D3 and separate finalization authority before real storage. |
+| `design/release-evidence-custody` · [synthetic recovery and budget](../legitimate-delivery.md#synthetic-custody) | Two synthetic pairs exercised level 2, tampering, retry and expiry in memory. | Joint review pending. D3 and separate finalization authority remain prerequisites for real custody. |
 
 The following M2.6 recommendations and estimates are dated context.
 

@@ -141,7 +141,7 @@ El [stack #143](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stac
 
 El [stack #151](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/151) integró la [cobertura histórica de Noble](dependabot-tooling.md#notice-coverage). Los heads revisados de #148, #149 y #150 fueron `a2aff5b280e8`, `6c38addf005b` y `5158ed152d76`. Sus merges fueron `e8b202d6ee7b`, `57df31e045f3` y `e3d496f9bcf2`. El árbol final `2707e38247bd` coincide con #150. La [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51856918680) pasó en el intento 1.
 
-Seguir por separado el primer evento `schedule` de [mantenimiento de solo lectura](#proposal-review) tras el merge. Comparar la revisión real, los recuentos por origen, el margen de recursos y la retirada de sondas. Una ejecución de PR no acredita el resultado programado. La escritura de paquetes sigue deshabilitada.
+El [primer escaneo programado tras #151](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51953424707/job/160630196393) pasó en `cde1d51ec0fc`. Cinco familias al día, sin escritor, 2.062 avisos y 13 coincidencias, 11 de ellas fuera de los 100 más recientes. Se retiraron las sondas.
 
 Estudiar un proxy Maven gestionado solo si las descargas repetidas en frío o los 429 afectan significativamente a CI. Contrastar peticiones y bytes por job, frecuencia de 429 y percentil 95 de resolución con los costes de almacenamiento y operación. Exigir orígenes de confianza, integridad estricta, acceso aislado de solo lectura por consumidor, sin promover escrituras de jobs, caducidad y cuotas. Requiere una decisión independiente del propietario.
 
@@ -149,11 +149,12 @@ Estudiar un proxy Maven gestionado solo si las descargas repetidas en frío o lo
 
 [Stack #155](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/155) integró el [diagnóstico de contenedores Java](java-consumer-validation.md#container-diagnostics). Las revisiones de #152, #153 y #154 fueron `b2edbbbe110b`, `9b3eeedebc6f`, `f3dddc457536`. Se integraron como `d0815cfc7732`, `ba3d584e1fdd`, `cde1d51ec0fc`. El árbol `4fbce2261013` coincidió con #154 y superó la [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51948314024) al primer intento.
 
+El [stack #159](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/159) integró el [estudio de Trivy CLI 0.76.2](../../EN/maintainers/security-toolchain-refresh-validation.md#trivy-patch) en `f92991ca066a`, árbol `24386ccc39d2` coincidente con #158. La [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51963071693) pasó al primer intento. Resultado para adopción INCONCLUSO. Se mantiene 0.76.1.
+
 | Rama y entregable | Entradas y aceptación | Decisión del propietario |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · condiciones de uso y política de seguridad | Revisar derechos y dependencias, verificar recepción privada y versiones con soporte junto al mantenedor designado. | D5 antes de conceder derechos, publicar contactos o cambiar ajustes. |
-| `chore/dependency-maintenance-refresh` · [Trivy CLI 0.76.2](../../EN/maintainers/security-toolchain-refresh-validation.md#trivy-patch) | Revisar en conjunto procedencia, igualdad de base y DB, rechazo de política, límites de los casos y reversión. | Revisión conjunta pendiente. Resultado para adopción INCONCLUSO. Mantener 0.76.1. |
-| `design/release-evidence-custody` · plan de recuperación y presupuesto de tamaño | Usar D3 y entradas sintéticas. Demostrar deduplicación, restauración, rechazo de alteraciones y caducidad sin datos reales del candidato. | Puede avanzar el diseño. D3 y autorización de finalización aparte antes del almacenamiento real. |
+| `design/release-evidence-custody` · [recuperación sintética y presupuesto](../legitimate-delivery.md#synthetic-custody) | Dos parejas sintéticas permitieron ensayar nivel 2, alteraciones, reintento y vencimiento en memoria. | Revisión conjunta pendiente. La custodia real exige aprobar D3 y autorizar por separado la finalización. |
 
 Las recomendaciones y estimaciones de M2.6 que siguen corresponden a su fecha.
 
