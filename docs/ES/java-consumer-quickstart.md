@@ -17,7 +17,8 @@ Utilice las herramientas Linux AMD64 del motor. Java local y reconstruir el
 devcontainer no son necesarios para la prueba en contenedor. Inspeccione CPU/RAM,
 `df -B1`, `df -i`, contenedores, volúmenes y builders. Docker necesita **10 GiB
 libres**: reserva de 3 GiB, crecimiento existente de 5 GiB y margen Java de 2 GiB.
-Evidencia necesita 3.5 GiB libres; origen y snapshot de DB, 7 GiB cada uno. Si
+La salida de pruebas necesita 3,5 GiB libres y el sistema temporal, 5 GiB.
+Durante la entrega, el origen y la instantánea de la DB requieren 7 GiB cada uno. Si
 comparten filesystem, los márgenes pueden acumularse: compruebe crecimiento real.
 Las pruebas usan dos CPU, 1 GiB, un worker y repositorio Maven temporal nuevo.
 Ejecute un trabajo cada vez. `/tmp` solo aporta capacidad si su montaje es distinto;
@@ -72,10 +73,6 @@ de la evidencia que se sube. Sin retiro confirmado no se recopilan salidas y se
 conservan trabajo/recibos. Cleanup exige ID exacto, propietario e imagen fijada;
 una etiqueta sola no autoriza borrar. La repetición confirma ausencia.
 
-Cuando falla la prueba independiente, el runner imprime un registro JSON `Java test summary`. Consulta primero `phase`, `category` y `reason`. `processExitCode` es el código observado del proceso del contenedor y puede ser nulo. `commandExitCode` es el del comando Python. Make puede devolver 2 cuando Python devuelve 1. `cleanup` y `temporaries` describen el productor propio y su directorio privado de trabajo. Si indicaste un destino nuevo para los informes, te corresponde retirarlo.
-
-El ejecutor cuenta aserciones en XML recientes de Surefire tras retirar el productor. Para fallos de compilación, resolución y JVM examina como máximo los últimos 4 KiB y 40 líneas de su propio log. Si Actions indica `dependency-resolution`, consulta `failureKind`, el alias revisado y el estado HTTP si consta. Las señales incompletas o contradictorias pueden dar `unknown`. Mantén la comprobación estricta de sumas. El resumen y la anotación del fallo sobreviven a la retirada de informes. Consulta [diagnóstico y límites de Maven](maintainers/java-consumer-validation.md#resolución-de-maven).
-
 ```bash
 TEST_OUTPUT=/absolute/fresh-java-test-evidence
 python3 "$ENGINE/src/java-tests.py" "$CONSUMER/service" "$TEST_OUTPUT"
@@ -105,6 +102,30 @@ bibliotecas de producción, no se demuestra cobertura general Java ni SBOM compl
 
 Para desarrollar, ejecute la entrega desde el consumidor confirmado. Use `--evidence-mode candidate` para conservar los originales de una validación final. Consulte [modos y retirada](legitimate-delivery.md#interpretar-conservar-y-retirar).
 
+### Cómo interpretar un fallo de la prueba Java
+
+Empieza por el primer `Java test summary` del paso fallido. La anotación de error
+incluye los mismos campos clave. Cuando aparece, `operation` identifica la operación intentada. Lee
+`phase`, `category`, el posible `symptom` y `reason` en conjunto. Solo una salida
+observada del proceso del contenedor aporta `processExitCode`. Si es nulo, la
+salida queda sin confirmar. Ante un fallo, la CLI indica `commandExitCode=1`
+y Make puede devolver 2.
+
+| Observación | Comprobación segura | Siguiente acción |
+| --- | --- | --- |
+| `docker-info` o `capacity` | Comprueba el daemon y las tres [reservas de espacio](#requisitos-y-creación). | Recupera la medición para `capacity-unavailable`. Si aparece `insufficient-capacity`, libera solo recursos propios identificados. |
+| `image-acquisition` durante la creación | Comprueba la referencia fijada y la disponibilidad del registro. Con `denied-or-missing` siguen en duda el acceso y la disponibilidad. | Revisa el acceso existente ante `http-401` o `http-403`. Respeta la demora del servidor ante `http-429`. |
+| `create`, `initial-inspect` o `prepare-output` | Verifica en privado el ID completo, el propietario, la imagen fijada y el destino nuevo. | Detente ante discrepancias. No inicies un contenedor dudoso. |
+| `start` o `state-inspect` | Compara el síntoma del cliente con la salida observada. Exige la marca explícita de OOM para `out-of-memory`. | Investiga primero cliente, estado o límites. Agotar el plazo o sufrir una interrupción no demuestra un fallo de las pruebas. |
+| `cleanup=pending` o `temporaries=recovery-pending` | Comprueba por separado la causa inicial y `collection`. | Sigue la [recuperación independiente](#recuperacion-de-la-prueba-independiente). Nunca recojas datos de un productor posiblemente activo. |
+
+**Ejemplo sintético.** `operation=image-acquisition symptom=http-429 processExitCode=null`
+describe una descarga implícita de Docker. Tras el arranque, `dependency-resolution`
+con `diagnostic.httpStatus=429` describe una transferencia Maven. Un informe
+reciente de Surefire permite identificar `assertion-failure` aunque la aserción
+mencione 429. Considera `unknown` inconcluyente y conserva las sumas estrictas.
+Consulta [límites, reintentos y reversión](maintainers/java-consumer-validation.md#container-diagnostics).
+
 <a id="recuperacion-de-la-prueba-independiente"></a>
 
 Si se interrumpe una prueba Java independiente, cierre el proceso de prueba y revise sus informes. Use el directorio de salida original para retirar el contenedor identificado y el directorio de trabajo privado registrado:
@@ -113,11 +134,20 @@ Si se interrumpe una prueba Java independiente, cierre el proceso de prueba y re
 python3 "$ENGINE/src/java-tests.py" cleanup-work "$TEST_OUTPUT"
 ```
 
+Conserva el directorio privado original mientras la retirada sea incierta.
+Si el marcador `.java-create-pending` está vacío o contradice el recibo del CID,
+la retirada automática queda bloqueada incluso con un listado vacío. El marcador
+solo puede impedir el cierre. Nunca lo edites, deduzcas un ID de la etiqueta
+ni borres el trabajo para silenciar un fallo. Reconcilia primero la identidad
+con el responsable del runner. CI retira los informes temporales confirmados
+y deja los casos pendientes al desmontaje del runner alojado. El resumen no
+permite reconstruir logs o XML descartados.
+
 El subcomando `cleanup` retira solo el contenedor. Tras la verificación, el llamante también retira su propio directorio de informes `TEST_OUTPUT`.
 
 Diagnóstico: fuentes (`consumer-inputs.json`, `run.log`); pruebas/descargas Maven
-(`unit-tests.log`, `java-test-exit.txt`, `java-test-reports/`); descarga imagen/tool
-(salida original); DB/análisis (`database-download.log`, `java-database-download.log`,
+(`unit-tests.log`, `java-test-exit.txt`, `java-test-reports/`); adquisición de la imagen
+(resumen estructurado de la prueba); DB/análisis (`database-download.log`, `java-database-download.log`,
 `database-identity.json`, `sbom-generation.log`, `vulnerability-scan.log`); rechazo
 (`analysis.json`, `admission-failure.json`). Errores de descarga no son pruebas
 realizadas; errores de red/escáner no demuestran detección.

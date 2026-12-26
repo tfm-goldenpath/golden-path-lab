@@ -18,6 +18,44 @@ En cada caso, `AgentTest` registra una vez las dos CPU efectivas, el máximo de 
 
 Los fallos imprevistos de descarga, ejecución, evidencias o limpieza invalidan la integración. Consulte `rejectedAt` y el posible síntoma de Maven. Un recorrido completo permite retirar el trabajo tras rechazar la entrada. Si la retirada o la recogida quedan incompletas, compruebe la recuperación. CI retira el directorio temporal. En local corresponde a quien lo creó, sin archivar evidencias de desarrollo.
 
+<a id="container-diagnostics"></a>
+## Diagnóstico y recuperación del contenedor
+
+Usa la [tabla de fallos Java](../java-consumer-quickstart.md#cómo-interpretar-un-fallo-de-la-prueba-java)
+para el primer paso fallido. Conserva su revisión, ejecución, intento y resultado
+original. Un error posterior de recogida o retirada puede exigir recuperación
+incluso tras una salida cero. En calidad Java, un fallo operativo sigue siendo
+`ERROR/2`. Comprueba `rejectedAt` y los posibles campos de `container` por
+separado de las aserciones o los umbrales.
+
+El cliente de metadatos vacía los dos canales con un plazo de 60 s. Rechaza
+stdout superior a 1 MiB y examina hasta los últimos 16 KiB de stderr en busca
+de errores completos de creación. Docker puede obtener la imagen durante
+`create`. No se añade una descarga previa ni un reintento automático del job.
+Un número, el cuerpo de una respuesta o una sugerencia de iniciar sesión no
+acreditan un estado HTTP. Tras confirmar una salida distinta de cero y recoger
+los datos de forma segura, el diagnóstico Maven examina como máximo los últimos
+4 KiB y 40 líneas del log propio. Para atribuir una aserción tiene prioridad el
+XML reciente de Surefire.
+
+El cliente puede desconectarse antes de que termine el daemon. Sin ID verificado,
+un listado vacío deja pendiente la recuperación. Un marcador privado conserva
+los conflictos durante la segunda retirada del adaptador de CI. Para retirar
+un contenedor existente se exigen recibo, ID exacto, propietario e imagen fijada.
+Confirma la ausencia antes de recoger datos. Mantén en privado el trabajo dudoso
+y resuélvelo con el responsable del runner antes de repetir o revertir.
+
+Ejecuta la regresión sin red desde la raíz del motor con
+`python3 -B -I -S implementation/tests/unit/test_java_consumer.py DockerPreparation RunnerDiagnostics`.
+Ante un incidente externo confirmado, respeta `Retry-After`, comprueba la
+recuperación una vez con una lectura acotada y confirma que la cola esté vacía.
+Reintenta una sola vez los jobs fallidos del mismo candidato. No repitas una
+aserción ni un error de integridad para obtener un resultado favorable. Para
+revertir la presentación del diagnóstico, revierte en conjunto el productor y
+sus proyecciones, conserva las comprobaciones de identidad y retirada y repite
+las regresiones. Mantén las imágenes fijadas, las sumas estrictas y los umbrales
+de calidad.
+
 ## Resolución de Maven
 
 Las pruebas y la puerta de calidad comparten `MAVEN_ARGS` de `src/java-tests.py`. Cada ejecución parte de un repositorio privado vacío. Las fases de calidad lo comparten dentro de esa ejecución, incluidos los fallos de resolución en caché. La construcción de imagen conserva el Dockerfile fijo del consumidor y sus valores de transporte predeterminados. JaCoCo usa herramientas fijadas por separado.
@@ -34,7 +72,7 @@ La prueba contrasta las esperas positivas programadas por HttpClient con el tiem
 
 CI copia las herramientas de un contenedor detenido sin montar directorios del host. Verifica su retirada antes de las pruebas y solo anuncia éxito tras borrar las herramientas temporales. Si falla la retirada, conservar el directorio independiente `maven-owner-*` para la recuperación. Usar `python3 -B src/java-tests.py cleanup "$OWNER"` con el directorio exacto del recibo. Nunca retirar un recurso únicamente por su etiqueta.
 
-Interpretar `resolutionScope`, `component`, `failureKind` y el posible `httpStatus` como síntomas. Solo se admiten estados explícitos de transferencia. Ante 429, errores de pasarela o tiempos de espera agotados, verificar la limpieza, respetar la demora indicada y confirmar la recuperación antes de considerar un único reintento manual de los jobs fallidos del mismo candidato. No repetir aserciones fallidas. Investigar directamente los fallos de acceso, artefactos ausentes, TLS, metadatos y sumas. Mantener la verificación estricta para rechazar contenido sin suma o incoherente incluso tras la relectura interna del conector. No inferir una causa de `unknown` ni reintentar basándose solo en el log.
+Interpretar `resolutionScope`, `component`, `failureKind` y el posible `httpStatus` como síntomas. Solo se admiten estados explícitos de transferencia. Ante 429, errores de pasarela o tiempos de espera agotados, aplicar las [reglas de recuperación](#container-diagnostics). Investigar directamente los fallos de acceso, artefactos ausentes, TLS, metadatos y sumas. Mantener la verificación estricta para rechazar contenido sin suma o incoherente incluso tras la relectura interna del conector. No inferir una causa de `unknown` ni reintentar basándose solo en el log.
 
 ## Nuevas entregas y custodia persistente — 10 de noviembre de 2026
 

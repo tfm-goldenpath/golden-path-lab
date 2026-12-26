@@ -8,6 +8,39 @@ Only quality derives a POM after exact input validation, adding JaCoCo 0.8.16 an
 
 With full Git history, run `node implementation/tests/integration/java-migration.mjs` to compare the current checkout with `7516ad359732`. The historical and updated consumers must preserve custom sources and resources with quality disabled. Each mixed POM or Dockerfile must fail in both directions before tool execution. Inventory against the target engine must flag exactly the stale files, including after test-only rollback restores the original tree. This offline test installs no old packages. For a real delivery, also require `consumerCheck=PASS` and the checked consumer commit in the Java observations.
 
+<a id="container-diagnostics"></a>
+## Container diagnostics and recovery
+
+Use the [Java failure table](../java-consumer-quickstart.md#reading-a-java-test-failure)
+for the first failed step. Keep its revision, run, attempt and original outcome.
+A later collection or retirement error can require recovery even after exit zero.
+An operational error in Java quality stays `ERROR/2`. Inspect `rejectedAt` and
+the optional `container` fields separately from assertion or threshold results.
+
+The metadata client drains both pipes under a 60 s deadline. It rejects stdout
+above 1 MiB and examines at most the last 16 KiB of stderr for complete creation
+errors. The builder may be fetched implicitly by `create`. No preliminary pull
+or automatic job retry occurs. A number, response body or login hint alone
+cannot establish an HTTP status. After a verified nonzero process exit and
+safe collection, Maven diagnosis uses at most the final 4 KiB and 40 lines of
+the owned log. Fresh Surefire XML takes precedence for attributable assertions.
+
+A client disconnect can precede daemon completion. Without a verified ID, even
+an empty listing leaves recovery pending. A private marker preserves a conflict
+across the CI wrapper's second cleanup. Only the exact receipt, container ID,
+owner and pinned image permit removal of a live container. Confirm absence
+before collection. Keep uncertain work private and resolve it with the runner
+owner before retrying or rolling back.
+
+Run the offline regression from the engine root with
+`python3 -B -I -S implementation/tests/unit/test_java_consumer.py DockerPreparation RunnerDiagnostics`.
+For a confirmed external incident, observe `Retry-After`, check recovery once
+with a bounded read, confirm an empty queue and retry only failed jobs once
+on the same candidate. Never retry an assertion or integrity error for a pass.
+To roll back diagnostic presentation, revert the producer and its projections
+together, keep the identity and retirement checks, and repeat the regressions.
+Keep image pins, strict checksums and quality thresholds intact.
+
 ## Maven resolution
 
 The test and quality adapters share `MAVEN_ARGS` in `src/java-tests.py`. Each run starts with an empty private repository. Quality phases share it within that run, including cached lookup failures. The separate image build keeps the fixed consumer Dockerfile and its transport defaults. JaCoCo uses pinned tools outside Maven plugin resolution.
@@ -24,7 +57,7 @@ The fixture checks the positive delays programmed by HttpClient against elapsed 
 
 CI copies the tools from a stopped container with no host mount. It verifies removal before starting the probes and reports success only after deleting the temporary tools. If retirement fails, keep the separate `maven-owner-*` directory for recovery. Use `python3 -B src/java-tests.py cleanup "$OWNER"` with the exact receipt directory. Never remove by label alone.
 
-Treat `resolutionScope`, `component`, `failureKind` and optional `httpStatus` as reported symptoms. Only explicit transfer statuses qualify. For 429, gateway errors or timeouts, check cleanup, respect any server delay and confirm recovery before considering one manual retry of failed jobs on the same candidate. Never retry failed assertions. Investigate access, missing artifacts, TLS, metadata and checksum errors directly. Keep strict checksums to reject missing or inconsistent content even after the connector's built-in reread. Never infer a cause from `unknown` or retry on log text alone.
+Treat `resolutionScope`, `component`, `failureKind` and optional `httpStatus` as reported symptoms. Only explicit transfer statuses qualify. For 429, gateway errors or timeouts, apply the [recovery rules](#container-diagnostics). Investigate access, missing artifacts, TLS, metadata and checksum errors directly. Keep strict checksums to reject missing or inconsistent content even after the connector's built-in reread. Never infer a cause from `unknown` or retry on log text alone.
 
 ## Renewed delivery and durable custody — 10 November 2026
 
