@@ -15,16 +15,18 @@
 
 [Stack #151](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/151) integrated [Noble history coverage](../docs/EN/maintainers/dependabot-tooling.md#notice-coverage) at `e3d496f9bcf2` with the reviewed #150 tree `2707e38247bd`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51856918680) passed. The first subsequent scheduled maintenance scan remains a separate follow-up.
 
+[Stack #155](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/155) integrated [Java container diagnostics](../docs/EN/maintainers/java-consumer-validation.md#container-diagnostics) at `cde1d51ec0fc` with the reviewed #154 tree `4fbce2261013`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51948314024) passed.
+
 ### BLOCKED
 
 Technical M2, M3 and GP-RC1 need supported independent admission and exact selection. Keep Kyverno isolated. M2.6 rejected the reviewed single-installation paths. Permitting contextual reuse would leave the selection requirement intact. No implementation or adoption approval.
 
 ### NEXT
 
-1. Review `fix/ci-container-preparation-diagnostics`, the CI wrapper regressions and [recovery guidance](../docs/EN/maintainers/java-consumer-validation.md#container-diagnostics) together. Independently check the first `schedule` after #151 for origin counts, remaining budget and retirement. No manual dispatch or writer.
+1. Review `chore/dependency-maintenance-refresh`, its comparison and the [Trivy patch decision](../docs/EN/maintainers/security-toolchain-refresh-validation.md#trivy-patch) together. Adoption INCONCLUSIVE. Keep the product pin unchanged. Independently check the first `schedule` after #151 for origin counts, remaining budget and retirement. No manual dispatch or writer.
 2. Keep [D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) PROPOSED / PENDING_OWNER_APPROVAL. The fixed matrix remains PARTIAL. F13 pre-issuance admission remains NOT_EXECUTED. Prefer option 2 for GP-RC1 and option 4 while support is missing.
 3. Reopen M2.8 on `spike/supported-admission-revalidation` only for a maintained release with a supported patched Kubernetes combination and a credible path to exact selection. Follow the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27) through M2 closure, M3, GP-RC1 and distribution.
-4. After joint review, consider a read-only assessment of one patch candidate under `chore/dependency-maintenance-refresh`. Check the upstream advisory, checksum and rollback before proposing any change.
+4. After joint review, consider `design/release-evidence-custody` with synthetic inputs only. Estimate storage and test recovery against D3 as a proposal. No real candidate archive or adoption authority.
 
 ### POST_RC1
 

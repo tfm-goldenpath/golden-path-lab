@@ -1,5 +1,67 @@
 # Verification toolchain
 
+<a id="trivy-patch"></a>
+## Trivy CLI 0.76.1 → 0.76.2 · Linux AMD64 · 26 December 2026
+
+[Release checks / Procedencia #156](https://github.com/tfm-goldenpath/golden-path-lab/pull/156) · [Comparison / Comparación #157](https://github.com/tfm-goldenpath/golden-path-lab/pull/157) · `da81bbe10a0b`
+
+**Adoption INCONCLUSIVE.** Keep the [active lock](../../../implementation/tools.lock.json). Review the three assessment layers together. The verified pair agreed on one base and one DB. Candidate delivery of the prepared service, Java coverage and fixture images remain untested. Actions tests the active pin.
+
+**Resultado para la adopción INCONCLUSO.** Conserva el [lock activo](../../../implementation/tools.lock.json). Revisa las tres capas juntas. Los dos binarios verificados coincidieron en una base y una DB. Quedan pendientes la entrega del servicio preparado con el candidato, la cobertura Java y las imágenes de las pruebas. Actions prueba el pin vigente.
+
+### Repeat safely · Repetición segura
+
+Use a clean checkout with the [existing tools](../../../implementation/docs/EN/environment.md), locked schema dependencies, Buildx and a private temporary filesystem with at least 12 GiB free and 50,000 free inodes. Run one command at a time from the repository root. Only the last two use the network. The last includes both publisher checks.
+
+Usa un checkout limpio con las [herramientas existentes](../../../implementation/docs/ES/environment.md), dependencias de esquema fijadas, Buildx y almacenamiento temporal privado con al menos 12 GiB y 50 000 inodos libres. Ejecuta un comando cada vez desde la raíz. Solo los dos últimos usan la red. El último incluye ambas verificaciones de procedencia.
+
+```bash
+python3 -B -I -S -m unittest discover -s implementation/tests/policies -p 'test_trivy_*.py'
+python3 -B -I -S implementation/tests/integration/trivy_patch.py
+python3 -B -I -S implementation/tests/integration/trivy_patch.py --compare
+```
+
+The [trial](../../../implementation/tests/integration/trivy_patch.py) uses a private installer prefix for locked Cosign and, for comparison, Conftest. Each stable Linux-64bit tar must match its exact release, asset size, API digest, unique published checksum and expected SHA-256. Cosign verifies the official bundle and transparency against the [pinned root](../../../src/envelope-controller.py), GitHub issuer and exact tagged release workflow before extraction and version checking. Stop on any error, including incomplete cleanup. The private directory, tools, DB and reports are transient. A later run may receive a different DB.
+
+El [ensayo](../../../implementation/tests/integration/trivy_patch.py) prepara Cosign y, para comparar, Conftest en un destino privado con las versiones fijadas. Cada tar Linux-64bit estable debe coincidir con la publicación exacta, tamaño, digest de API, suma oficial única y SHA-256 esperado. Antes de extraer y comprobar la versión, Cosign verifica el bundle y la transparencia con la [raíz fijada](../../../src/envelope-controller.py), emisor de GitHub y workflow exacto del tag. Detente ante cualquier error, incluida una retirada incompleta. El directorio privado, las herramientas, la DB y los informes son temporales. Otra ejecución puede recibir una DB diferente.
+
+### CLI and image exposure · Exposición de la CLI y de la imagen
+
+[Control](https://github.com/aquasecurity/trivy/releases/tag/v0.76.1) · [Patch / Parche](https://github.com/aquasecurity/trivy/releases/tag/v0.76.2) · [Changes / Cambios](https://github.com/aquasecurity/trivy/compare/v0.76.1...v0.76.2) · [Advisories / Avisos](https://github.com/aquasecurity/trivy/security/advisories)
+
+The candidate asset `trivy_0.76.2_Linux-64bit.tar.gz` matched `bc0fc726e017b8927a62b2d3531d7a84ee01769daf5c99ed866dced54089fdbf`. Separately, we read the authenticated binaries with `readelf -p .go.buildinfo` before cleanup. The command verifies releases and effective versions. It does not repeat this module inspection, query advisory feeds or establish code reachability. Alpine 3.24.3 musl, libcurl and brotli fixes apply to the vendor image only.
+
+El tar candidato coincidió con el SHA-256 indicado arriba. Como comprobación independiente se leyó `.go.buildinfo` de ambos ejecutables autenticados mediante `readelf -p .go.buildinfo` antes de retirarlos. El ensayo verifica las versiones efectivas. No repite ese inventario, no consulta avisos ni demuestra que se ejecuten rutas afectadas. Las correcciones de musl, libcurl y brotli en Alpine 3.24.3 corresponden exclusivamente a la imagen del proveedor.
+
+| Component / Componente | Control → patch | Interpretation / Interpretación |
+| --- | --- | --- |
+| x/net | 0.60.0 → 0.62.0 | [HTML parser](https://pkg.go.dev/vuln/GO-2026-6860) and [renderer](https://pkg.go.dev/vuln/GO-2026-6866) fixes / Correcciones de análisis y generación de HTML. |
+| go-jose/v4 | 4.1.5 → 4.1.6 | [JWK parsing fix](https://github.com/go-jose/go-jose/security/advisories/GHSA-mgcc-cww5-fp2q) / Corrección al procesar claves JWK. |
+| containerd/v2 | 2.4.1 → 2.4.2 | [Daemon advisory](https://github.com/containerd/containerd/security/advisories/GHSA-vwhp-8p66-mq4f). CLI exposure unknown / Exposición de la CLI desconocida. |
+| Go, OpenTelemetry SDK and trace | 1.27.3, 1.46.0 → unchanged / sin cambio | Review [later Go fixes](https://go.dev/doc/devel/release#go1.27.5), [baggage](https://github.com/open-telemetry/opentelemetry-go/security/advisories/GHSA-rrfc-gjm9-cgrj) and [attribute limits](https://github.com/open-telemetry/opentelemetry-go/security/advisories/GHSA-q7gw-24fr-5p69) before adopting / Revisar aplicabilidad y límites antes de adoptar. |
+
+[0.77.0](https://github.com/aquasecurity/trivy/releases/tag/v0.77.0) is a separate line outside this trial. The published Trivy advisories reviewed covered earlier versions. [Backport guidance](https://github.com/aquasecurity/trivy/blob/v0.77.0/docs/community/maintainer/backporting.md) gives no continuing support guarantee for 0.76.
+
+0.77.0 pertenece a otra línea y queda fuera del ensayo. Los avisos de Trivy consultados cubrían versiones anteriores. El procedimiento de mantenimiento no garantiza soporte continuo para 0.76.
+
+### Scope and rollback · Alcance y reversión
+
+The [comparison](../../../implementation/tests/integration/trivy_compatibility.py) uses the Linux AMD64 Node base from [versions.env](../../../implementation/versions.env) at manifest `47019ffab12a`, through the official `registry-1.docker.io` endpoint. Buildx verifies the digest and platform. Neither scanner uses a local Docker tag. One Trivy DB schema 2 snapshot, updated 26 December at 07:15 UTC (SHA-256 prefix `2be78bf7e1f7`), was within its update window. The trial checks the update window and both hashes before and after each scan. A DB refresh or a failed scan invalidates the comparison. Both inventories passed the full CycloneDX 1.7 schema and digest association. The same absolute SBOM input path preserved [target-dependent fingerprints](https://github.com/aquasecurity/trivy/blob/v0.76.2/pkg/types/vulnerability.go). Distinct original files and separate memory caches kept the arms independent.
+
+La comparación usa la base Node Linux AMD64 de `versions.env` en el manifiesto y registro indicados. Buildx verifica digest y plataforma sin utilizar etiquetas locales. Se utilizó una sola DB de esquema 2 dentro de su ventana de actualización. Se comprueban vigencia y huellas de DB y metadatos antes y después de cada análisis. Una actualización intermedia o un error del escáner invalida la comparación. Ambos inventarios superaron el esquema completo CycloneDX 1.7 y la asociación al digest. Se usó secuencialmente la misma ruta absoluta de entrada para conservar las huellas que dependen del objetivo, con originales separados y cachés independientes en memoria.
+
+| Check / Control | Observed in both / Observado en ambos |
+| --- | --- |
+| Components / Componentes | 166 · 19 APK, 146 npm, Alpine 3.23.7. EOSL omitted, support unproven / EOSL omitido, soporte sin acreditar. |
+| Separate SBOM scan / Análisis separado | 43 OS + 48 libraries / bibliotecas. 43 HIGH, 34 MEDIUM, 14 LOW. Same findings, multiplicity, versions and fixes / Mismos hallazgos, multiplicidad, versiones y correcciones. |
+| Conftest | `BLOCKED` on the unprepared base. The [service build](../../../implementation/services/quotes-node/Dockerfile) upgrades packages and removes npm. This result does not imply a failed service delivery. / `BLOCKED` en la base sin preparar. El servicio actualiza paquetes y retira npm. Este resultado no implica que fallara su entrega. |
+| Real npm lockfile scans / Análisis reales de lockfiles | F03 CRITICAL → repaired / reparado 0, F04 HIGH without a listed fix / sin corrección indicada, L02 target MEDIUM / objetivo MEDIUM. |
+| Offline fixtures / Pruebas sintéticas | Synthetic SBOMs and reports exercise real validators and [scenario targets](../../../implementation/docs/EN/cases/F03-F04-L02/record.md). Image delivery and admission with the candidate remain NOT_EXECUTED. / Los datos sintéticos ejercitan validadores y objetivos reales. Entrega y admisión con el candidato siguen NOT_EXECUTED. |
+
+Before changing the lock, confirm support, reassess advisories, verify fresh signed assets and repeat the comparison, real fixture and consumer deliveries, migrations and rollback. The lock feeds the [installer](../../../implementation/scripts/install-security-tools.sh), [version guards](../../../src/check-tool-versions.py), [source capture](../../../src/delivery-source.mjs) and [consumer packages](../../../src/consumer.mjs). **The trial expires on any Trivy pin change**, including adoption of 0.76.2. Retire or update the trial and coupled tests in that same PR. Preserve verification. For rollback restore the reviewed 0.76.1 lock and coupled files from `cde1d51ec0fc`, reinstall with checksum verification and repeat version, schema, DB and policy checks.
+
+Antes de cambiar el lock confirma soporte y avisos, verifica de nuevo los activos firmados y repite comparación, entregas reales de casos y consumidores, migraciones y reversión. El lock alimenta el instalador, las guardas de versión, la captura de fuentes y los paquetes de consumidor. **El ensayo caduca al cambiar el pin de Trivy**, incluso al adoptar 0.76.2. Retira o actualiza el ensayo y sus pruebas acopladas en esa misma PR, manteniendo las verificaciones. Para revertir, recupera el lock revisado 0.76.1 y los archivos acoplados de `cde1d51ec0fc`, reinstala con comprobación de sumas y repite las verificaciones de versión, esquema, DB y política.
+
 <a id="m25"></a>
 ## Security review · Revisión de seguridad · 15 December 2026
 
