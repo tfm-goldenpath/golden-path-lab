@@ -115,6 +115,74 @@ spec = importlib.util.spec_from_file_location('java_quality_runner', ROOT/'src/j
 Q = importlib.util.module_from_spec(spec);spec.loader.exec_module(Q)
 
 class Lifecycle(unittest.TestCase):
+    def test_quality_create_failure_never_exports_daemon_text_or_discards_recovery(self):
+        private = 'SYNTHETIC_SECRET\n::error::not-an-instruction'
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            work = root/'work'
+            work.mkdir()
+            out = root/'compile'
+            failure = Q.J.DockerFailure('http-401', 'image-acquisition', receipt_only=True)
+            def client(args):
+                if args[0] == 'create':
+                    (out/'java-test-container.id').write_text('a'*64)
+                    raise failure
+                raise Q.subprocess.CalledProcessError(1, [private], stderr=private.encode())
+            with patch.object(Q.J, 'capacity'), patch.object(Q, 'recheck'), \
+                    patch.object(Q.J, 'client_output', side_effect=client), \
+                    patch.object(Q.J, 'collect') as collect, self.assertRaises(Q.PhaseError) as caught:
+                Q.phase(work, out, ['mvn'], {'config':CONFIG}, root)
+            self.assertIs(caught.exception.primary, failure)
+            self.assertFalse(caught.exception.retired or caught.exception.collected)
+            collect.assert_not_called()
+            errors = (out/'errors.json').read_text()
+            first, secondary = json.loads(errors)
+            self.assertEqual(first['container'], {'operation':'image-acquisition', 'symptom':'http-401'})
+            self.assertEqual(secondary['stage'], 'cleanup')
+            self.assertNotRegex(errors+str(caught.exception)+repr(failure.__notes__), 'SYNTHETIC_SECRET|::error::')
+            self.assertTrue(work.exists())
+
+    def test_formatter_failure_preserves_quality_primary_and_recovery(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            work = root/'work'
+            work.mkdir()
+            failure = Q.J.DockerFailure('invalid-response')
+            errors = [('execution', failure), ('cleanup', RuntimeError('SYNTHETIC_SECRET'))]
+            with patch.object(Q.J, 'capacity'), patch.object(Q, 'recheck'), \
+                    patch.object(Q.J, 'execute', return_value=(1,1,2,False,errors)), \
+                    patch.object(Q.J, 'error_message', side_effect=ValueError('SYNTHETIC_SECRET')), \
+                    self.assertRaises(Q.PhaseError) as caught:
+                Q.phase(work, root/'compile', ['mvn'], {'config':CONFIG}, root)
+            self.assertIs(caught.exception.primary, failure)
+            self.assertFalse(caught.exception.retired or caught.exception.collected)
+            self.assertNotIn('SYNTHETIC_SECRET', (root/'compile/errors.json').read_text()+str(caught.exception)+repr(failure.__notes__))
+
+    def test_state_receipt_failure_is_secondary_to_verified_process_exit(self):
+        for code in (0, 7):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as d:
+                work = Path(d)
+                out = work/'compile'
+                out.mkdir()
+                def client(args):
+                    if args[0] == 'create':
+                        (out/'java-test-container.id').write_text('a'*64)
+                        return 'a'*64
+                    if args[0] == 'ps':
+                        return ''
+                    if '--format' in args:
+                        return json.dumps(dict(ExitCode=code, OOMKilled=False, Running=False, Status='exited',
+                                               StartedAt='2026-01-01T00:00:00Z', Error='', other='SYNTHETIC_SECRET'))
+                    return container_info(out)
+                (out/'process-state.json').mkdir()
+                observed = {}
+                with patch.object(Q.J, 'client_output', side_effect=client), patch.object(Q.J, 'bounded_client', return_value=code):
+                    status, _, _, retired, errors = Q.J.execute(work, out, ['mvn'], CONFIG['limits'], observation=observed)
+                os.close(observed['logFd'])
+                self.assertTrue(retired)
+                self.assertEqual((status, observed['processExitCode']), (code, code))
+                self.assertEqual([s for s,_ in errors], (['execution'] if code else [])+['exit receipt'])
+
     def test_quality_maven_resolution_preserves_primary_error_and_retires_log(self):
         with tempfile.TemporaryDirectory() as d:
             parent=Path(d); work=parent/'work'; work.mkdir()
@@ -442,6 +510,16 @@ class FixtureAcceptance(unittest.TestCase):
                                 c=early/'compile/java-test-container.json'
                                 c.write_text(json.dumps(dict(json.loads(c.read_text()),owner=str(early/'compile'))))
                             self.reject(dict(request,output=d))
+
+    def test_container_error_is_projected_only_as_a_failed_quality_fixture(self):
+        request = self.make_case('unsafe-output')
+        path = Path(request['output'])/'compile/errors.json'
+        fields = {'operation':'image-acquisition','symptom':'http-403'}
+        for detail in (fields, dict(fields, symptom='::error::SYNTHETIC_SECRET')):
+            path.write_text(json.dumps([dict(stage='execution', container=detail, message='SYNTHETIC_SECRET')]))
+            result = self.reject(request)
+            self.assertEqual(result.get('container'), fields if detail == fields else None)
+            self.assertNotIn('SYNTHETIC_SECRET', json.dumps(result))
 
     def test_resealed_wrong_receipts_and_untrusted_output(self):
         hostile='org.PRIVATE:artifact:2 https://user:SECRET@host/arbitrary\n::error::\x1b'+('X'*10000)
