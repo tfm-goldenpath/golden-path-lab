@@ -133,6 +133,31 @@ python3 src/finalize-candidate.py restore --archive "$ARCHIVE" --archive-sha256 
 
 Ambos comandos comprueban identidades esperadas, hash exterior, inventario interno y bytes restaurados. Informan de la autenticidad registrada. El paquete permite auditar una entrega local. Quedan fuera los bytes de fuente, capas de imagen, bases del escáner, cachés, claves privadas y credenciales. Para repetir exactamente la entrega harían falta entradas disponibles por separado. Los límites son 256 MiB, 2.000 archivos, reserva de 3 GiB y 10.000 inodos libres más el crecimiento de salida. Revisa los logs antes de una transferencia autorizada por separado. Retira solo copias propias e inactivas tras verificar bytes de destino y recuperación. Si falla la publicación, conserva la única copia necesaria con responsable, tamaño y caducidad. La custodia remota sigue pendiente.
 
+<a id="synthetic-custody"></a>
+
+## Ensayo de custodia sintética
+
+**[D3](maintainers/cloud-execution-plan.md#owner-decisions) · PROPOSED / PENDING_OWNER_APPROVAL.** M1 ya verifica y restaura un paquete de candidato local. El plazo de siete días regula su creación. D3 propone un almacén privado, versionado y protegido contra modificaciones durante **12 meses naturales**, a cargo del propietario del repositorio o del mantenedor designado (el custodio). El ensayo utiliza solo bytes ficticios en memoria.
+
+El **nivel 1** audita integridad y decisiones registradas. El **nivel 2**, único objetivo de la simulación, añade restauración y verificación independiente frente a valores esperados guardados fuera del destino. El **nivel 3** reproduce la ejecución y puede requerir fuentes completas, capas de imagen, herramientas, dependencias y bases del escáner. Los hashes por sí solos no acreditan el origen ni la disponibilidad futura.
+
+| Categoría y mínimo que conservar | Qué se puede comprobar | Responsable y plazo propuestos | Qué excluir y por qué |
+|---|---|---|---|
+| Candidato, revisiones de fuente y motor, digest de configuración, políticas y umbrales | Qué entradas y reglas se aplicaron | Custodio, 12 meses | La configuración privada y los secretos exponen accesos |
+| Digest del artefacto y plataforma, identidades de herramientas y bases de datos | Objetos exactos y contexto del análisis | Custodio, 12 meses | Las entradas completas de compilación y las cachés añaden coste de reproducción |
+| Cuatro originales simulados independientes por objeto cuando se hayan emitido —firma de imagen, SBOM, procedencia y resultados— y material público de verificación | Función, objeto y verificación registrada de cada evidencia | Custodio, 12 meses | Las claves privadas y credenciales permiten actuar en nombre de terceros |
+| Entradas por caso, informes originales, decisiones esperadas y observadas, errores, límites y etapas no alcanzadas | Éxito, rechazo atribuible, error operativo o `NOT_EXECUTED` | Custodio, 12 meses | Los logs crudos pueden filtrar datos. Un registro ausente no justifica ninguna conclusión |
+| Inventario, tamaños, digests, referencias lógicas e instrucciones de recuperación | Integridad y bytes restaurados frente a una expectativa independiente | Custodio, 12 meses | Duplicar bytes añade coste sin aportar contexto |
+| Confirmación de custodia separada tras verificar el destino y recuperar con éxito | Quién comprobó cada versión y cuándo | Custodio, 12 meses | El recibo de transferencia por sí solo no demuestra la recuperación |
+
+Dentro de un mismo ámbito de confianza, recalcula SHA-256 sobre los bytes efectivos y verifica el contenido existente antes de reutilizarlo. Conserva cada asociación con candidato, configuración, caso y función. Repetir una finalización idéntica no cambia nada. Rechaza contenido distinto para el mismo identificador sin sobrescribir el registro.
+
+El [modelo](../../implementation/tests/release/synthetic_custody.py) cuenta bytes (B) por función y en total. La base suma los cuerpos de todas las referencias y sus filas de asociación (JSON ASCII compacto con LF). El destino suma las mismas filas, los cuerpos únicos y una clave de ámbito y digest por cuerpo único. Los bytes compartidos se imputan una sola vez a la primera función. El ahorro neto es la base menos el destino. Cada transferencia cuenta las claves, cuerpos y filas copiados a la zona de preparación. Al verificar de nuevo un ID idéntico se copian cero bytes.
+
+El pico de trabajo es la mayor suma simultánea de un origen (cuerpos lógicos y filas), destino y bytes nuevos en preparación. Se informa del desglose en ese instante. Cada sujeto tiene 18 referencias de hasta 1.024 B de cuerpo y 256 B de fila. Se reservan 2 KiB por referencia con índice incluido para dos sujetos (72 KiB en total) y 144 KiB para trabajo. Son límites del modelo. Se excluyen memoria del intérprete, búferes de codificación, expectativas independientes y estado de control. No se miden almacenamiento físico, compresión, réplicas, cabeceras de transporte ni tarifas.
+
+Mantén aparte el material privado imprescindible para recuperar, con acceso restringido, responsable y caducidad. El estado vigente de autorización y revocación queda fuera del material restaurado. Restaurar nunca autoriza un despliegue.
+
 ## Alcance actual
 
 El comando sin `--consumer` sigue fijado a **quotes-node local**. Para otro

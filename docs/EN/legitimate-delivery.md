@@ -134,6 +134,31 @@ python3 src/finalize-candidate.py restore --archive "$ARCHIVE" --archive-sha256 
 
 Both commands verify the expected identities, outer hash, internal inventory and restored bytes. They report the recorded authenticity result. The package supports audit of one local delivery. Source bytes, image layers, scanner databases, caches, private keys and credentials stay outside it. Exact reexecution requires independently available inputs. The bounds are 256 MiB, 2,000 files, a 3 GiB reserve and 10,000 free inodes plus output growth. Review logs before any separately authorized transfer. Retire only confirmed inactive, owned copies after checking destination bytes and recovery. If publication fails, preserve the only necessary recovery copy with its owner, size and expiry. Remote custody remains pending.
 
+<a id="synthetic-custody"></a>
+
+## Synthetic custody exercise
+
+**[D3](maintainers/cloud-execution-plan.md#owner-decisions) · PROPOSED / PENDING_OWNER_APPROVAL.** M1 already verifies and restores a local candidate package. Its seven-day eligibility window concerns creation. D3 proposes private, versioned storage protected against modification for **12 calendar months**, under the repository owner or a designated maintainer (the custodian). The exercise uses only fictitious bytes in memory.
+
+**Level 1** audits integrity and recorded decisions. **Level 2**, the sole target of this simulation, adds restoration and independent verification against expectations kept outside the destination. **Level 3** reproduces the run and may require full sources, image layers, toolchains, dependency inputs and scanner databases. Hashes alone establish neither origin nor future availability.
+
+| Category and minimum retained | What an auditor can check | Proposed owner and term | Exclude and why |
+|---|---|---|---|
+| Candidate, source and engine revisions, configuration digest, policies and thresholds | Which inputs and rules applied | Custodian, 12 months | Private configuration and secrets expose access |
+| Artifact digest and platform, tool and database identities | Exact subjects and analysis context | Custodian, 12 months | Full build inputs and caches add reproduction cost |
+| Four distinct simulated originals per subject where issued — image signature, SBOM, provenance and results — plus public verification material | Role, subject and recorded verification for each object | Custodian, 12 months | Private keys and credentials confer authority |
+| Case inputs, original reports, expected and observed decisions, errors, limits and unreached steps | Success, attributable rejection, operational error or `NOT_EXECUTED` | Custodian, 12 months | Raw logs can leak data. Missing records justify no conclusion |
+| Inventory, sizes, digests, logical references and recovery instructions | Completeness and restored bytes against an independent expectation | Custodian, 12 months | Duplicate bytes add cost without adding context |
+| Separate custody confirmation after destination verification and successful recovery | Who checked which version and when | Custodian, 12 months | A transfer receipt alone cannot establish recovery |
+
+Within one trust scope, recompute SHA-256 over the actual bytes and verify existing content before reuse. Keep every candidate, configuration, case and role association. Repeating an identical finalization changes nothing. Reject changed content under the same ID without overwriting the record.
+
+The [model](../../implementation/tests/release/synthetic_custody.py) counts bytes (B) by role and in total. The baseline is the sum of all referenced bodies plus all association rows (compact ASCII JSON with LF). The destination counts the same rows plus unique bodies and one scope/digest key per unique body. Charge shared bytes to the first referencing role once. Net saving equals baseline minus destination. A transfer counts the keys, bodies and rows actually copied into staging. Rechecking an identical ID copies zero bytes.
+
+The working peak is the largest simultaneous sum of one source (logical bodies and rows), destination and newly staged bytes. Report the roles at that peak. Each subject has 18 slots, each bounded to 1,024 B of body and 256 B of row. Reserve 2 KiB per slot including index across two subjects (72 KiB total), and 144 KiB for work. These are model limits. Exclude interpreter allocations, transient encoding buffers, independent expectations and control state. Physical storage, compression, provider replicas, transport framing and fees remain unmeasured.
+
+Keep any indispensable private recovery material separate, access-controlled and temporary with a named owner and expiry. Live authorization and revocation state stays outside the restored material. Restoration never authorizes deployment.
+
 ## Current scope
 
 The command without `--consumer` remains fixed to **local quotes-node**. For a
