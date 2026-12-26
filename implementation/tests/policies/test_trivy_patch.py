@@ -133,6 +133,39 @@ class PublisherTests(unittest.TestCase):
             self.assertNotIn('--insecure-ignore-tlog', args)
             extract.assert_not_called()
 
+    def test_exact_blob_verification_precedes_extraction_and_version_probe(self):
+        verifier, root = self.directory/'cosign', self.directory/'trusted_root.json'
+        for pin in trial.pins():
+            version = pin['version']
+            arm = self.directory/version
+            arm.mkdir()
+            binary = arm/'trivy'
+            archive = arm/f'trivy_{version}_Linux-64bit.tar.gz'
+            archive.write_bytes(b'synthetic archive')
+            bundle = arm/(archive.name+'.sigstore.json')
+            events = []
+
+            def invoke(args, directory, stage):
+                self.assertEqual(directory, arm)
+                events.append(args)
+                return 'Version: '+version
+
+            def extract(source, target):
+                events.append(('extract', source, target))
+                target.write_bytes(b'synthetic non-executable')
+
+            with patch('builtins.print'), patch.object(trial, 'acquire', return_value=(archive, bundle)), \
+                    patch.object(trial, 'command', side_effect=invoke), \
+                    patch.object(trial, 'extract', side_effect=extract):
+                self.assertEqual(trial.verify(pin, arm, verifier, root), binary)
+            self.assertEqual(events, [
+                [verifier, 'verify-blob', '--trusted-root', root, '--bundle', bundle,
+                 '--certificate-identity', 'https://github.com/aquasecurity/trivy/.github/workflows/'
+                 f'reusable-release.yaml@refs/tags/v{version}',
+                 '--certificate-oidc-issuer', 'https://token.actions.githubusercontent.com', archive],
+                ('extract', archive, binary),
+                [binary, '--version']])
+
     def test_wrong_bytes_or_incomplete_transfer(self):
         file = self.directory/'payload'
         file.write_bytes(b'bytes')

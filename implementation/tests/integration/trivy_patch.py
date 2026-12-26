@@ -1,6 +1,7 @@
 """Opt-in Linux AMD64 trial. Never install Trivy or change the delivery lock."""
 import argparse
 from contextlib import contextmanager
+from datetime import datetime, timezone
 import gzip
 import hashlib
 import json
@@ -132,11 +133,13 @@ def fetch(url, destination, maximum):
     require(result == '200' and 0 < destination.stat().st_size <= maximum, 'incomplete download')
 
 
-def verifier(directory):
+def verifier(directory, compare=False):
     # Reuse the locked bootstrap and the reviewed production Sigstore target.
     lock = json.loads(LOCK.read_bytes())
     tools = lock['tools']
     lock['tools'] = {'cosign': tools['cosign']}
+    if compare:
+        lock['tools']['conftest'] = tools['conftest']
     selection = directory/'selection.json'
     selection.write_text(json.dumps(lock))
     command(['bash', ROOT/'implementation/scripts/install-security-tools.sh'], directory,
@@ -144,6 +147,9 @@ def verifier(directory):
             env={'PREFIX': str(directory), 'TOOLS_LOCK_FILE': str(selection)})
     cosign = directory/'bin/cosign'
     check_file(cosign, tools['cosign']['sha256'], cosign.stat().st_size)
+    if compare:
+        version = command([directory/'bin/conftest', '--version'], directory, 'policy evaluator version')
+        require(version.splitlines()[0] == 'Conftest: '+tools['conftest']['version'], 'wrong Conftest version')
     config = runpy.run_path(str(ROOT/'src/envelope-controller.py'))
     root = directory/'trusted_root.json'
     fetch(config['ROOT_URL'], root, MIB)
@@ -249,13 +255,99 @@ def verify(pin, directory, cosign, root):
     return binary
 
 
-def assess(directory):
+def subject():
+    # The pinned service base includes npm. The delivery image removes it.
+    sys.path.insert(0, str(ROOT/'implementation/scripts/dependencies'))
+    try:
+        from inventory import inventory
+        from sources import manifest
+        pin = inventory(ROOT)['images']['node']
+        digest = manifest(pin)
+    finally:
+        sys.path.pop(0)
+    require(pin.startswith('node:') and pin.endswith('@'+digest), 'expected pinned AMD64 manifest')
+    return 'registry-1.docker.io/library/node@'+digest
+
+
+def snapshot(cache):
+    for name in ('trivy.db', 'metadata.json'):
+        path = cache/'db'/name
+        maximum = 3*1024**3 if name == 'trivy.db' else MIB
+        require(path.resolve() == path and path.is_file() and path.stat().st_nlink == 1
+                and 0 < path.stat().st_size <= maximum, 'invalid database snapshot')
+    identity = runpy.run_path(str(ROOT/'src/vulnerability-database.py'))['identity'](cache)
+    meta = identity['metadata']
+    updated, downloaded, due = (datetime.fromisoformat(meta[k]) for k in ('UpdatedAt', 'DownloadedAt', 'NextUpdate'))
+    require(updated <= downloaded <= datetime.now(timezone.utc) < due, 'database outside update window')
+    return identity
+
+
+def scan(check, binary, digest, image, cache, database):
+    # Trivy fingerprints include Target, which for OS packages contains the
+    # absolute SBOM path. Use the same path sequentially, keeping both originals.
+    reports = cache.parent/'reports'
+    reports.mkdir()
+    sbom = reports/'sbom.cdx.json'
+    flags = ['--timeout', '15m', '--cache-dir', cache, '--skip-db-update', '--skip-java-db-update',
+             '--offline-scan', '--disable-telemetry', '--skip-version-check', '--cache-backend', 'memory']
+
+    def run(operation, args):
+        require(snapshot(cache) == database, 'database changed before '+operation)
+        check_file(binary, digest, binary.stat().st_size)
+        command([binary, operation, *flags, *args], reports, operation, seconds=910)
+        require(snapshot(cache) == database, 'database changed during '+operation)
+
+    run('image', ['--image-src', 'remote', '--platform', 'linux/amd64',
+                  '--format', 'cyclonedx', '--output', sbom, image])
+    version = binary.parent.name
+    _, original = check['validate_inventory'](sbom, image, version)
+    print('Validated original CycloneDX 1.7 inventory', version, image, flush=True)
+    run('sbom', ['--scanners', 'vuln', '--ignore-unfixed=false', '--severity', 'UNKNOWN,LOW,MEDIUM,HIGH,CRITICAL',
+                 '--pkg-types', 'os,library', '--ignorefile', '/dev/null', '--format', 'json',
+                 '--output', reports/'vulnerabilities.json', sbom])
+    require(sha(sbom) == original, 'original inventory changed')
+    profile = check['validate'](reports, image, version, database)
+    run('fs', ['--scanners', 'vuln', '--pkg-types', 'library', '--ignorefile', '/dev/null',
+               '--list-all-pkgs', '--format', 'json', '--output', reports/'fixtures.json',
+               ROOT/'implementation/tests/fixtures/vulnerabilities'])
+    profile['fixtures'] = check['fixture_findings'](reports/'fixtures.json', version)
+    reports.rename(binary.parent/'reports')
+    return profile
+
+
+def compare_scans(directory, binaries):
+    check = runpy.run_path(str(Path(__file__).with_name('trivy_compatibility.py')))
+    capacity(directory)
+    image = subject()
+    cache = directory/'cache'
+    cache.mkdir()
+    control, digest = binaries[0]
+    check_file(control, digest, control.stat().st_size)
+    command([control, 'image', '--cache-dir', cache, '--db-repository', 'ghcr.io/aquasecurity/trivy-db:2',
+             '--download-db-only', '--disable-telemetry', '--skip-version-check'], directory,
+            'database acquisition', limit=3*1024**3, seconds=600)
+    database = snapshot(cache)
+    print('DB schema 2', database['sha256']['trivy.db'], database['metadata']['UpdatedAt'], flush=True)
+    previous = os.environ['PATH']
+    try:
+        os.environ['PATH'] = str(directory/'bin')+os.pathsep+previous
+        profiles = [scan(check, binary, digest, image, cache, database) for binary, digest in binaries]
+        return check['compare'](*profiles)
+    finally:
+        os.environ['PATH'] = previous
+
+
+def assess(directory, compare=False):
     control, candidate = pins()
-    cosign, root = verifier(directory)
+    cosign, root = verifier(directory, compare)
+    binaries = []
     for pin in (control, candidate):
         arm = directory/pin['version']
         arm.mkdir()
-        verify(pin, arm, cosign, root)
+        binary = verify(pin, arm, cosign, root)
+        binaries.append((binary, sha(binary)))
+    if compare:
+        return compare_scans(directory, binaries)
 
 
 def interrupt(*_):
@@ -263,14 +355,18 @@ def interrupt(*_):
 
 
 if __name__ == '__main__':
-    argparse.ArgumentParser(description=__doc__).parse_args()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--compare', action='store_true', help='also assess the pinned Node base with one fresh DB')
+    options = parser.parse_args()
     signal.signal(signal.SIGTERM, interrupt)
     try:
         require(platform.system() == 'Linux' and platform.machine() == 'x86_64', 'Linux AMD64 required')
         with scratch() as work:
-            assess(work)
+            result = assess(work, options.compare)
     except (Exception, KeyboardInterrupt) as error:
         print('Assessment stopped:', str(error) if type(error) in (ValueError, RuntimeError)
               else type(error).__name__, file=sys.stderr)
         sys.exit(1)
+    if result:
+        print('Matched assessment', json.dumps(result))
     print('Private workspace retired. Adoption requires separate review.')
