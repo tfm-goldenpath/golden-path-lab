@@ -147,11 +147,12 @@ Estudiar un proxy Maven gestionado solo si las descargas repetidas en frío o lo
 
 #### Otro mantenimiento independiente
 
+[Stack #155](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/155) integró el [diagnóstico de contenedores Java](java-consumer-validation.md#container-diagnostics). Las revisiones de #152, #153 y #154 fueron `b2edbbbe110b`, `9b3eeedebc6f`, `f3dddc457536`. Se integraron como `d0815cfc7732`, `ba3d584e1fdd`, `cde1d51ec0fc`. El árbol `4fbce2261013` coincidió con #154 y superó la [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51948314024) al primer intento.
+
 | Rama y entregable | Entradas y aceptación | Decisión del propietario |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · condiciones de uso y política de seguridad | Revisar derechos y dependencias, verificar recepción privada y versiones con soporte junto al mantenedor designado. | D5 antes de conceder derechos, publicar contactos o cambiar ajustes. |
-| `fix/ci-container-preparation-diagnostics` · [diagnóstico de contenedores Java](java-consumer-validation.md#container-diagnostics) | Revisar en conjunto el ejecutor, el adaptador de CI y la recuperación. Exigir mensajes acotados, resultados separados de proceso y retirada y pruebas en dos pasadas con ID contradictorio o ausente. | Revisión conjunta pendiente. Cambiar accesos o controles requiere autorización separada. |
-| `chore/dependency-maintenance-refresh` · evaluación aislada de parches | Revisar avisos, compatibilidad y sumas oficiales. Exigir pruebas focalizadas y compartidas, reversión y exposición residual documentada. | Aprobar aparte cambios de soporte o confianza. |
+| `chore/dependency-maintenance-refresh` · [Trivy CLI 0.76.2](../../EN/maintainers/security-toolchain-refresh-validation.md#trivy-patch) | Revisar en conjunto procedencia, igualdad de base y DB, rechazo de política, límites de los casos y reversión. | Revisión conjunta pendiente. Resultado para adopción INCONCLUSO. Mantener 0.76.1. |
 | `design/release-evidence-custody` · plan de recuperación y presupuesto de tamaño | Usar D3 y entradas sintéticas. Demostrar deduplicación, restauración, rechazo de alteraciones y caducidad sin datos reales del candidato. | Puede avanzar el diseño. D3 y autorización de finalización aparte antes del almacenamiento real. |
 
 Las recomendaciones y estimaciones de M2.6 que siguen corresponden a su fecha.

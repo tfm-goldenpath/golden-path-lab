@@ -147,11 +147,12 @@ Consider a managed Maven proxy only if repeated cold downloads or 429s materiall
 
 #### Other independent maintenance
 
+[Stack #155](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/155) integrated the [Java container diagnostics](java-consumer-validation.md#container-diagnostics). The reviewed heads of #152, #153 and #154 were `b2edbbbe110b`, `9b3eeedebc6f`, `f3dddc457536`. Their merges were `d0815cfc7732`, `ba3d584e1fdd`, `cde1d51ec0fc`. Tree `4fbce2261013` matched #154 and passed [main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51948314024) on attempt 1.
+
 | Branch and deliverable | Inputs and acceptance | Owner decision |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · reuse terms and security policy | Review rights and dependencies, verify private reporting and supported versions with a named maintainer. | D5 before granting rights, publishing contacts or changing settings. |
-| `fix/ci-container-preparation-diagnostics` · [Java container diagnostics](java-consumer-validation.md#container-diagnostics) | Review the runner, CI wrapper and recovery together. Require bounded messages, separate process and cleanup results, and two-pass tests for conflicting or missing container IDs. | Joint review pending. Access and control changes require separate approval. |
-| `chore/dependency-maintenance-refresh` · isolated patch assessment | Review advisories, compatibility and upstream checksums. Require targeted and shared tests, rollback and documented residual exposure. | Approve changes to support or trust separately. |
+| `chore/dependency-maintenance-refresh` · [Trivy CLI 0.76.2](security-toolchain-refresh-validation.md#trivy-patch) | Review verified releases, identical base and DB, policy rejection, fixture limits and recovery together. | Joint review pending. Adoption INCONCLUSIVE. Keep 0.76.1. |
 | `design/release-evidence-custody` · recovery plan and size budget | Use D3 and synthetic inputs. Demonstrate deduplication, restoration, tamper rejection and expiry without real candidate data. | Design can proceed. D3 and separate finalization authority before real storage. |
 
 The following M2.6 recommendations and estimates are dated context.

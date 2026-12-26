@@ -156,19 +156,67 @@ class TrivyComparison(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     check.compare(left, check.profile(bom, scan, '1.0.1', db, status) | {'fixtures': {}})
 
-    def test_scanner_cannot_claim_a_repair_by_skipping_the_lockfile(self):
-        path = self.directory/'fixtures.json'
+    def test_ambiguous_instances_cannot_hide_a_redirected_edge(self):
+        for field in ('dependsOn', 'provides'):
+            for destination in ('lib2', 'lib'):
+                with self.subTest(field=field, destination=destination):
+                    bom, scan = synthetic(self.directory)
+                    bom['components'].append(bom['components'][2] | {'bom-ref': 'lib2'})
+                    bom['dependencies'] = [{'ref':'image', field:['lib']}, {'ref':'os', field:[destination]}]
+                    with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+                        check.profile(bom, scan, '1.0.0', DB, 'BLOCKED')
+
+    def test_isolated_duplicate_components_retain_multiplicity(self):
+        bom, scan = synthetic(self.directory)
+        bom['components'].append(bom['components'][2] | {'bom-ref': 'lib2'})
+        bom['dependencies'].append({'ref':'lib2', 'dependsOn':[]})
+        observed = check.profile(bom, scan, '1.0.0', DB, 'BLOCKED')
+        self.assertEqual(observed['components'].most_common(1)[0][1], 2)
+        bom['dependencies'][-1]['dependsOn'] = ['os']
+        with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+            check.profile(bom, scan, '1.0.0', DB, 'BLOCKED')
+
+    def fixture_report(self):
         rows = []
         for case in ('F03-vulnerable', 'F03-repaired', 'F04', 'L02'):
             bom, report = synthetic(self.directory, case)
             npm = bom['components'][2]
             rows.append(dict(report['Results'][1], Target=case.lower()+'/package-lock.json',
                              Type='npm', Packages=[dict(Name=npm['name'], Version=npm['version'])]))
-        data = dict(Trivy={'Version':'1.0.0'}, SchemaVersion=2, ArtifactType='filesystem', Results=rows,
+        return dict(Trivy={'Version':'1.0.0'}, SchemaVersion=2, ArtifactType='filesystem', Results=rows,
                     ArtifactName=str(TESTS/'fixtures/vulnerabilities'))
+
+    def test_additional_targets_and_duplicate_or_unexpected_packages_stop_the_trial(self):
+        path = self.directory/'fixtures.json'
+        data = self.fixture_report()
+        rows = data['Results']
+        path.write_text(json.dumps(data))
+        control = check.fixture_findings(path, '1.0.0')
+        data['Trivy']['Version'] = '1.0.1'
+        path.write_text(json.dumps(data | {'Results': rows[::-1]}))
+        self.assertEqual(check.fixture_findings(path, '1.0.1'), control)
+        critical = rows[0]['Vulnerabilities'][0]
+        extra = rows[1] | {'Target': 'f03-repaired/package.json'}
+        for fifth in (extra | {'Vulnerabilities': [critical]},
+                      extra | {'Vulnerabilities': [critical | {'Severity': 'HIGH'}]},
+                      extra | {'Target': 'other/package-lock.json'}, rows[1]):
+            with self.subTest(target=fifth['Target']), self.assertRaises(ValueError):
+                path.write_text(json.dumps(data | {'Results': rows + [fifth]}))
+                check.fixture_findings(path, '1.0.1')
+        for package, version in (('minimist', '1.2.5'), ('minimist', '1.2.8'), ('f03-repaired', '1.0.0')):
+            modified = copy.deepcopy(rows)
+            modified[1]['Packages'].append(dict(Name=package, Version=version))
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                path.write_text(json.dumps(data | {'Results': modified}))
+                check.fixture_findings(path, '1.0.1')
+
+    def test_scanner_cannot_claim_a_repair_by_skipping_the_lockfile(self):
+        path = self.directory/'fixtures.json'
+        data = self.fixture_report()
+        rows = data['Results']
         path.write_text(json.dumps(data))
         observed = check.fixture_findings(path, '1.0.0')
-        self.assertEqual([x.total() for x in observed.values()], [1, 0, 1, 1])
+        self.assertEqual([x['findings'].total() for x in observed.values()], [1, 0, 1, 1])
         path.write_text(json.dumps(data | {'ArtifactName':'wrong'}))
         with self.assertRaises(ValueError):
             check.fixture_findings(path, '1.0.0')
