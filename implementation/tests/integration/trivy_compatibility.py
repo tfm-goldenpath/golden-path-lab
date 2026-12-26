@@ -70,6 +70,22 @@ def canonical(value):
     return json.dumps(value, sort_keys=True, allow_nan=False, separators=(',', ':'))
 
 
+def locked_packages(target):
+    """Trivy reports installed dependencies, excluding the npm project at the empty key."""
+    lock, _ = read(ROOT/'implementation/tests/fixtures/vulnerabilities'/target)
+    entries = lock['packages']
+    require(lock['lockfileVersion'] == 3 and entries['']['name'] == lock['name']
+            and entries['']['version'] == lock['version'], 'Invalid npm project root')
+    packages = Counter()
+    for location, item in entries.items():
+        if location == '':
+            continue
+        _, separator, name = location.rpartition('node_modules/')
+        require(separator and name and not item.get('link'), 'Unsupported package location')
+        packages[item.get('name', name), item['version']] += 1
+    return packages
+
+
 def fixture_findings(path, version):
     """Supplementary npm observations only. No image, authorization or scenario claim."""
     data, _ = read(path)
@@ -77,14 +93,17 @@ def fixture_findings(path, version):
             and data['Trivy'] == {'Version': version} and data['SchemaVersion'] == 2
             and data['ArtifactType'] == 'filesystem', 'Wrong fixture scanner or input type')
     cases = read(ROOT/'implementation/docs/EN/cases/F03-F04-L02/oracles.json')[0]['cases']
+    targets = {name.lower()+'/package-lock.json': name for name in ('F03-vulnerable', 'F03-repaired', 'F04', 'L02')}
+    require(Counter((r['Target'], r['Class'], r['Type']) for r in data['Results'])
+            == Counter((target, 'lang-pkgs', 'npm') for target in targets), 'Unexpected npm scan targets')
     outcomes = {}
-    for name in ('F03-vulnerable', 'F03-repaired', 'F04', 'L02'):
+    for row in data['Results']:
+        name = targets[row['Target']]
         expected = cases[name]
-        rows = [r for r in data['Results'] if r['Target'] == name.lower()+'/package-lock.json']
-        require(len(rows) == 1 and rows[0]['Class'] == 'lang-pkgs' and rows[0]['Type'] == 'npm'
-                and any(p['Name'] == expected['package'] and p['Version'] == expected['version']
-                        for p in rows[0]['Packages']), 'Missing npm fixture coverage')
-        findings = rows[0].get('Vulnerabilities', [])
+        packages = Counter((p['Name'], p['Version']) for p in row['Packages'])
+        require(packages == locked_packages(row['Target'])
+                and packages[expected['package'], expected['version']] == 1, 'Wrong npm package inventory')
+        findings = row.get('Vulnerabilities', [])
         require(isinstance(findings, list) and all(
             v['Severity'] in ('UNKNOWN', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL')
             and all(isinstance(v[k], str) and v[k] for k in ('VulnerabilityID', 'PkgName', 'InstalledVersion'))
@@ -101,7 +120,7 @@ def fixture_findings(path, version):
             require(not any(v.get('FixedVersion') for v in target), 'Review F04 correction availability')
         if name in ('F03-repaired', 'L02'):
             require(not any(v['Severity'] in ('HIGH', 'CRITICAL') for v in findings), 'Unexpected blocking finding')
-        outcomes[name] = Counter(map(canonical, findings))
+        outcomes[name] = {'packages': packages, 'findings': Counter(map(canonical, findings))}
     return outcomes
 
 
@@ -129,11 +148,20 @@ def profile(sbom, report, version, database, policy):
         ref = c['bom-ref']
         require(ref and ref not in identities, 'Ambiguous component reference')
         identities[ref] = canonical({k: v for k, v in c.items() if k != 'bom-ref'})
+    multiplicity = Counter(identities.values())
+
+    def endpoint(ref):
+        require(ref in identities and multiplicity[identities[ref]] == 1, 'Ambiguous graph endpoint')
+        return identities[ref]
+
     graph = Counter()
     for row in sbom.get('dependencies', []):
-        relations = [tuple(sorted(identities[r] for r in row.get(field, [])))
+        relations = [tuple(sorted(endpoint(r) for r in row.get(field, [])))
                      for field in ('dependsOn', 'provides')]
-        graph[identities[row['ref']], *relations] += 1
+        # Isolated identical components can still be counted. An incident
+        # edge needs an unambiguous source and destination on both arms.
+        source = endpoint(row['ref']) if any(relations) else identities[row['ref']]
+        graph[source, *relations] += 1
     targets, findings = Counter(), Counter()
     for result in report['Results']:
         key = result['Class'], result['Type'], result['Target']
@@ -146,7 +174,7 @@ def profile(sbom, report, version, database, policy):
             and any(c == 'lang-pkgs' and t in ('npm', 'node-pkg') for c, t, _ in targets),
             'Missing OS or npm scan coverage')
     return {'version': version, 'image': image, 'database': canonical(database),
-            'components': Counter(identities.values()), 'dependencies': graph,
+            'components': multiplicity, 'dependencies': graph,
             'os': os_info, 'targets': targets, 'findings': findings, 'policy': policy}
 
 
@@ -186,4 +214,4 @@ def compare(control, candidate):
             'libraryTargets': sum(n for (c, _, _), n in targets.items() if c == 'lang-pkgs'),
             'eosl': 'REPORTED' if control['os'].get('EOSL') else 'NOT_REPORTED',
             'findings': control['findings'].total(), 'severity': dict(severity), 'policy': control['policy'],
-            'npmLockfiles': {name: counts.total() for name, counts in control['fixtures'].items()}}
+            'npmLockfiles': {name: case['findings'].total() for name, case in control['fixtures'].items()}}
