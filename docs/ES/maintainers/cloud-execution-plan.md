@@ -143,7 +143,7 @@ El [stack #151](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stac
 
 El [primer escaneo programado tras #151](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51953424707/job/160630196393) pasó en `cde1d51ec0fc`. Cinco familias al día, sin escritor, 2.062 avisos y 13 coincidencias, 11 de ellas fuera de los 100 más recientes. Se retiraron las sondas.
 
-Estudiar un proxy Maven gestionado solo si las descargas repetidas en frío o los 429 afectan significativamente a CI. Contrastar peticiones y bytes por job, frecuencia de 429 y percentil 95 de resolución con los costes de almacenamiento y operación. Exigir orígenes de confianza, integridad estricta, acceso aislado de solo lectura por consumidor, sin promover escrituras de jobs, caducidad y cuotas. Requiere una decisión independiente del propietario.
+El [estudio de Maven](java-consumer-validation.md#maven-efficiency) identificó dos paradas por HTTP 429 entre nueve primeros intentos de push. Mantener repositorios privados y límites actuales. Se desconocen las peticiones, los bytes y el p95 de resolución reales.
 
 #### Otro mantenimiento independiente
 
@@ -151,10 +151,12 @@ Estudiar un proxy Maven gestionado solo si las descargas repetidas en frío o lo
 
 El [stack #159](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/159) integró el [estudio de Trivy CLI 0.76.2](../../EN/maintainers/security-toolchain-refresh-validation.md#trivy-patch) en `f92991ca066a`, árbol `24386ccc39d2` coincidente con #158. La [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51963071693) pasó al primer intento. Resultado para adopción INCONCLUSO. Se mantiene 0.76.1.
 
+El [stack #163](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/163) integró #160–162 como `55468260e501`, `5c674d6577b1` y `e1b8733428db`. El árbol `126c1ac3ed74` coincide con #162. El [primer job](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518/job/160817693382) superó las pruebas compartidas y se detuvo por HTTP 429 de Maven antes de Surefire. El [segundo](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518/job/160820732092) pasó en el mismo SHA. [D3](../legitimate-delivery.md#synthetic-custody) ensayó la recuperación de nivel 2, alteraciones y caducidad en dos parejas sintéticas en memoria. D3 sigue como propuesta. La custodia real y la finalización exigen autorización por separado.
+
 | Rama y entregable | Entradas y aceptación | Decisión del propietario |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · condiciones de uso y política de seguridad | Revisar derechos y dependencias, verificar recepción privada y versiones con soporte junto al mantenedor designado. | D5 antes de conceder derechos, publicar contactos o cambiar ajustes. |
-| `design/release-evidence-custody` · [recuperación sintética y presupuesto](../legitimate-delivery.md#synthetic-custody) | Dos parejas sintéticas permitieron ensayar nivel 2, alteraciones, reintento y vencimiento en memoria. | Revisión conjunta pendiente. La custodia real exige aprobar D3 y autorizar por separado la finalización. |
+| `spike/maven-resolution-efficiency` · [medición local y reutilización sin red](java-consumer-validation.md#maven-efficiency) | Mantener los 18 casos, ambos grafos e idéntica cobertura de verificación. Separar las estimaciones de la demanda observada. | Revisión conjunta pendiente. Valorar autorizar mediciones agregadas en jobs ordinarios antes de cualquier piloto de proxy. |
 
 Las recomendaciones y estimaciones de M2.6 que siguen corresponden a su fecha.
 

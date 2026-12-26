@@ -74,6 +74,132 @@ CI copia las herramientas de un contenedor detenido sin montar directorios del h
 
 Interpretar `resolutionScope`, `component`, `failureKind` y el posible `httpStatus` como síntomas. Solo se admiten estados explícitos de transferencia. Ante 429, errores de pasarela o tiempos de espera agotados, aplicar las [reglas de recuperación](#container-diagnostics). Investigar directamente los fallos de acceso, artefactos ausentes, TLS, metadatos y sumas. Mantener la verificación estricta para rechazar contenido sin suma o incoherente incluso tras la relectura interna del conector. No inferir una causa de `unknown` ni reintentar basándose solo en el log.
 
+<a id="maven-efficiency"></a>
+## Demanda de Maven y decisión sobre reutilización
+
+**Mantener el transporte actual y los repositorios privados.** Dos de nueve
+primeros intentos se detuvieron por un 429 visible. Faltan datos de volumen y
+tiempo para justificar un proxy.
+
+### Qué falló en main
+
+Para cada push a `main` de `.github/workflows/ci.yml` entre #135 y #163, ambos
+incluidos, vincular el job y sus avisos por ejecución, intento y revisión.
+Consultar todos los intentos y contar el paso de pruebas acotadas del servicio
+Java una vez por ejecución original. Siete pasaron y dos se detuvieron durante
+la descarga. Ningún primer intento se omitió, canceló o quedó sin observar.
+La raya indica que no hubo segundo intento. Cada reintento conservó el SHA.
+
+| Ejecución | SHA | Intento 1 | Intento 2 |
+| --- | --- | --- | --- |
+| [51356351099](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51356351099) | `b31c152dfe29` | PASS | — |
+| [51447162297](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51447162297) | `79df2b271685` | PASS | — |
+| [51686248259](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51686248259) | `1aa2294d8433` | PASS | — |
+| [51745971122](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51745971122) | `bca2c99462b6` | [HTTP 429](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51745971122/job/159967598176) | [PASS](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51745971122/job/159972620942) |
+| [51840671194](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51840671194) | `3d079cc48ace` | PASS | — |
+| [51856918680](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51856918680) | `e3d496f9bcf2` | PASS | — |
+| [51948314024](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51948314024) | `cde1d51ec0fc` | PASS | — |
+| [51963071693](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51963071693) | `f92991ca066a` | PASS | — |
+| [52012427518](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518) | `e1b8733428db` | [HTTP 429](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518/job/160817693382) | [PASS](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518/job/160820732092) |
+
+Ambos fallos indicaron `dependency-resolution`, `maven-resources-plugin` y
+`http-rate-limit` antes de Surefire. El primer job tras #163 ya había superado
+las pruebas compartidas, incluida la custodia sintética. Se completaron la
+recogida y la retirada. Se excluyen PR, experimentos, fallos de Docker,
+texto de JUnit y 429 sintéticos. **2/9 mide la frecuencia de fallos terminales visibles.**
+Un job correcto puede ocultar reintentos nativos. Se desconocen la URL exacta
+afectada, el origen de la cuota y la tasa de errores HTTP. Si se repite,
+conservar el primer intento y aplicar el [límite de recuperación](#container-diagnostics)
+en el mismo SHA. Detenerse ante recuperación incierta o si falla el único reintento.
+
+### Transferencias locales observadas
+
+En la [PR #164, intento 1](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52014265551/job/160823561368)
+sobre `0bee2a66f7fd`, ambos grafos en frío devolvieron 52 cuerpos HTTP 200
+coincidentes. Cada grafo escribió 4.312 B repartidos entre 9 POM (1.962 B),
+8 ficheros de metadatos (1.112 B), 9 JAR (198 B) y 26 sumas (1.040 B).
+Ningún grafo repitió un GET.
+
+| Grafo local | Pico de peticiones concurrentes | Primer GET a última escritura (ms) | Proceso Maven (ms) |
+| --- | ---: | ---: | ---: |
+| Original | 5 | 1.037 | 1.768 |
+| Ambos límites de dos hilos | 2 | 1.775 | 2.519 |
+
+Es una pareja controlada con demoras artificiales. La ventana local incluye
+las esperas intermedias y excluye el arranque. Queda sin medir si faltan GET
+o hay respuestas incompletas. El tiempo del proceso cubre toda la invocación.
+Ambas duraciones se limitan al ensayo.
+
+En los 18 casos y los dos grafos de este job, `loopbackTotals` cuenta 142 GET,
+11 repeticiones de ruta dentro del mismo caso (9 reintentos por estado y 2
+relecturas por discrepancia de suma), 8 respuestas 429 sintéticas y un GET sin
+respuesta. La conexión rechazada y el fallo TLS preceden a HTTP. De 10.696 B
+escritos, 10.616 B coincidieron con los cuerpos individuales previstos. Las dos
+sumas erróneas explican los 80 B restantes. Un POM coincidente por sí solo
+resulta insuficiente para la verificación estricta.
+
+Contar los bytes aceptados por el socket del servidor, incluidos los cuerpos de
+error y los prefijos parciales conocidos. Excluir cabeceras y sobrecarga del
+transporte. Se desconoce la recepción por el cliente. La falta de observaciones
+invalida la muestra. Una escritura interrumpida solo aporta un límite inferior.
+Nunca deducir la entrega de `Content-Length`. Separar los totales de casos
+heterogéneos de cualquier estimación de ahorro.
+
+### Límite teórico sin red
+
+Desde la raíz del repositorio con Python 3.11 o posterior, ejecutar
+`python3 -B -I -S implementation/tests/integration/maven-reuse.py`.
+El modelo opcional usa el mismo grafo fijo en memoria, sin iniciar Maven,
+escribir archivos ni contactar con un servidor. Ejecutar las regresiones con
+`python3 -B -I -S implementation/tests/unit/test_java_consumer.py MavenReuse`.
+
+| Dos lecturas simuladas | GET al origen | Bytes de cuerpos del origen | Bytes lógicos de llenado | Pares verificados |
+| --- | ---: | ---: | ---: | ---: |
+| Control en frío | 104 | 8.624 | 0 | 52 |
+| Mismo ámbito, límite de 3.072 B | 68 | 5.744 | 2.880 | 52 |
+| Mismo ámbito, límite de 1.536 B | 76 | 7.138 | 1.486 | 52 |
+| Caducidad, retirada o cambio de origen o confianza | 104 | 8.624 | 2.880 | 52 |
+
+Cada consulta al origen cuesta un GET por cada cuerpo o suma solicitada y
+todos los bytes devueltos. El origen de confianza llena la vista de solo
+lectura durante los primeros 52 GET. Por orden del grafo, cada entrada ocupa
+su contenido más 40 B de suma. Quedan 192 B de margen con el llenado completo.
+La vista caduca a los 60 segundos simulados o al retirarla y desaparece al
+salir del proceso. El llenado excluye índices, sobrecarga de memoria y coste
+del almacenamiento físico.
+
+Verificar en cada uso la referencia SHA-256 y la suma SHA-1 estricta.
+Solo se reutilizan POM y JAR de versión fija si coinciden identidad, versión,
+digest, origen y confianza. Las salidas de jobs nunca alimentan la vista.
+Consultar siempre los metadatos mutables y sus sumas (16 GET y 1.432 B por
+lectura). Como máximo, 18 aciertos evitan 36 GET y 2.880 B en dos lecturas.
+Sin capacidad, ambas lecturas son en frío. Un 429 terminal en la primera
+consulta de metadatos de la segunda lectura deja 27 pares verificados en
+cada variante. El modelo no añade reintentos. Un 429, un cuerpo parcial o
+una suma ausente o errónea dejan el coste visible y producen `saved=null`.
+Una cobertura distinta o una verificación fallida también invalidan el ahorro.
+
+### Decisión pendiente
+
+Mantener la configuración. El único paso siguiente propuesto, sujeto a
+autorización del propietario, es medir en conjunto los jobs Java ordinarios
+en frío. Contar transferencias, reintentos, estados y bytes de cuerpos por
+tipo dentro del transporte de confianza. Delimitar la resolución con reloj
+monotónico. Conservar el identificador de cada intento e indicar
+si la muestra está completa. Excluir rutas, URL, cabeceras y texto remoto. Se desconocen las solicitudes y bytes reales
+por job, el p95 de resolución y el ahorro económico. Comparar solo jobs
+completos equivalentes e informar aparte de los fallos. Antes de publicar
+un percentil, indicar población, tamaño de muestra y método.
+
+Valorar un piloto aislado con autorización independiente solo si los costes
+medidos o incidentes recurrentes justifican operación, almacenamiento y
+transferencias. Exigir orígenes aprobados, escritor de confianza aislado,
+lectores sin escritura, integridad estricta, cuotas, caducidad y retirada.
+Si empeoran la integridad, el aislamiento o los costes, retirar el acceso y
+volver a la resolución privada en frío. Este estudio mantiene la configuración
+del producto. Para retirarlo, revertir conjuntamente las pruebas y documentación
+del estudio y repetir la suite de transporte original.
+
 ## Nuevas entregas y custodia persistente — 10 de noviembre de 2026
 
 Java `delivery-GKchqp9L` y Node `delivery-wZNLxGVu` **PASS** en el motor real
