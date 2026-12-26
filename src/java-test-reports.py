@@ -10,6 +10,61 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
+DOCKER_OPERATIONS = ('docker-info', 'capacity', 'create', 'image-acquisition', 'initial-inspect',
+                     'prepare-output', 'start', 'state-inspect', 'cleanup')
+DOCKER_SYMPTOMS = ('client-failure', 'client-unavailable', 'measurement-unavailable', 'invalid-response',
+                   'invalid-identity', 'invalid-state', 'permission-denied', 'denied-or-missing',
+                   'http-401', 'http-403', 'http-429', 'rate-limited', 'authentication-required',
+                   'image-unavailable', 'registry-unavailable', 'acquisition-failed')
+
+
+def create_symptom(sample):
+    """Only a complete Docker error with pull context can describe an implicit pull."""
+    signals = set()
+    for raw in sample.split(b'\n')[:-1]:
+        line = raw.removesuffix(b'\r').lower()
+        if line.startswith(b'permission denied while trying to connect to the docker daemon socket'):
+            signals.add(('create', 'permission-denied'))
+            continue
+        error = line.removeprefix(b'docker: ').removeprefix(b'error response from daemon: ')
+        if error == line:
+            continue
+        if error.startswith(b'pull access denied for '):
+            signals.add(('image-acquisition', 'denied-or-missing'))
+            continue
+        if not error.startswith((b'failed to resolve reference ', b'failed to authorize:',
+                                 b'failed to pull ', b'failed to fetch ', b'manifest for ',
+                                 b'manifest unknown', b'no matching manifest ', b'toomanyrequests:',
+                                 b'head "https://', b'get "https://', b'failed to copy:')):
+            continue
+        # Match the transport's status clause, never arbitrary numbers, URLs or response bodies.
+        detail = re.sub(rb'^failed to resolve reference "[^"]+": ', b'', error)
+        detail = detail.removeprefix(b'failed to authorize: ')
+        detail = re.sub(rb'^failed to fetch (?:anonymous |oauth )?token: ', b'', detail)
+        status = re.fullmatch(rb'unexpected status(?: code)?'
+                           rb'(?: from (?:head|get) request to https://\S+| from https://\S+)?: '
+                           rb'(401 unauthorized|403 forbidden|429 too many requests|404 not found|'
+                           rb'5[0-9]{2} [a-z ]+)\.?', detail)
+        if status:
+            code = status[1][:3]
+            symptom = {b'401':'http-401', b'403':'http-403', b'429':'http-429',
+                       b'404':'image-unavailable'}.get(code, 'registry-unavailable')
+        elif error.startswith(b'toomanyrequests:'):
+            symptom = 'rate-limited'
+        elif error.endswith((b'authentication required', b'insufficient_scope: authorization failed')):
+            symptom = 'authentication-required'
+        elif (error.startswith((b'manifest unknown', b'no matching manifest ')) or b': manifest unknown' in error
+              or re.fullmatch(rb'\S+: not found', detail)):
+            symptom = 'image-unavailable'
+        elif error.endswith((b'no such host', b'connection refused', b'i/o timeout',
+                             b'tls handshake timeout', b'context deadline exceeded')):
+            symptom = 'registry-unavailable'
+        else:
+            symptom = 'acquisition-failed'
+        signals.add(('image-acquisition', symptom))
+    return signals.pop() if len(signals) == 1 else ('create', 'client-failure')
+
+
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 

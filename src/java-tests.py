@@ -5,6 +5,8 @@ Usage: java-tests.py SERVICE FRESH_EVIDENCE_DIRECTORY | cleanup EVIDENCE_DIRECTO
        java-tests.py cleanup-work EVIDENCE_DIRECTORY
 The coordinator owns delivery cleanup; standalone use also cleans on normal signals.
 """
+import errno
+from datetime import datetime
 import hashlib
 import importlib.util
 import json
@@ -39,40 +41,171 @@ lifecycle = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lifecycle)
 
 
+DOCKER_TIMEOUT = 60
+STDERR_LIMIT = 16384
+STDOUT_LIMIT = 1024**2
+
+
+class DockerFailure(ValueError):
+    """Fixed local vocabulary only. Never retain argv, Docker text or inspect data."""
+    def __init__(self, symptom, operation=None, *, completed=False):
+        if symptom not in reports.DOCKER_SYMPTOMS or operation not in reports.DOCKER_OPERATIONS:
+            operation = None
+        if symptom not in reports.DOCKER_SYMPTOMS:
+            symptom = 'client-failure'
+        super().__init__({'invalid-state': 'Java test process failed state verification',
+                          'invalid-identity': 'Refusing foreign or unverified Java test container'}
+                         .get(symptom, 'Docker operation failed: ' + symptom))
+        self.operation, self.symptom = operation, symptom
+        self.completed = completed
+
+
+def client_output(args):
+    """Drain both metadata pipes until EOF under the same deadline, including wait."""
+    deadline = time.monotonic() + DOCKER_TIMEOUT
+    stdout, tail = bytearray(), bytearray()
+    truncated = False
+    process = subprocess.Popen(['docker', *args], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        with selectors.DefaultSelector() as selector:
+            for stream in (process.stdout, process.stderr):
+                selector.register(stream, selectors.EVENT_READ)
+            while selector.get_map():
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired('docker', DOCKER_TIMEOUT)
+                for key, _ in selector.select(remaining):
+                    chunk = os.read(key.fd, 65536)
+                    if not chunk:
+                        selector.unregister(key.fileobj)
+                    elif key.fileobj is process.stdout:
+                        if len(stdout) <= STDOUT_LIMIT:
+                            stdout.extend(chunk[:STDOUT_LIMIT + 1 - len(stdout)])
+                    else:
+                        tail.extend(chunk)
+                        if len(tail) > STDERR_LIMIT:
+                            truncated = True
+                            del tail[:-STDERR_LIMIT]
+        code = process.wait(timeout=max(0, deadline - time.monotonic()))
+    finally:
+        primary = sys.exception()
+        try:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+        except BaseException:
+            if primary is None:
+                raise
+            primary.add_note('Docker metadata client retirement failure')
+        finally:
+            process.stdout.close()
+            process.stderr.close()
+    if code:
+        if code < 0:
+            raise InterruptedError('Docker client interrupted')
+        if args[0] == 'create' and '--pull=never' not in args:
+            sample = bytes(tail).partition(b'\n')[2] if truncated else bytes(tail)
+            try:
+                operation, symptom = reports.create_symptom(sample)
+            except Exception:
+                operation, symptom = 'create', 'client-failure'
+            raise DockerFailure(symptom, operation, completed=True)
+        raise DockerFailure('client-failure')
+    if len(stdout) > STDOUT_LIMIT:
+        raise DockerFailure('invalid-response')
+    return stdout.decode('utf-8').strip()
+
+
 def docker(*args):
-    # Daemon/client stderr is untrusted build-adjacent data, not a CLI diagnostic.
-    return subprocess.check_output(['docker', *args], text=True, stderr=subprocess.DEVNULL, timeout=60).strip()
+    try:
+        return client_output(args)
+    except DockerFailure:
+        raise
+    except subprocess.TimeoutExpired:
+        failure = subprocess.TimeoutExpired('docker', DOCKER_TIMEOUT)
+    except (InterruptedError, KeyboardInterrupt):
+        failure = InterruptedError('Docker client interrupted')
+    except PermissionError:
+        failure = DockerFailure('permission-denied')
+    except (OSError, ValueError, subprocess.SubprocessError):
+        failure = DockerFailure('client-unavailable')
+    raise failure
 
 
-def cleanup(output, cid=None, creation_attempted=True):
-    output = Path(output).resolve()
-    cidfile = output/'java-test-container.id'
-    if cidfile.is_symlink():
+def inspect_json(*args):
+    def unique(pairs):
+        value = dict(pairs)
+        if len(pairs) != len(value):
+            raise ValueError
+        return value
+
+    def reject(_):
+        raise ValueError
+
+    raw = docker('inspect', *args)
+    try:
+        return json.loads(raw, object_pairs_hook=unique, parse_constant=reject)
+    except (ValueError, RecursionError):
+        pass
+    raise DockerFailure('invalid-response')
+
+
+def container_id(output, cid=None):
+    path = output/'java-test-container.id'
+    if path.is_symlink():
         raise ValueError('Symlinked Java container receipt')
-    if cidfile.exists():
-        recorded = cidfile.read_text().strip()
-        if cid is not None and recorded != cid:
-            raise ValueError('Mismatched Java container receipt')
-        cid = recorded
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return cid
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+            raise DockerFailure('invalid-identity')
+        raw = stream.read(66)
+    if not re.fullmatch(rb'[a-f0-9]{64}\n?', raw):
+        raise DockerFailure('invalid-identity')
+    recorded = raw.decode().strip()
+    if cid is not None and recorded != cid:
+        raise DockerFailure('invalid-identity')
+    return recorded
+
+
+def owned_container(output, cid):
+    rows = inspect_json(cid)
+    if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+        raise DockerFailure('invalid-response')
+    info = rows[0]
+    config = info.get('Config')
+    if (info.get('Id') != cid or not isinstance(info.get('Image'), str)
+            or not re.fullmatch('sha256:[0-9a-f]{64}', info['Image']) or not isinstance(config, dict)
+            or not isinstance(config.get('Labels'), dict)
+            or config['Labels'].get('goldenpath.java-test') != str(output)
+            or config.get('Image') != PIN['builderImage']):
+        raise DockerFailure('invalid-identity')
+    return info
+
+
+def cleanup(output, cid=None, creation_attempted=True, *, create_failed=False):
+    if not creation_attempted:
+        return
+    output = Path(output).resolve()
+    cid = container_id(output, cid)
     if cid is None:
-        # A create client can fail after the daemon has created the container.
-        # A label can establish absence, but cannot authorize deletion by itself.
-        if creation_attempted and docker('ps', '-aq', '--no-trunc', '--filter',
-                                         'label=goldenpath.java-test='+str(output)):
+        # An interrupted create can complete after an empty label lookup.
+        if not create_failed and os.path.lexists(output/'.java-create-pending'):
+            raise ValueError('Unconfirmed Java container creation')
+        if docker('ps', '-aq', '--no-trunc', '--filter', 'label=goldenpath.java-test='+str(output)):
             raise ValueError('Unresolved Java container identity; retain recovery directory')
         return
     if not re.fullmatch('[a-f0-9]{64}', cid):
         raise ValueError('Invalid Java container identity')
-    # Listing failure is not confirmed absence.
     found = docker('ps', '-aq', '--no-trunc', '--filter', 'id='+cid).splitlines()
     if not found:
         return
     if found != [cid]:
         raise ValueError('Ambiguous Java container identity')
-    info = json.loads(docker('inspect', cid))[0]
-    if (info['Id'] != cid or info['Config']['Labels'].get('goldenpath.java-test') != str(output)
-            or info['Config']['Image'] != PIN['builderImage']):
-        raise ValueError('Refusing foreign Java test container')
+    owned_container(output, cid)
     docker('rm', '-f', cid)
     if docker('ps', '-aq', '--no-trunc', '--filter', 'id='+cid):
         raise ValueError('Java producer retirement not confirmed')
@@ -141,10 +274,24 @@ class JavaCapacityError(ValueError):
 
 
 def capacity(output):
-    docker_root = docker('info', '--format', '{{.DockerRootDir}}')
-    for place, gib in ((docker_root, 10), (output, 3.5), (tempfile.gettempdir(), 5)):
-        if shutil.disk_usage(place).free < gib*1024**3:
-            raise JavaCapacityError('Insufficient Java test capacity at '+str(place)+': need '+str(gib)+' GiB free')
+    try:
+        docker_root = docker('info', '--format', '{{.DockerRootDir}}')
+        if not os.path.isabs(docker_root) or any(c in docker_root for c in '\0\r\n'):
+            raise DockerFailure('invalid-response')
+    except BaseException as error:
+        error.operation = 'docker-info'
+        raise
+    try:
+        for place, gib in ((docker_root, 10), (output, 3.5), (tempfile.gettempdir(), 5)):
+            if shutil.disk_usage(place).free < gib*1024**3:
+                raise JavaCapacityError('Insufficient Java test capacity')
+    except InterruptedError:
+        raise
+    except OSError:
+        pass
+    else:
+        return
+    raise DockerFailure('measurement-unavailable', 'capacity')
 
 
 
@@ -352,13 +499,13 @@ def bounded_client(cid, log, work, output, limits):
             process.wait(timeout=5)
         except BaseException as error:
             if primary is None: raise
-            primary.add_note('Docker client retirement: '+str(error))
+            primary.add_note('Docker client retirement failure')
         finally:
             try:
                 process.stdout.close()
             except BaseException as error:
                 if primary is None: raise
-                primary.add_note('Docker client pipe cleanup: '+str(error))
+                primary.add_note('Docker client pipe cleanup failure')
 
 
 def checked_log(output, observation):
@@ -385,6 +532,21 @@ def log_digest(descriptor):
     return digest.hexdigest()
 
 
+def process_state(cid):
+    state = inspect_json('--format', '{{json .State}}', cid)
+    if (not isinstance(state, dict) or type(state.get('ExitCode')) is not int
+            or not 0 <= state['ExitCode'] <= 255 or type(state.get('OOMKilled')) is not bool
+            or state.get('Running') is not False or state.get('Error') != ''
+            or state.get('Status') != 'exited' or not isinstance(state.get('StartedAt'), str)
+            or not re.fullmatch(r'[1-9][0-9]{3}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z', state['StartedAt'])):
+        raise DockerFailure('invalid-state')
+    try:
+        datetime.fromisoformat(state['StartedAt'])
+    except ValueError:
+        raise DockerFailure('invalid-state') from None
+    return {key: state[key] for key in ('ExitCode', 'Running', 'OOMKilled', 'Error')}
+
+
 def execute(work, output, argv, limits=None, mounts=(), workdir='/work/service', observation=None):
     """One pinned Java producer, always retired before callers inspect outputs.
 
@@ -395,10 +557,16 @@ def execute(work, output, argv, limits=None, mounts=(), workdir='/work/service',
     started = time.time_ns()
     observed = observation if observation is not None else {}
     observed.update(processExitCode=None, phase='preparation', category='preparation-failure',
-                    reason='Java producer preparation did not complete', creationAttempted=True)
+                    reason='Java producer preparation did not complete', operation='create')
     try:
         extra = [arg for source, destination in mounts
                  for arg in ('--mount', 'type=bind,src='+str(source)+',dst='+destination+',readonly')]
+        pending = output/'.java-create-pending'
+        # A late daemon response without a CID must also block the wrapper's
+        # separate recovery pass. A marker never authorizes removal.
+        with pending.open('xb') as marker:
+            marker_identity = os.fstat(marker.fileno())
+        observed['creationAttempted'] = True
         cid = docker('create', '--cidfile', str(output/'java-test-container.id'),
                      '--label', 'goldenpath.java-test='+str(output), '--platform', 'linux/amd64',
                      '--cpus', '2', '--memory', '1g', '--memory-swap', '1g', '--pids-limit', '128',
@@ -408,7 +576,11 @@ def execute(work, output, argv, limits=None, mounts=(), workdir='/work/service',
                      '--mount', 'type=bind,src='+str(work)+',dst=/work', '--workdir', workdir,
                      '--env', 'MAVEN_OPTS=-Xmx256m -XX:ActiveProcessorCount=2 -Duser.home=/work',
                      *extra, '--entrypoint', argv[0], PIN['builderImage'], *argv[1:])
-        info = json.loads(docker('inspect', cid))[0]
+        if not re.fullmatch('[a-f0-9]{64}', cid) or container_id(output) != cid:
+            raise DockerFailure('invalid-identity')
+        observed.update(operation='initial-inspect', reason='Java container identity could not be verified')
+        info = owned_container(output, cid)
+        observed.update(operation='prepare-output', reason='Java producer output could not be prepared')
         (output/'java-test-container.json').write_text(json.dumps({
             'id':cid, 'image':info['Image'], 'reference':PIN['builderImage'],
             'cpus':2, 'memoryBytes':1073741824, 'owner':str(output)}, indent=2)+'\n')
@@ -417,45 +589,75 @@ def execute(work, output, argv, limits=None, mounts=(), workdir='/work/service',
             if observation is not None:
                 observation['logFd'] = os.dup(descriptor)
                 checked_log(output, observation)
-            observed.update(phase='execution', category='unknown', reason='Java process execution did not complete')
+            observed.update(phase='execution', operation='start', category='unknown',
+                            reason='Java process execution did not complete')
             if limits:
                 client_status = bounded_client(cid, log, work, output, limits)
             else:
                 client_status = subprocess.run(['docker', 'start', '-a', cid], stdout=log,
                                                stderr=subprocess.STDOUT, timeout=900).returncode
-        state = json.loads(docker('inspect', '--format', '{{json .State}}', cid))
-        if type(state.get('ExitCode')) is int and not state['Running'] and not state['Error']:
-            observed['processExitCode'] = state['ExitCode']
-        status = client_status or state['ExitCode'] or (1 if state['OOMKilled'] or state['Running'] or state['Error'] else 0)
+        observed.update(operation='state-inspect', category='process-state-error',
+                        reason='Java process exit could not be verified')
+        status = client_status or 1
+        state = process_state(cid)
+        observed.update(processExitCode=state['ExitCode'], operation='start', category='unknown')
+        status = client_status or state['ExitCode'] or int(state['OOMKilled'])
         if state['OOMKilled']:
             observed.update(category='out-of-memory', reason='Docker reported the Java producer was OOM-killed')
-        elif state['Running'] or state['Error']:
-            observed.update(category='process-state-error', reason='Docker reported an incomplete or erroneous Java process state')
-        elif status:
-            observed.update(reason='Java process or attached client exited unsuccessfully')
-        observed['allowProcessDiagnostic'] = observed['processExitCode'] is not None and observed['processExitCode'] != 0
+        elif state['ExitCode']:
+            observed.update(reason='Java process exited unsuccessfully', allowProcessDiagnostic=True)
+        elif client_status:
+            observed.update(symptom='client-failure', reason='Attached Docker client failed')
+        if status:
+            if state['ExitCode']:
+                failure = 'Java test process failed with exit status ' + str(state['ExitCode'])
+            elif state['OOMKilled']:
+                failure = 'Java test process failed after OOM kill'
+            else:
+                failure = 'Docker client failed with exit status ' + str(client_status)
+            errors.append(('execution', ValueError(failure)))
         if limits:
             (output/'process-state.json').write_text(json.dumps(state, indent=2)+'\n')
-        if status:
-            raise ValueError('Java test process failed with exit status '+str(status))
     except BaseException as error:
-        if isinstance(error, (subprocess.TimeoutExpired, TimeoutError)):
-            observed.update(category='timeout', reason='Java producer operation exceeded its timeout')
-        elif isinstance(error, (InterruptedError, KeyboardInterrupt)):
-            observed.update(category='interrupted', reason='Java producer operation was interrupted')
-        elif isinstance(error, (UnsafeJavaOutput, FileExistsError)):
+        if isinstance(error, DockerFailure):
+            operation = error.operation or observed['operation']
+            observed.update(operation=operation)
+            if operation == 'image-acquisition':
+                observed.update(reason='Docker reported a failure acquiring the Java builder during create')
+            elif operation == 'create':
+                observed.update(reason='Docker could not create the Java container')
+        if isinstance(error, subprocess.TimeoutExpired):
+            error.cmd, error.output, error.stderr = 'docker', None, None
+            error.args = ('docker', error.timeout)
+        if isinstance(error, (UnsafeJavaOutput, FileExistsError)):
             observed.update(category='unsafe-output', reason='Java process output could not be opened safely')
+        elif observed['operation'] == 'start' and not isinstance(error, (
+                subprocess.TimeoutExpired, TimeoutError, InterruptedError, KeyboardInterrupt)):
+            observed.update(symptom='client-failure')
         errors.append(('execution', error))
     finally:
         try:
-            cleanup(output, cid=cid, creation_attempted=True)
-            retired = True
+            if observed.get('creationAttempted'):
+                primary = errors[0][1] if errors else None
+                failed = cid is None and isinstance(primary, DockerFailure) and primary.completed
+                cleanup(output, cid=cid, creation_attempted=True, create_failed=failed)
+                if not os.path.samestat(marker_identity, pending.lstat()):
+                    raise ValueError('Java creation marker identity changed')
+                pending.unlink()
+                retired = True
         except BaseException as error:
             errors.append(('cleanup', error))
     return status, started, time.time_ns(), retired, errors
 
 
 def failure_diagnostic(stage, error, observed):
+    if isinstance(error, (subprocess.TimeoutExpired, TimeoutError, InterruptedError, KeyboardInterrupt)):
+        interrupted = isinstance(error, (InterruptedError, KeyboardInterrupt))
+        phase = {'execution': observed.get('phase', 'execution'), 'validation/receipt':'verification',
+                 'exit receipt':'collection', 'working directory cleanup':'cleanup'}.get(stage, stage)
+        return dict(phase=phase,
+                    category='interrupted' if interrupted else 'timeout',
+                    reason='Java producer operation was interrupted' if interrupted else 'Java producer operation timed out')
     if stage == 'execution':
         return {key: observed.get(key, fallback) for key, fallback in (
             ('phase', 'execution'), ('category', 'unknown'),
@@ -466,7 +668,7 @@ def failure_diagnostic(stage, error, observed):
     if stage == 'preparation' and isinstance(error, JavaCapacityError):
         return {'phase': 'preparation', 'category': 'insufficient-capacity',
                 'reason': 'Java test free-space reserve was measured and is insufficient'}
-    if stage == 'preparation' and observed.get('capacityMeasurementFailed'):
+    if stage == 'preparation' and observed.get('operation') in ('docker-info', 'capacity'):
         return {'phase': 'preparation', 'category': 'capacity-unavailable',
                 'reason': 'Java test free-space reserve could not be measured'}
     if stage == 'validation/receipt':
@@ -492,7 +694,7 @@ def emit_summary(summary, *, annotation=False):
     # deliberately excludes report/log excerpts and any arbitrary exception text.
     print('Java test summary '+json.dumps(summary, ensure_ascii=True), file=sys.stderr)
     if annotation and summary['commandExitCode'] and os.environ.get('GITHUB_ACTIONS') == 'true':
-        allowed = ('phase', 'category', 'reason', 'processExitCode', 'commandExitCode',
+        allowed = ('phase', 'category', 'operation', 'symptom', 'reason', 'processExitCode', 'commandExitCode',
                    'cleanup', 'temporaries', 'collection', 'diagnostic', 'executionId', 'revision', 'ciRunId', 'ciRunAttempt')
         message = json.dumps({key: summary[key] for key in allowed if key in summary}, ensure_ascii=True)
         escaped = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
@@ -510,6 +712,24 @@ def safe_failure_diagnostic(stage, error, observed):
                 'reason': 'Java command failed; diagnostic evidence unavailable'}, False
 
 
+def error_message(stage, error):
+    """Error receipts and notes must not echo command lines, paths or arbitrary text."""
+    if isinstance(error, DockerFailure):
+        return str(error)
+    if isinstance(error, UnsafeJavaOutput):
+        return 'Unsafe Java generated entry or output'
+    if isinstance(error, subprocess.TimeoutExpired):
+        return 'Docker client timed out'
+    if isinstance(error, InterruptedError):
+        return 'Java producer interrupted'
+    if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+        return 'ENOSPC'
+    if (type(error) is ValueError and error.args and isinstance(error.args[0], str)
+            and re.fullmatch(r'(?:Java test process|Docker client) failed with exit status -?[0-9]{1,3}', error.args[0])):
+        return error.args[0]
+    return 'Java producer retirement failure' if 'cleanup' in stage else 'Java producer operation failed'
+
+
 def run(service, output, *, actions_annotation=False):
     errors, observed, diagnostic_reports = [], {}, []
     work, started, work_record = None, None, None
@@ -524,12 +744,12 @@ def run(service, output, *, actions_annotation=False):
         if (service/'pom.xml').read_bytes() != (ROOT.parent/'templates/java-http/service/pom.xml').read_bytes():
             raise ValueError('Unsupported Java POM')
         if any((output/n).exists() or (output/n).is_symlink() for n in (
-                'java-test-container.id', 'java-tests.json', 'java-tests.json.partial',
+                'java-test-container.id', '.java-create-pending', 'java-tests.json', 'java-tests.json.partial',
                 'java-test-reports', 'java-build-artifacts.json', 'java-test-work.json', 'unit-tests.log')):
             raise UnsafeJavaOutput('Fresh Java test evidence required')
         try:capacity(output)  # Before the builder image can be pulled.
-        except PermissionError:
-            observed['capacityMeasurementFailed'] = True
+        except BaseException as error:
+            observed['operation'] = 'docker-info' if getattr(error, 'operation', None) == 'docker-info' else 'capacity'
             raise
         work = Path(tempfile.mkdtemp(prefix='gp-java-test-', dir=work_parent(output)))
         work_record = {'path': str(work), 'device': work.stat().st_dev, 'inode': work.stat().st_ino}
@@ -630,7 +850,7 @@ def run(service, output, *, actions_annotation=False):
             try:
                 # Preserve the existing receipt's public ValueError type; the
                 # new summary carries the more specific safe classification.
-                diagnostics = [{'stage': stage, 'type': 'ValueError' if isinstance(error, (UnsafeJavaOutput, JavaCapacityError)) else type(error).__name__, 'message': str(error)}
+                diagnostics = [{'stage': stage, 'type': 'ValueError' if isinstance(error, (UnsafeJavaOutput, JavaCapacityError)) else type(error).__name__, 'message': error_message(stage, error)}
                                for stage, error in errors]
                 descriptor = os.open(output/'java-test-errors.json', os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
                 with os.fdopen(descriptor, 'w') as stream:
@@ -638,6 +858,16 @@ def run(service, output, *, actions_annotation=False):
             except BaseException:
                 pass  # ENOSPC must not replace the original failure.
     summary = diagnostic or {'phase': 'tests', 'category': 'success', 'reason': 'Java tests passed'}
+    if errors:
+        stage, error = errors[0]
+        if stage in ('execution', 'preparation') and observed.get('operation') in reports.DOCKER_OPERATIONS:
+            summary['operation'] = observed['operation']
+        elif 'cleanup' in stage:
+            summary['operation'] = 'cleanup'
+        if isinstance(error, DockerFailure):
+            summary['symptom'] = error.symptom
+        elif stage == 'execution' and observed.get('symptom') in reports.DOCKER_SYMPTOMS:
+            summary['symptom'] = observed['symptom']
     if work is None:
         temporaries = 'not-created'
     elif work_removed:
@@ -669,7 +899,7 @@ def run(service, output, *, actions_annotation=False):
     if errors:
         primary = errors[0][1]
         for stage, error in errors[1:]:
-            try:primary.add_note(stage+': '+type(error).__name__+': '+str(error))
+            try:primary.add_note(stage+': '+error_message(stage, error))
             except BaseException:pass
         raise primary
 
@@ -692,6 +922,8 @@ def main(argv=None):
                    'category': 'cleanup-failure' if argv[:1] in (['cleanup'], ['cleanup-work']) else 'preparation-failure',
                    'reason': 'Java command could not complete safely', 'processExitCode': None, 'commandExitCode': 1,
                    'cleanup': 'pending', 'temporaries': 'recovery-pending', 'collection': 'not-executed'}
+        if summary['phase'] == 'cleanup':
+            summary['operation'] = 'cleanup'
         try:emit_summary(summary, annotation=True)
         except BaseException:pass
         return 1

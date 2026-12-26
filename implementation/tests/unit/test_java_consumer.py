@@ -370,7 +370,7 @@ class MavenBuilder(unittest.TestCase):
         self.root = Path(temp.name)
         self.enterContext(patch.object(tempfile, 'tempdir', temp.name))
         self.enterContext(patch.dict(self.module.RUNNER, capacity=lambda path: None))
-        self.enterContext(patch.object(subprocess, 'check_output', side_effect=self.docker))
+        self.enterContext(patch.dict(self.module.RUNNER['docker'].__globals__, client_output=self.docker))
         self.enterContext(patch.object(subprocess, 'run', side_effect=AssertionError('unexpected client')))
         self.enterContext(patch.object(sys, 'argv', ['probe', '--from-builder']))
         self.enterContext(patch.dict(os.environ, GITHUB_ACTIONS='true'))
@@ -379,8 +379,7 @@ class MavenBuilder(unittest.TestCase):
         self.probes = self.enterContext(patch.object(self.module, 'main', return_value={'passed': 18}))
 
     def docker(self, command, **kwargs):
-        self.assertEqual(command[0], 'docker')
-        action, *args = command[1:]
+        action, *args = command
         self.calls.append(action)
         self.assertNotIn('--mount', args)
         image = J.PIN['builderImage']
@@ -403,7 +402,7 @@ class MavenBuilder(unittest.TestCase):
         if action == 'inspect':
             self.assertEqual(args, [self.cid])
             owner = 'foreign' if 'foreign' in self.failure else str(self.receipt.parent)
-            return json.dumps([dict(Id=self.cid, Config=dict(Image=image, Labels={'goldenpath.java-test':owner}))])
+            return json.dumps([dict(Id=self.cid, Image='sha256:'+'b'*64, Config=dict(Image=image, Labels={'goldenpath.java-test':owner}))])
         if action == 'cp':
             self.assertTrue(args[0].startswith(self.cid + ':/'))
             dest = Path(args[1])
@@ -485,12 +484,105 @@ class MavenBuilder(unittest.TestCase):
         self.assertEqual(self.output.getvalue().count('"cleanup":"complete"'), 1)
 
 
+class DockerPreparation(unittest.TestCase):
+    """Local CLI double. No registry, image or Docker socket is used."""
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.out = self.root/'output'
+        self.client = self.root/'docker'
+        self.client.write_text('#!/bin/sh\ncase "$1" in\n'
+                               '  create) echo "$SYNTHETIC_DOCKER_ERROR" >&2; exit 125;;\n'
+                               '  ps) exit 0;;\n  *) exit 99;;\nesac\n')
+        self.client.chmod(0o700)
+        self.enterContext(patch.dict(os.environ, PATH=str(self.root), GITHUB_ACTIONS='true'))
+        self.enterContext(patch.object(tempfile, 'tempdir', temporary.name))
+
+    def invoke(self, message):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(J, 'capacity'), patch.dict(os.environ, SYNTHETIC_DOCKER_ERROR=message), \
+                contextlib.redirect_stderr(err), contextlib.redirect_stdout(out):
+            code = J.main([str(ROOT/'templates/java-http/service'), str(self.out)])
+        self.assertEqual(code, 1)
+        self.assertFalse((self.out/'java-tests.json').exists())
+        line, = [v for v in err.getvalue().splitlines() if v.startswith('Java test summary ')]
+        summary = json.loads(line.removeprefix('Java test summary '))
+        self.assertEqual(out.getvalue().count('::'), 2)
+        self.assertEqual(json.loads(out.getvalue().split('::error title=Java test summary::')[1]), summary)
+        self.assertNotIn('SYNTHETIC_SECRET', out.getvalue()+err.getvalue()+(self.out/'java-test-errors.json').read_text())
+        return summary
+
+    def test_create_reports_registry_rate_limit_before_start(self):
+        summary = self.invoke('Error response from daemon: failed to resolve reference "SYNTHETIC_SECRET": '
+                              'unexpected status from HEAD request to https://registry.invalid/v2/demo/manifests/v: '
+                              '429 Too Many Requests')
+        self.assertEqual(summary.get('operation'), 'image-acquisition', summary)
+        self.assertEqual(summary['symptom'], 'http-429')
+        self.assertIsNone(summary['processExitCode'])
+        self.assertEqual(summary['cleanup'], 'complete')
+
+    def test_create_without_registry_context_does_not_infer_authentication_or_http(self):
+        prefix = 'Error response from daemon: '
+        for i, (message, operation, symptom) in enumerate((
+                ('pull access denied for SYNTHETIC_SECRET, repository does not exist or may require docker login',
+                 'image-acquisition', 'denied-or-missing'),
+                ('create failed: SYNTHETIC_SECRET 429', 'create', 'client-failure'),
+                ('failed to resolve reference "x": body: 401 Unauthorized', 'image-acquisition', 'acquisition-failed'))):
+            with self.subTest(operation=operation, symptom=symptom):
+                self.out = self.root/str(i)
+                result = self.invoke(prefix+message)
+                self.assertEqual((result['operation'], result['symptom']), (operation, symptom))
+                self.assertEqual(result['temporaries'], 'retired')
+
+    def test_interrupted_create_with_no_receipt_cannot_be_retired_by_a_later_empty_listing(self):
+        self.out.mkdir()
+        work = self.root/'work'
+        work.mkdir()
+        with patch.object(J, 'docker', side_effect=subprocess.TimeoutExpired('SYNTHETIC_SECRET', 60)):
+            _, _, _, retired, errors = J.execute(work, self.out, ['mvn'])
+        self.assertFalse(retired)
+        self.assertEqual([stage for stage, _ in errors], ['execution', 'cleanup'])
+        self.assertNotIn('SYNTHETIC_SECRET', repr(errors))
+        with patch.object(J, 'docker', return_value='') as docker:
+            with self.assertRaisesRegex(ValueError, 'Unconfirmed'):
+                J.cleanup_work(self.out)
+            docker.assert_not_called()
+
+    def test_bad_initial_identity_prevents_both_start_and_removal(self):
+        for key in ('Id', 'Image', 'owner', 'reference'):
+            with self.subTest(key=key):
+                out = self.root/key
+                out.mkdir()
+                cid = 'a'*64
+                info, = json.loads(container_info(out))
+                if key == 'owner':
+                    info['Config']['Labels']['goldenpath.java-test'] = 'SYNTHETIC_SECRET'
+                elif key == 'reference':
+                    info['Config']['Image'] = 'SYNTHETIC_SECRET'
+                else:
+                    info[key] = 'SYNTHETIC_SECRET'
+                def docker(*args):
+                    if args[0] == 'create':
+                        (out/'java-test-container.id').write_text(cid)
+                    return json.dumps([info]) if args[0] == 'inspect' else cid
+                observed = {}
+                with patch.object(J, 'docker', side_effect=docker) as client, patch.object(J.subprocess, 'run') as start:
+                    _, _, _, retired, errors = J.execute(self.root, out, ['mvn'], observation=observed)
+                self.assertEqual(observed['operation'], 'initial-inspect')
+                self.assertIsNone(observed['processExitCode'])
+                self.assertFalse(retired)
+                self.assertNotIn('SYNTHETIC_SECRET', repr(errors))
+                self.assertNotIn('rm', [call.args[0] for call in client.call_args_list])
+                start.assert_not_called()
+
+
 class Ownership(unittest.TestCase):
     def test_immutable_id_owner_and_image_required(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp); cid='a'*64
             (root/'java-test-container.id').write_text(cid)
-            correct={'Id':cid, 'Config':{'Labels':{'goldenpath.java-test':str(root)}, 'Image':J.PIN['builderImage']}}
+            correct={'Id':cid, 'Image':'sha256:'+'b'*64, 'Config':{'Labels':{'goldenpath.java-test':str(root)}, 'Image':J.PIN['builderImage']}}
             for key in ('Id', 'owner', 'image'):
                 wrong=json.loads(json.dumps(correct))
                 if key=='Id': wrong[key]='b'*64
@@ -508,7 +600,7 @@ class Ownership(unittest.TestCase):
     def test_absence_confirmation_and_ambiguous_creation(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp); cid = 'a'*64
-            correct = {'Id':cid, 'Config':{'Labels':{'goldenpath.java-test':str(root)}, 'Image':J.PIN['builderImage']}}
+            correct = {'Id':cid, 'Image':'sha256:'+'b'*64, 'Config':{'Labels':{'goldenpath.java-test':str(root)}, 'Image':J.PIN['builderImage']}}
             # In-memory ID allows retirement when receipt writing failed.
             with patch.object(J, 'docker', side_effect=[cid, json.dumps([correct]), cid, cid]):
                 with self.assertRaisesRegex(ValueError, 'not confirmed'): J.cleanup(root, cid=cid)
@@ -517,6 +609,16 @@ class Ownership(unittest.TestCase):
                 self.assertEqual(docker.call_count, 1)  # No deletion by label alone.
             (root/'java-test-container.id').symlink_to(root/'missing')
             with self.assertRaisesRegex(ValueError, 'Symlinked'): J.cleanup(root)
+
+def container_info(output):
+    return json.dumps([dict(Id='a'*64, Image='sha256:'+'b'*64,
+                            Config=dict(Image=J.PIN['builderImage'], Labels={'goldenpath.java-test':str(output)}))])
+
+
+def exited(**state):
+    return dict({'Status':'exited', 'StartedAt':'2026-01-01T00:00:00.123Z',
+                 'ExitCode':0, 'OOMKilled':False, 'Running':False, 'Error':''}, **state)
+
 
 class Execution(unittest.TestCase):
     def test_process_status_fresh_working_directory_limits_and_interrupt_cleanup(self):
@@ -527,9 +629,11 @@ class Execution(unittest.TestCase):
                 calls=[]
                 def docker(*args):
                     calls.append(args)
-                    if args[0]=='create': return 'a'*64
-                    if '--format' in args: return json.dumps({'ExitCode':0, 'OOMKilled':False, 'Running':False, 'Error':''})
-                    return json.dumps([{'Image':'sha256:'+'b'*64}])
+                    if args[0]=='create':
+                        (out/'java-test-container.id').write_text('a'*64)
+                        return 'a'*64
+                    if '--format' in args: return json.dumps(exited())
+                    return container_info(out)
                 def execute(command, **kwargs):
                     self.assertEqual(command, ['docker','start','-a','a'*64])
                     create=calls[0]
@@ -554,7 +658,7 @@ class Execution(unittest.TestCase):
                     else:
                         with self.assertRaises((ValueError,InterruptedError)): J.run(service,out)
                         self.assertFalse((out/'java-tests.json').exists())
-                    cleanup.assert_called_once_with(out, cid='a'*64, creation_attempted=True)
+                    cleanup.assert_called_once_with(out, cid='a'*64, creation_attempted=True, create_failed=False)
                     self.assertTrue((out/'java-test-reports/TEST-synthetic.xml').is_file())
                     self.assertNotEqual((out/'java-test-exit.txt').read_text().strip(), '0' if status else '1')
 
@@ -571,7 +675,7 @@ class CollectionBoundary(unittest.TestCase):
         self.produce = lambda: None
         self.exit = 0
         self.retired = False
-        self.state = {'ExitCode':0, 'OOMKilled':False, 'Running':False, 'Error':''}
+        self.state = exited()
         self.good = '<testsuite tests="1" failures="0" errors="0" skipped="0"><testcase name="synthetic" classname="Fixture"/></testsuite>'
 
     def docker(self, *args):
@@ -583,7 +687,7 @@ class CollectionBoundary(unittest.TestCase):
             return 'a'*64
         if '--format' in args:
             return json.dumps(self.state)
-        return json.dumps([{'Image':'sha256:'+'b'*64}])
+        return container_info(self.out)
 
     def execute(self, *args, **kwargs):
         self.report = self.work/'service/target/surefire-reports'
@@ -777,7 +881,7 @@ class CollectionBoundary(unittest.TestCase):
         for key, value in (('OOMKilled', True), ('Running', True), ('Error', 'synthetic daemon failure'), ('ExitCode', 137)):
             with self.subTest(key=key):
                 self.out = self.root/key
-                self.state = {'ExitCode':0, 'OOMKilled':False, 'Running':False, 'Error':''}
+                self.state = exited()
                 self.state[key] = value
                 with self.assertRaisesRegex(ValueError, 'process failed'): self.run_mock()
                 self.assert_no_external()
@@ -871,7 +975,7 @@ class RunnerDiagnostics(unittest.TestCase):
             with self.subTest(category=category):
                 self.out = self.root/category
                 self.exit = exception
-                self.state = {'ExitCode':0, 'OOMKilled':False, 'Running':False, 'Error':'', **state}
+                self.state = exited(**state)
                 code, summary, stdout, stderr = self.invoke()
                 self.assertEqual(code, 1)
                 self.assertEqual(summary['category'], category)
@@ -884,7 +988,7 @@ class RunnerDiagnostics(unittest.TestCase):
             with self.subTest(state=state):
                 self.out = self.root/('client-'+str(len(list(self.root.iterdir()))))
                 self.exit = 9
-                self.state = {'ExitCode':0, 'OOMKilled':False, 'Running':False, 'Error':'', **state}
+                self.state = exited(**state)
                 with patch.object(J.reports, 'process_diagnostic') as classify:
                     code, summary, stdout, stderr = self.invoke()
                     classify.assert_not_called()
@@ -892,6 +996,23 @@ class RunnerDiagnostics(unittest.TestCase):
                 self.assertEqual(summary['processExitCode'], expected)
                 self.assertNotEqual(summary['category'], 'assertion-failure')
                 self.assertNotIn('SYNTHETIC_SECRET', stdout+stderr)
+                if expected == 0:
+                    self.assertEqual(summary['symptom'], 'client-failure')
+                    self.assertIn('Docker client failed with exit status 9', (self.out/'java-test-errors.json').read_text())
+
+    def test_never_started_or_malformed_state_cannot_issue_success_or_an_exit_code(self):
+        for i, invalid in enumerate((dict(Status='created'), dict(StartedAt='0001-01-01T00:00:00Z'),
+                                     dict(ExitCode=False), dict(ExitCode=256), dict(OOMKilled='false'),
+                                     dict(Running=0), dict(Error='SYNTHETIC_SECRET'))):
+            with self.subTest(fields=list(invalid)):
+                self.out = self.root/str(i)
+                self.state = exited(**invalid)
+                code, summary, stdout, stderr = self.invoke()
+                self.assertEqual((code, summary['operation'], summary['category']),
+                                 (1, 'state-inspect', 'process-state-error'))
+                self.assertIsNone(summary['processExitCode'])
+                self.assertFalse((self.out/'java-tests.json').exists())
+                self.assertNotIn('SYNTHETIC_SECRET', stdout+stderr+(self.out/'java-test-errors.json').read_text())
 
     def test_missing_and_invalid_reports_are_verification_failures(self):
         for category, content in (('missing-report', None), ('invalid-report', '<testsuite'), ('invalid-report', '<unrelated/>')):
