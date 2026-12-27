@@ -45,12 +45,18 @@ def decode(raw, key):
     magic, window, peak, corrupt, rate, server, other, *counts = FRAME.unpack(raw[:-32])
     require(magic == b'GPM1' and window <= 900_000_000_000)
     groups = {}
+    max_corruptions = 0
     for kind in KINDS:
         row, counts = counts[:6], counts[6:]
         n, failed, starts, restarts, size, lost = row
-        require(failed <= n and restarts <= starts and n - failed <= starts - restarts <= n)
-        require(not restarts or starts > restarts)
-        require(not lost or starts - restarts > n - failed)
+        first_reads = starts - restarts
+        successes = n - failed
+        require(0 <= successes <= first_reads <= n)
+        # BasicRepositoryConnector 2.0.24 allows one checksum reread. With strict
+        # checksums a final mismatch fails before another CORRUPTED callback.
+        require(restarts <= first_reads)
+        max_corruptions += min(first_reads, starts - successes)
+        require(not lost or first_reads > successes)
         require(lost <= size and (not size or starts) and (not lost or failed))
         require(n > failed or lost == size)
         groups[kind] = dict(zip(FIELDS, row))
@@ -58,8 +64,7 @@ def decode(raw, key):
     require(totals['initiated'] <= LIMIT and totals['starts'] <= LIMIT and totals['progressBytes'] <= 2**34)
     require(peak <= min(128, totals['initiated']) and bool(peak) == bool(totals['initiated']))
     require(peak or not window)
-    successes = totals['initiated'] - totals['failed']
-    require(totals['restarts'] <= corrupt <= totals['starts'] - successes)
+    require(totals['restarts'] <= corrupt <= max_corruptions)
     require(rate + server + other <= totals['failed'])
     return dict(schema='maven-resolver-transfers/v1', **totals, peak=peak,
                 windowNs=window if peak else None, corruptions=corrupt,
