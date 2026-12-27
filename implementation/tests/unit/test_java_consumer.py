@@ -282,6 +282,118 @@ class MavenTraffic(unittest.TestCase):
         self.assertFalse(saved['root'].exists())
 
 
+class MavenReuse(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.model = load('../implementation/tests/integration/maven-reuse.py')
+
+    def test_fill_and_second_reader_pay_for_every_verified_pair(self):
+        m = self.model
+        result = m.compare()
+        self.assertEqual(result['cold'], dict(requests=104, bodyBytes=8624, verified=52, hits=0))
+        self.assertEqual(result['candidate'], dict(requests=68, bodyBytes=5744, verified=52, hits=18))
+        self.assertEqual(result['saved'], dict(requests=36, bodyBytes=2880))
+        self.assertEqual(result['logicalFillBytes'], 2880)
+        self.assertEqual(m.compare(budget=2880), result)
+        self.assertEqual(m.compare(age=m.TTL - 1), result)
+
+    def test_zero_overlap_withdrawal_expiration_and_capacity(self):
+        m = self.model
+        for changes in (dict(budget=0), dict(withdrawn=True), dict(age=m.TTL), dict(context='other'),
+                        dict(origin='other')):
+            with self.subTest(changes=changes):
+                result = m.compare(**changes)
+                self.assertEqual(result['cold'], result['candidate'])
+                self.assertEqual(result['saved'], dict(requests=0, bodyBytes=0))
+        small = m.compare(budget=2879)
+        self.assertLessEqual(small['logicalFillBytes'], 2879)
+        self.assertLess(small['candidate']['hits'], 18)
+        self.assertEqual(small['logicalFillBytes'], small['saved']['bodyBytes'])
+        with self.assertRaises(ValueError):
+            m.compare(budget=m.BUDGET + 1)
+        for bad in (-1, True, 1.5, None):
+            with self.assertRaises(ValueError):
+                m.compare(age=bad)
+            with self.assertRaises(ValueError):
+                m.compare(budget=bad)
+
+    def test_immutable_identity_bound_view_and_mandatory_metadata(self):
+        m = self.model
+        view = m.freeze(m.read(), m.BUDGET)
+        key = next(iter(view))
+        self.assertIsInstance(view[key].body, bytes)
+        with self.assertRaises(TypeError):
+            view[key] = None
+        self.assertEqual(len(view), 18)
+        self.assertEqual(sum(r.key.path.endswith('.xml') and not r.hit for r in m.read(view)), 8)
+        for other in (key._replace(origin='other'), key._replace(context='other'),
+                      key._replace(path=key.path.replace('/1/', '/2/')), key._replace(digest='0'*64)):
+            self.assertNotIn(other, view)
+        self.assertFalse(view[key].valid(key._replace(digest='0'*64)))
+        self.assertFalse(m.freeze(m.read(view), m.BUDGET))  # readers cannot refill
+        self.assertFalse(m.freeze(m.read(context='job'), m.BUDGET))
+
+    def test_equal_jar_bytes_cannot_cross_identities_or_promote_a_reader_copy(self):
+        m = self.model
+        cold = m.read()
+        a, b = [r for r in cold if r.key.path.endswith('.jar')][:2]
+        for foreign in (b.pair, a.pair._replace()):
+            self.assertEqual(a.pair, foreign)
+            self.assertIsNot(a.pair, foreign)
+            view = {a.key: foreign}
+            self.assertFalse(any(r.hit for r in m.read(view)))
+            for value in (a.pair, foreign):
+                forged = tuple(r._replace(hit=True, pair=value) if r == a else r for r in cold)
+                self.assertIsNone(m.savings(cold, cold, forged, view))
+
+    def test_no_promotion_for_errors_partial_bytes_or_unverified_sidecars(self):
+        m = self.model
+        reads = m.read()
+        row = reads[0]
+        pair = row.pair
+        tampered = pair.body[:-1]
+        for bad in (pair._replace(status=429), pair._replace(body=tampered),
+                    pair._replace(checksum_status=404, checksum=b''),
+                    pair._replace(checksum_status=None, checksum=b''),
+                    pair._replace(checksum=b'0'*40),
+                    pair._replace(body=tampered, checksum=hashlib.sha1(tampered).hexdigest().encode())):
+            with self.subTest(status=bad.status):
+                self.assertFalse(bad.valid(row.key))
+                self.assertFalse(m.freeze((row._replace(pair=bad), *reads[1:]), m.BUDGET))
+                self.assertFalse(m.read({row.key: bad})[0].hit)
+        self.assertFalse(m.freeze(reads[:-1], m.BUDGET))
+
+    def test_incomplete_sample_preserves_cost_without_claiming_savings(self):
+        m = self.model
+        for incident in ('429', 'partial', 'missing', 'mismatch'):
+            result = m.compare(incident=incident)
+            self.assertIsNone(result['saved'])
+            self.assertEqual(result['cold']['verified'], result['candidate']['verified'])
+            self.assertLess(result['candidate']['verified'], 52)
+        self.assertEqual(m.compare(incident='429')['candidate']['requests'], 53)
+        self.assertEqual(m.compare(incident='partial')['candidate']['bodyBytes'], 4319)
+        self.assertEqual(m.compare(incident='missing')['candidate']['requests'], 54)
+
+    def test_reject_false_gains_from_changed_coverage_or_skipped_verification(self):
+        m = self.model
+        cold = m.read()
+        metadata = next(i for i, row in enumerate(cold) if row.key.path.endswith('.xml'))
+        for rows in (cold[:-1], cold[::-1], (cold[0], *cold[:-1]),
+                     tuple(row._replace(hit=True) if i == metadata else row for i, row in enumerate(cold))):
+            self.assertIsNone(m.savings(cold, cold, rows, {}))
+        self.assertIsNone(m.savings(cold, cold, m.read(m.freeze(cold, m.BUDGET)), {}))
+        with patch.object(m, 'graph', return_value=('', {})), self.assertRaises(ValueError):
+            m.fixture()
+
+    def test_no_external_process_network_or_identity_in_summary(self):
+        m = self.model
+        with patch('socket.socket', side_effect=AssertionError), patch('subprocess.Popen', side_effect=AssertionError):
+            output = json.dumps(m.study())
+            self.assertEqual(output, json.dumps(m.study()))
+        for forbidden in ('/lab/', '.jar', '.pom', 'http', 'sha1', 'origin=', 'file:'):
+            self.assertNotIn(forbidden, output)
+
+
 class Reports(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='synthetic java reports ')
