@@ -23,13 +23,15 @@
 
 [Stack #167](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/167) integrated the [Maven study](../docs/EN/maintainers/java-consumer-validation.md#maven-efficiency) at `a60d9a457486`, tree `8a73f0adeeca` matching #166. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52082879068/job/161043526118) passed 22 steps on attempt 1 with zero artifacts. The two terminal 429s in nine original pushes belong to the earlier #135–163 window.
 
+[Stack #171](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/171) integrated the [Resolver observation](../docs/EN/maintainers/java-consumer-validation.md#maven-telemetry) at `8ff6324e8ee7` with the reviewed #170 tree `7e812ede62fb`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52098752096/job/161094460122) passed 22 steps on attempt 1 with zero artifacts. Keep private cold resolution and passive observation.
+
 ### BLOCKED
 
 Technical M2, M3 and GP-RC1 need supported independent admission and exact selection. Keep Kyverno isolated. M2.6 rejected the reviewed single-installation paths. Permitting contextual reuse would leave the selection requirement intact. No implementation or adoption approval.
 
 ### NEXT
 
-Review the three [Resolver telemetry](../docs/EN/maintainers/java-consumer-validation.md#maven-telemetry) layers together. Keep the current transport and cold private repositories. Subject to owner approval, review passive observations from comparable ordinary invocations before considering further instrumentation. No proxy or shared storage is authorized.
+Review the [offline GP28 exercise](../docs/EN/maintainers/attestation-selection-contract.md#gp28) and GP26 freshness checks together. The owner decision is whether the two proposed 24-hour limits and early invalidation triggers fit D2. An applicable advisory can change the risk before either age expires. This research leaves the product gate and reuse rights unchanged.
 
 [D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) remain PROPOSED / PENDING_OWNER_APPROVAL. The fixed matrix remains PARTIAL. F13 pre-issuance admission remains NOT_EXECUTED. Option 2 for GP-RC1 and option 4 while support is missing remain proposals. M2.8 stays gated on a maintained release, supported patched Kubernetes and credible exact selection under the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27).
 
@@ -141,7 +143,7 @@ outcome; only their operating requirements remain open.
 | Broader Java support | Frameworks, dependencies, alternative build tools and general workload configuration | Separate from the bounded Java trial above; no general Java-support claim from one service. |
 | AI blocker diagnosis → draft PR | Allowed blockers, readable evidence, redaction, credentials, patch scope and retry limits | One opt-in diagnosis/repair case ending in a draft PR with reproducible tests and human review; AI cannot authorize delivery or enter measured manual tasks. |
 | Authenticated quality and broader coverage | Signed-results/admission semantics, additional adapters and scope beyond the implemented Node/Java gates | Basic Java measurement is complete in #80. Define independent oracles for authenticated quality separately; recommended after GP-RC1. |
-| Deployed-image vulnerability reassessment and redeployment freshness | Trigger/cadence, DB/evidence age, exact running digest and reject/revoke/reprepare behavior | Bounded reassessment of one deployed digest plus new-delivery freshness rules; retain original authorization, reports and failure/unreached states. Separate from currently deferred continuous revocation in the [ADR](../docs/EN/maintainers/attestation-selection-contract.md). |
+| Deployed-image vulnerability reassessment and redeployment freshness | Trigger, cadence, ownership, authenticated inputs and response | [Synthetic GP28 exercise](../docs/EN/maintainers/attestation-selection-contract.md#gp28) covers one digest and the proposed GP26 age checks. Runtime monitoring and production control remain POST_RC1. Continuous revocation stays deferred. |
 | Independent SBOM/image inventory comparison | Independent source, matching rules, scope and discrepancy oracle | One genuine image comparison with attributable differences; no inventory-completeness claim from schema validity. |
 | Scoped default Conftest/Kyverno policies | Supported workloads/namespaces, rule catalogue, exceptions and change ownership | One agreed default scope with matching tests per consumer and real admission where required; preserve existing oracles until explicitly changed. |
 | Manager-oriented control/evidence dashboard | Audience decisions, data sources, freshness, access and unknown-state presentation | Read-only view of verified records linking controls to evidence; distinguish PASS/rejection/error/unreached and historical/current data. Existing defense presentation is not this product. |

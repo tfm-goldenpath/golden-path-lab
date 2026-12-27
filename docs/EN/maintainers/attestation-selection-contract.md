@@ -84,6 +84,67 @@ For reuse require the build decision, SBOM and DB revision under approved custod
 
 For live workloads, [Trivy Operator](https://github.com/aquasecurity/trivy-operator) could provide continuous detection with in-cluster privileges, reports and resource costs. Scheduled external rescans reduce in-cluster privileges but need a reliable inventory of deployed digests. Check support and report exposure before choosing. Both are post-RC1 and NOT_EXECUTED here. Operations would triage impact, notify and prepare a fixed image. The trust owner would decide revocation and containment. No automatic workload deletion. D2 and D4 must define severity, freshness, availability, operators and review of scoped expiring exceptions. None granted.
 
+<a id="gp28"></a>
+#### GP28 offline exercise · a new finding on yesterday's image
+
+**Synthetic research for GP28 and the freshness part of GP26.** From the
+repository root, with the pinned Node, validation packages and Conftest
+already available, run
+
+```bash
+node implementation/tests/integration/deployed-image-reassessment.mjs
+```
+
+The exercise checks CycloneDX 1.7 against the official schema, applies the
+existing runtime digest check to a simulated ready Pod and runs Conftest
+0.71.1 on generated Trivy 0.76.1 JSON via stdin. The image, prior grant,
+inventory, clock, DB and scans are synthetic. Everything stays in memory.
+Exit zero means the expected response was observed. The final JSON line
+has no authority to deploy, revoke or remove anything.
+
+| Synthetic UTC timeline | What changed | Response |
+| --- | --- | --- |
+| Jan 1, 2026 · 09:00 | Scan completed with the 08:00 DB. Prior decision at 09:05. | `NO_BLOCKER_OBSERVED` within this coverage |
+| Jan 2 · 06:55 | Applicable advisory, then a 07:00 DB. Both original ages still within bounds. | `REFRESH_AND_RESCAN` |
+| Jan 2 · 07:02 | Same manifest and SBOM. New DB reveals `SYNTHETIC-001` on `demo@1.0.0`, HIGH with no fix listed. | `TRIAGE` and `HOLD_RISK` |
+
+**When does the old scan stop serving?** At verification time, compare each
+age independently with the [D2 hypothesis](cloud-execution-plan.md#owner-decisions).
+Exactly 86,400 seconds is within scope. The first stale instants here are
+08:00:01Z for the original DB and 09:00:01Z for the scan on Jan 2.
+Use primary DB v2 upstream `UpdatedAt` and digest-specific scan completion.
+Cache, download and grant times reset neither clock. The Java identification
+DB is separate and excluded. Only whole-second `YYYY-MM-DDTHH:mm:ssZ` is
+supported. Invalid, future or out-of-order times block use. Changes to
+security inputs, policy or DB require current assessment even earlier.
+For an applicable advisory this exercise requires a later DB and scan start.
+
+| Observation, in priority order | Operations | Before a new delivery |
+| --- | --- | --- |
+| Confirmed HIGH or CRITICAL, even without a fix | Review exposure with the owner and prepare a corrected image | Hold reuse, scan the new digest and obtain a fresh authenticated decision |
+| Missing, failed, unexecuted or inconsistent analysis | Investigate availability, association and coverage. Keep the failed attempt. | Hold, recover trusted inputs and retry separately |
+| Stale analysis or changed inputs | Refresh the DB and rescan the exact running digest against its original SBOM | Require renewed authority for a changed decision or basis |
+| Fresh, no blocker observed | Review remaining uncertainty, including UNKNOWN | Reverify all four proofs, scope, trust and explicit reuse rights under D1 |
+
+Only the same Alpine and Node targets are comparable. The comparison key
+includes class, type, target, vulnerability, package and
+installed version. Identical rows count once. Conflicts invalidate the attempt.
+UNKNOWN transitions are reclassifications. A downgrade or missing row cannot
+resolve an incident. First observed does not date publication. A broken receipt
+marks `DISCONTINUOUS`. Later independently matched severe findings still reach
+triage. Comparisons across the gap are suppressed and a later clean result
+cannot clear the hold. A sealed scanner error and an unexecuted attempt
+carry no policy result. Neither contributes an observation of zero findings.
+
+The [test evaluator](../../../implementation/tests/unit/support/reassessment.mjs)
+checks a single Linux AMD64 Node/Alpine manifest, its config digest and exact
+runtime reference. Indexes are excluded. The synthetic anchor fixes subject,
+context, coverage and ordered receipt hashes independently of the reports.
+An authorized verifier would need authenticated originals, clocks, input
+revisions, workload inventory and image mappings. Live advisory sources,
+ownership, cadence, costs, containment, approval and retirement procedures
+remain open. Production monitoring stays POST_RC1. Never delete Pods automatically.
+
 <a id="delivery-authorization-v1"></a>
 ## M2.6 proposal · delivery-authorization/v1 · 16 December 2026
 

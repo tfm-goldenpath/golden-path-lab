@@ -87,6 +87,71 @@ Para reutilizar, exigir la decisión original, SBOM y revisión de BD bajo custo
 
 Para cargas vivas, [Trivy Operator](https://github.com/aquasecurity/trivy-operator) permitiría detección continua con permisos, informes y coste en el clúster. Un análisis programado externo reduciría privilegios internos a cambio de mantener un inventario fiable de digests desplegados. Evaluar soporte y exposición de informes antes de elegir. Ambas vías quedan fuera de GP-RC1 y sin ejecutar. Operaciones validaría alcance, notificaría y prepararía una imagen corregida. El responsable de confianza decidiría revocación y contención. No borrar cargas automáticamente. D2 y D4 deben fijar severidad, vigencia, disponibilidad, responsable y revisión de excepciones con alcance y caducidad. Ninguna excepción concedida.
 
+<a id="gp28"></a>
+#### Ensayo offline GP28 · un hallazgo nuevo en la imagen de ayer
+
+**Investigación sintética de GP28 y de la vigencia en GP26.** Desde la raíz
+del repositorio, con Node, los paquetes de validación y Conftest ya disponibles
+en sus versiones fijadas, ejecuta
+
+```bash
+node implementation/tests/integration/deployed-image-reassessment.mjs
+```
+
+El ensayo valida CycloneDX 1.7 con el esquema oficial, aplica el control de
+digest de ejecución a un Pod listo simulado y ejecuta Conftest 0.71.1 sobre
+JSON generado de Trivy 0.76.1 por entrada estándar. Imagen, permiso previo,
+inventario, reloj, BD y análisis son sintéticos. Se procesan en memoria.
+Salir con código cero significa que se observó la respuesta esperada. La
+última línea JSON carece de autoridad para desplegar, revocar o retirar cargas.
+
+| Cronología sintética UTC | Qué ha cambiado | Respuesta |
+| --- | --- | --- |
+| 1 de enero de 2026 · 09:00 | Fin del análisis con la BD de las 08:00. Decisión previa a las 09:05. | `NO_BLOCKER_OBSERVED` dentro de esta cobertura |
+| 2 de enero · 06:55 | Aviso aplicable, seguido de una BD a las 07:00. Ambos plazos originales siguen vigentes. | `REFRESH_AND_RESCAN` |
+| 2 de enero · 07:02 | Mismo manifiesto y SBOM. La nueva BD revela `SYNTHETIC-001` en `demo@1.0.0`, HIGH sin corrección indicada. | `TRIAGE` y `HOLD_RISK` |
+
+**¿Cuándo deja de servir el análisis anterior?** En el instante de verificación
+compara cada edad por separado con la [hipótesis D2](cloud-execution-plan.md#owner-decisions).
+El límite incluye exactamente 86.400 segundos. El 2 de enero la BD original
+caduca a las 08:00:01Z y el análisis a las 09:00:01Z. Usa `UpdatedAt` del
+publicador de la BD principal v2 y el fin del análisis de ese digest.
+Caché, descarga y emisión del permiso conservan ambos relojes. La BD de
+identificación Java es independiente y queda fuera. Solo se admiten segundos
+enteros en `YYYY-MM-DDTHH:mm:ssZ`. Fechas inválidas, futuras o desordenadas
+bloquean el uso. Una revisión de seguridad, política o BD exige reevaluar
+incluso antes. Ante un aviso aplicable el ensayo exige una BD y un inicio
+del análisis posteriores al aviso.
+
+| Observación en orden de prioridad | Operaciones | Antes de volver a desplegar |
+| --- | --- | --- |
+| HIGH o CRITICAL confirmado, incluso sin reparación | Revisar la exposición con el responsable y preparar una imagen corregida | Bloquear la reutilización, analizar el nuevo digest y obtener una decisión autenticada nueva |
+| Análisis ausente, fallido, sin ejecutar o incoherente | Investigar disponibilidad, asociación y cobertura. Conservar el intento fallido. | Bloquear, recuperar insumos fiables y reintentar por separado |
+| Caducidad o cambio de insumos | Actualizar la BD y reanalizar el digest exacto en ejecución con su SBOM original | Renovar la autorización si cambia la decisión o su fundamento |
+| Vigente sin bloqueos observados | Revisar incertidumbres, incluida UNKNOWN | Reverificar las cuatro pruebas, contexto, confianza y permiso expreso de reutilización según D1 |
+
+Solo se comparan los mismos objetivos Alpine y Node. La comparación usa
+clase, tipo, objetivo, vulnerabilidad, paquete y versión
+instalada. Las filas idénticas cuentan una vez. Los conflictos invalidan el
+intento. Los cambios desde o hacia UNKNOWN son reclasificaciones. Una bajada
+de severidad o una fila ausente no resuelven el incidente. La primera detección
+no fecha la publicación. Un recibo dañado marca `DISCONTINUOUS`. Los hallazgos
+graves posteriores verificables por separado siguen visibles para evaluación
+humana. Se omiten comparaciones a través del hueco y el bloqueo permanece
+aunque un análisis posterior salga limpio. Un error del escáner y un intento
+sin ejecutar carecen de resultado de política. Ninguno equivale a observar
+cero hallazgos.
+
+El [evaluador de prueba](../../../implementation/tests/unit/support/reassessment.mjs)
+comprueba un solo manifiesto Node/Alpine Linux AMD64, el digest de su configuración
+y la referencia exacta en ejecución. Excluye índices. El anclaje sintético fija
+sujeto, contexto, cobertura y hashes ordenados de recibos aparte de los informes.
+Un verificador autorizado necesitaría originales, reloj y revisiones autenticados,
+inventario de cargas y correspondencias entre imágenes. Quedan por definir
+fuentes de avisos, responsables, frecuencia, costes, contención, aprobación y
+retirada. La monitorización de producción sigue POST_RC1. Nunca borrar Pods
+automáticamente.
+
 <a id="delivery-authorization-v1"></a>
 ## Propuesta M2.6 · delivery-authorization/v1 · 16 de diciembre de 2026
 

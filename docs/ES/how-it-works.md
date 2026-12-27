@@ -38,6 +38,8 @@ salidas detalladas. [Arquitectura](../../implementation/docs/ES/architecture.md)
 [políticas](../../implementation/policies/README.md) siguen siendo las fuentes
 canónicas. Integridad del paquete no repite verificación criptográfica ni acepta resultados.
 
+Tras el despliegue, [prueba el ejemplo offline GP28](maintainers/attestation-selection-contract.md#gp28) para ver cómo cambia la revisión del mismo digest ante un aviso.
+
 ## Orden explícito del laboratorio
 
 `demo.sh` ejecuta preflight, infraestructura, build, manifiestos y **despliegue/HTTP

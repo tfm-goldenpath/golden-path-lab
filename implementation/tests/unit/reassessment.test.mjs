@@ -17,7 +17,7 @@ test('a later severe finding on the same inventory survives failed and clean att
   assert.equal(failed.operations, 'TRIAGE');
   append(x);
   const after = assess(x);
-  assert.equal(after.attempts.at(-1).delta.unseen, 1);
+  assert.ok(!('delta' in after.attempts.at(-1)));  // No comparison across a failed scan.
   assert.equal(after.unresolved, 1);
   assert.equal(after.redeploy, 'HOLD_RISK');
   assert.equal(after.trust, 'SYNTHETIC_ONLY');
@@ -84,7 +84,7 @@ test('a stale or substituted follow-up cannot erase an outstanding incident', ()
   bad.subject.image = 'registry.invalid/lab/other@' + bad.subject.image.split('@')[1];
   seal(x);
   const review = assess(x);
-  assert.deepEqual(review.causes, ['UNRESOLVED_SEVERE','ASSOCIATION']);
+  assert.deepEqual(review.causes, ['UNRESOLVED_SEVERE','ASSOCIATION','STALE_DB']);
   assert.equal(review.redeploy, 'HOLD_RISK');
   assert.equal(review.attempts.at(-1).observation, 'ERROR');
 });
@@ -157,5 +157,104 @@ test('replaying, omitting or injecting observations cannot substitute a clean hi
     append(x);
     change(x);
     assert.equal(assess(x).redeploy, 'HOLD_ERROR');
+  }
+});
+
+test('a corrupt middle receipt keeps the gap and still surfaces an independent CRITICAL', () => {
+  for (const later of ['CRITICAL','clean','foreign','unsealed','early','incomplete']) {
+    const x = trial();
+    const damaged = append(x);
+    const scan = append(x, {findings:later === 'clean' ? [] : [finding('CRITICAL')]});
+    damaged.report += ' ';
+    if (later === 'foreign') scan.subject.image = scan.subject.image.replace('lab','other');
+    if (later === 'early') scan.startedAt = '2026-01-01T08:59:00Z';
+    if (later === 'incomplete') {
+      const report = JSON.parse(scan.report);
+      report.Results.shift();
+      scan.report = JSON.stringify(report);
+    }
+    seal(x);
+    if (later === 'unsealed') scan.report += ' ';
+    const review = assess(x);
+    const critical = later === 'CRITICAL';
+    assert.equal(review.unresolved, critical ? 1 : 0, later);
+    assert.equal(review.operations, critical ? 'TRIAGE' : 'INVESTIGATE');
+    assert.equal(review.redeploy, critical ? 'HOLD_RISK' : 'HOLD_ERROR');
+    assert.equal(review.history, 'DISCONTINUOUS');
+    assert.equal(review.attempts[1].cause, 'ASSOCIATION');
+    assert.equal(review.attempts[2].observation,
+      critical ? 'SEVERE' : later === 'clean' ? 'NO_BLOCKER_OBSERVED' : 'ERROR');
+    assert.ok(!('delta' in review.attempts[2]));
+  }
+});
+
+test('unverified attempts cannot poison later validation or clear earlier incidents', () => {
+  const x = trial();
+  append(x, {findings:[finding('HIGH')]});
+  nextBasis(x);
+  const damaged = append(x);
+  damaged.basis.updatedAt = '2026-01-02T06:00:00Z';
+  seal(x);
+  append(x, {findings:[finding('CRITICAL','other')]});
+  append(x);
+  const review = assess(x);
+  assert.equal(review.unresolved, 2);
+  assert.equal(review.attempts[2].cause, 'DATABASE');
+  assert.equal(review.attempts[3].blocking, 1);
+  assert.equal(review.redeploy, 'HOLD_RISK');
+  assert.ok(review.attempts.slice(2).every(row => !('delta' in row)));
+});
+
+test('classify every severity transition without assigning UNKNOWN a rank', () => {
+  const x = trial();
+  for (const level of ['UNKNOWN','HIGH','LOW','MEDIUM','UNKNOWN','UNKNOWN']) {
+    append(x, {findings:[finding(level)]});
+  }
+  const review = assess(x);
+  const transitions = review.attempts.slice(1).map(row => Object.keys(row.delta).filter(k => row.delta[k]));
+  assert.deepEqual(transitions, [['added'],['reclassified'],['decreased'],['escalated'],['reclassified'],['repeated']]);
+  assert.equal(review.unresolved, 1);
+  assert.equal(review.redeploy, 'HOLD_RISK');
+});
+
+test('unexecuted scans and scanner errors cannot carry evaluation output', () => {
+  for (const failure of ['NOT_EXECUTED','SCANNER_ERROR']) {
+    for (const conflicting of [{exitCode:0,policySha256:'a'.repeat(64)}, {reportSha256:'a'.repeat(64)},
+      {stderr:''}, {policy:'[]'}, {report:'{}'}, {scannerExit:0}, {status:'PASS'}]) {
+      const x = trial();
+      Object.assign(append(x, {failure}), conflicting);
+      seal(x);
+      assert.deepEqual(assess(x).causes, ['CONFLICT']);
+    }
+  }
+});
+
+test('omitted and null vulnerability lists remain valid on covered targets', () => {
+  const x = trial();
+  append(x, {alter:r => {
+    delete r.Results[0].Vulnerabilities;
+    r.Results[1].Vulnerabilities = null;
+  }});
+  assert.equal(assess(x).attempts[1].observation, 'NO_BLOCKER_OBSERVED');
+});
+
+test('deletion, substitution or insertion cannot hide a shifted sealed incident or repair order', () => {
+  for (const edit of [
+    rows => rows.splice(1,1),
+    rows => rows.splice(1,0,{}),
+    rows => rows.splice(1,0,{...rows[2], report:'forged'}),
+    rows => rows.reverse(),
+    rows => rows.push(rows[2]),
+  ]) {
+    const x = trial();
+    append(x);
+    append(x, {findings:[finding('CRITICAL')]});
+    edit(x.evidence.attempts);
+    const review = assess(x);
+    assert.equal(review.history, 'DISCONTINUOUS');
+    assert.equal(review.redeploy, 'HOLD_RISK');
+    assert.equal(review.unresolved, 1);
+    assert.equal(review.attempts[2].observation, 'SEVERE');
+    assert.ok(!review.attempts[2].delta);
   }
 });

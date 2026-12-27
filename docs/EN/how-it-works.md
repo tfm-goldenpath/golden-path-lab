@@ -38,6 +38,8 @@ For the exact producer/consumer checks use [contracts](../../implementation/docs
 [policy sources](../../implementation/policies/README.md). Package integrity does
 not repeat cryptographic evidence verification or establish human acceptance.
 
+After rollout, [try the offline GP28 example](maintainers/attestation-selection-contract.md#gp28) to see how an advisory changes the review of the same digest.
+
 ## Laboratory ordering is explicit
 
 [demo.sh](../../implementation/scripts/demo.sh) runs preflight, infrastructure,
