@@ -26,7 +26,7 @@ function artifacts() {
   return {subject, evidence:{manifest,config,sbom,runtime,attempts:[]}};
 }
 
-export function trial(evaluate) {
+export function trial(evaluate, extraTarget) {
   const {subject,evidence} = artifacts();
   const updatedAt = '2026-01-01T08:00:00Z';
   const anchor = {decision:{kind:'SYNTHETIC_PRIOR_GRANT', authorizationId:sha('grant A'), deliveryId:sha('D1'),
@@ -34,6 +34,7 @@ export function trial(evaluate) {
     verifiedAt:'2026-01-01T10:00:00Z', advisoryAt:null, subsequent:[],
     targets:[['os-pkgs','alpine','alpine 3.23'],['lang-pkgs','node-pkg','Node.js']],
     required:{dbSha256:sha('synthetic DB 1'),updatedAt,policyRevision:1,securityRevision:1,effectiveAt:updatedAt}};
+  if (extraTarget) anchor.targets.push(extraTarget);
   const x = {anchor,evidence};
   append(x, {evaluate, start:'2026-01-01T08:59:00Z'});
   return x;
