@@ -137,7 +137,7 @@ describes an implicit Docker download. After start, `dependency-resolution` with
 `diagnostic.httpStatus=429` describes a Maven transfer. A fresh Surefire report
 can establish `assertion-failure` even if an assertion mentions 429. Treat
 `unknown` as inconclusive and keep strict checksums enabled.
-See [diagnostic limits, retry and rollback](maintainers/java-consumer-validation.md#container-diagnostics).
+See [diagnostic limits, retry and rollback](maintainers/java-consumer-validation.md#container-diagnostics). The [Resolver notice](maintainers/java-consumer-validation.md#maven-telemetry) covers only the engine CI service step.
 
 <a id="standalone-test-recovery"></a>
 

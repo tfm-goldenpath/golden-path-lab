@@ -124,7 +124,7 @@ describe una descarga implícita de Docker. Tras el arranque, `dependency-resolu
 con `diagnostic.httpStatus=429` describe una transferencia Maven. Un informe
 reciente de Surefire permite identificar `assertion-failure` aunque la aserción
 mencione 429. Considera `unknown` inconcluyente y conserva las sumas estrictas.
-Consulta [límites, reintentos y reversión](maintainers/java-consumer-validation.md#container-diagnostics).
+Consulta [límites, reintentos y reversión](maintainers/java-consumer-validation.md#container-diagnostics). El [aviso de Resolver](maintainers/java-consumer-validation.md#maven-telemetry) cubre solo el paso del servicio en la CI del motor.
 
 <a id="recuperacion-de-la-prueba-independiente"></a>
 

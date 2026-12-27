@@ -143,7 +143,7 @@ Replay the r33 conflict with fixtures. Distinguish missing pins from inaccessibl
 
 The [first scheduled scan after #151](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51953424707/job/160630196393) passed at `cde1d51ec0fc`. Five families current, no writer, 2,062 notices and 13 matches including 11 beyond the latest 100. Probes retired.
 
-The [Maven study](java-consumer-validation.md#maven-efficiency) found two terminal HTTP 429s in nine original pushes. Keep private repositories and the current limits. Actual request volume, bytes and resolution p95 remain unknown.
+[Stack #167](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/167) integrated the [Maven study](java-consumer-validation.md#maven-efficiency) as `0666b73ff4d0`, `a4f46f8af2e2` and `a60d9a457486`. Tree `8a73f0adeeca` matches #166. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52082879068/job/161043526118) passed 22 steps on attempt 1. Two of nine original pushes in the earlier window stopped on a visible 429. Keep the synthetic reuse estimate separate from ordinary service observations.
 
 #### Other independent maintenance
 
@@ -156,7 +156,7 @@ The [Maven study](java-consumer-validation.md#maven-efficiency) found two termin
 | Branch and deliverable | Inputs and acceptance | Owner decision |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · reuse terms and security policy | Review rights and dependencies, verify private reporting and supported versions with a named maintainer. | D5 before granting rights, publishing contacts or changing settings. |
-| `spike/maven-resolution-efficiency` · [loopback accounting and offline reuse](java-consumer-validation.md#maven-efficiency) | Keep the 18 cases, both graphs and identical verification coverage. Separate estimates from observed demand. | Joint review pending. Consider authorizing aggregate measurements on ordinary jobs before any proxy pilot. |
+| `feat/maven-resolution-telemetry` · [cold service observation](java-consumer-validation.md#maven-telemetry) | One existing Java invocation. Validate the listener against isolated transfers and preserve failed attempts and unknown HTTP dimensions. | Joint review pending. Keep private resolution. Review comparable ordinary observations before considering further instrumentation. |
 
 The following M2.6 recommendations and estimates are dated context.
 

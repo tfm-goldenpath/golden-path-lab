@@ -143,7 +143,7 @@ El [stack #151](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stac
 
 El [primer escaneo programado tras #151](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51953424707/job/160630196393) pasó en `cde1d51ec0fc`. Cinco familias al día, sin escritor, 2.062 avisos y 13 coincidencias, 11 de ellas fuera de los 100 más recientes. Se retiraron las sondas.
 
-El [estudio de Maven](java-consumer-validation.md#maven-efficiency) identificó dos paradas por HTTP 429 entre nueve primeros intentos de push. Mantener repositorios privados y límites actuales. Se desconocen las peticiones, los bytes y el p95 de resolución reales.
+El [stack #167](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/167) integró el [estudio de Maven](java-consumer-validation.md#maven-efficiency) como `0666b73ff4d0`, `a4f46f8af2e2` y `a60d9a457486`. El árbol `8a73f0adeeca` coincide con #166. La [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52082879068/job/161043526118) superó 22 pasos al primer intento. En la ventana anterior se detuvieron dos de nueve primeros intentos por un 429 visible. Separar la estimación sintética de reutilización de las observaciones ordinarias del servicio.
 
 #### Otro mantenimiento independiente
 
@@ -156,7 +156,7 @@ El [stack #163](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stac
 | Rama y entregable | Entradas y aceptación | Decisión del propietario |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · condiciones de uso y política de seguridad | Revisar derechos y dependencias, verificar recepción privada y versiones con soporte junto al mantenedor designado. | D5 antes de conceder derechos, publicar contactos o cambiar ajustes. |
-| `spike/maven-resolution-efficiency` · [medición local y reutilización sin red](java-consumer-validation.md#maven-efficiency) | Mantener los 18 casos, ambos grafos e idéntica cobertura de verificación. Separar las estimaciones de la demanda observada. | Revisión conjunta pendiente. Valorar autorizar mediciones agregadas en jobs ordinarios antes de cualquier piloto de proxy. |
+| `feat/maven-resolution-telemetry` · [observación del servicio en frío](java-consumer-validation.md#maven-telemetry) | Una invocación Java existente. Contrastar el observador con transferencias aisladas y conservar intentos fallidos y dimensiones HTTP desconocidas. | Revisión conjunta pendiente. Mantener la resolución privada. Revisar observaciones ordinarias comparables antes de ampliar la instrumentación. |
 
 Las recomendaciones y estimaciones de M2.6 que siguen corresponden a su fecha.
 

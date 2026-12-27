@@ -179,17 +179,13 @@ cada variante. El modelo no añade reintentos. Un 429, un cuerpo parcial o
 una suma ausente o errónea dejan el coste visible y producen `saved=null`.
 Una cobertura distinta o una verificación fallida también invalidan el ahorro.
 
-### Decisión pendiente
+### Decisión del estudio inicial
 
-Mantener la configuración. El único paso siguiente propuesto, sujeto a
-autorización del propietario, es medir en conjunto los jobs Java ordinarios
-en frío. Contar transferencias, reintentos, estados y bytes de cuerpos por
-tipo dentro del transporte de confianza. Delimitar la resolución con reloj
-monotónico. Conservar el identificador de cada intento e indicar
-si la muestra está completa. Excluir rutas, URL, cabeceras y texto remoto. Se desconocen las solicitudes y bytes reales
-por job, el p95 de resolución y el ahorro económico. Comparar solo jobs
-completos equivalentes e informar aparte de los fallos. Antes de publicar
-un percentil, indicar población, tamaño de muestra y método.
+El [stack #167](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/167)
+mantuvo la resolución privada y propuso medir los jobs ordinarios.
+El [aviso de Resolver](#maven-telemetry) cubre ahora las transferencias lógicas.
+Compara solo muestras completas equivalentes e informa aparte de los fallos.
+Antes de publicar un percentil, indica población, tamaño de muestra y método.
 
 Valorar un piloto aislado con autorización independiente solo si los costes
 medidos o incidentes recurrentes justifican operación, almacenamiento y
@@ -199,6 +195,130 @@ Si empeoran la integridad, el aislamiento o los costes, retirar el acceso y
 volver a la resolución privada en frío. Este estudio mantiene la configuración
 del producto. Para retirarlo, revertir conjuntamente las pruebas y documentación
 del estudio y repetir la suite de transporte original.
+
+<a id="maven-telemetry"></a>
+## Cómo leer el aviso de Resolver del servicio Java
+
+**Alcance.** En `ci.yml` de este repositorio, abre el paso **Run bounded
+Java service tests** del job `tests`. La prueba positiva ejecuta un único
+`mvn verify` con repositorio privado vacío. Solo ese paso activa
+`GP_RESOLVER_TELEMETRY=1`. Quedan fuera calidad, pruebas negativas,
+migración, loopback, construcción de imágenes, admisión experimental,
+entregas y otros consumidores. Sus solicitudes quedan fuera del recuento.
+
+### Cómo comprobar un intento
+
+Abre el enlace al job y busca **Maven Resolver telemetry** entre las
+anotaciones del control. Basta con la anotación, sin descargar artefactos.
+Exige un único aviso `maven-resolution-telemetry/v1` que coincida en
+`ciRunId`, `ciRunAttempt`, `event`, `job=tests`, `profile=java-service-cold`,
+`head` y `revision`. El host aporta estos datos. Un push ejecuta el head.
+Una PR ejecuta el commit de integración y registra aparte el head propuesto.
+Por ejemplo, en la PR #169 de la tabla, `head` empieza por `ba58f7e51adc` y
+`revision` por `46b5a36149de`. Contrasta los SHA completos y el intento
+con GitHub.
+
+Consulta el resultado del paso para distinguir omisión y cancelación, incluso
+antes de poder publicar. Excluye avisos ausentes, duplicados o con identidad
+incorrecta. `UNAVAILABLE` indica que falta una muestra utilizable, por ejemplo
+antes de Maven o si falla la compilación del observador. `ERROR` indica datos
+inválidos o ejecución sin confirmar. `CANCELLED` comunica una interrupción
+observada. `PARTIAL` conserva aparte las transferencias de una invocación
+fallida. Guarda el [primer fallo](#container-diagnostics) y la identidad de
+cada reintento.
+
+**Regla de inclusión.** Exige `COMPLETE`, éxito del paso Java y retirada
+confirmada del grupo de procesos de Make y del directorio exterior de informes
+en el mismo job e intento. El aviso precede a estas comprobaciones finales.
+Verifica el [wrapper](../../../implementation/tests/unit/test_java_consumer.py)
+de la revisión ejecutada y su código de salida. `run_real_command` controla
+el grupo y `real_service` solo devuelve éxito tras la retirada y limpieza
+del directorio. En ese caso imprime
+`Java service test reports retired after producer cleanup.` Si alguna
+comprobación falla o no se puede verificar, excluye la muestra incluso
+con `COMPLETE` y registra aparte el fallo o el dato ausente.
+
+### Qué significan los contadores
+
+La [CLI de Maven](https://github.com/apache/maven/blob/maven-3.10.0/maven-embedder/src/main/java/org/apache/maven/cli/MavenCli.java#L1015)
+envía la solicitud de ejecución a una extensión del núcleo que conserva
+el observador de transferencias original. El objeto `transfers` usa
+`maven-resolver-transfers/v1`.
+
+| Señal | Campos y límites |
+| --- | --- |
+| Eventos GET de Resolver | `initiated` cuenta transferencias lógicas y `failed` las que terminan con error. `peak` es el máximo de transferencias activas simultáneas. `starts` cuenta inicios de cuerpo y `restarts` los inicios adicionales de una misma transferencia. `corruptions` cuenta avisos de corrupción. |
+| Longitud de cada bloque de progreso | `progressBytes` suma los incrementos en bytes, incluidas relecturas y prefijos recibidos. `failedBytes` es el subconjunto de `progressBytes` de las transferencias fallidas. Evita sumarlo de nuevo. `byKind` usa los tipos POM, JAR, metadatos u otros. |
+| Reloj monotónico | `windowNs` abarca desde el primer inicio lógico hasta el último evento terminal. Esta ventana de extremo a extremo cuenta una vez los solapamientos e incluye huecos, esperas, plugins y pruebas intermedias. Quedan fuera el arranque y el trabajo ajeno a la ventana. La duración total de Maven es otra medida. Sin GET, la ventana es nula. Un cero observado es válido. |
+| Excepción HTTP tipada al fallar | `terminalHttp` cuenta solo 429, 5xx u otros 4xx cuya causa directa sea `HttpTransporterException`. Un 404 puede perder su código al traducirse. Los 429 y 5xx recuperados pueden quedar ocultos. Un cero en este campo es compatible con errores HTTP. |
+| Fuera del observador | `http.reason=resolver-events-only`. Permanecen nulos peticiones físicas, reintentos, respuestas, fallos sin respuesta y bytes de cuerpos HTTP. El [conector](https://github.com/apache/maven-resolver/blob/maven-resolver-2.0.24/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/BasicRepositoryConnector.java#L536) obtiene las sumas por separado, de modo que `byKind.checksum` es nulo. |
+
+El [conector fijado](https://github.com/apache/maven-resolver/blob/maven-resolver-2.0.24/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/BasicRepositoryConnector.java#L551-L569)
+admite como máximo una relectura si la discrepancia de suma lo permite.
+La [política estricta](https://github.com/apache/maven-resolver/blob/maven-resolver-2.0.24/maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/FailChecksumPolicy.java#L33-L36)
+rechaza la discrepancia final antes de un segundo evento de corrupción.
+En cada tipo, `restarts` queda limitado por `starts - restarts`. El número
+total de corrupciones queda limitado por las primeras lecturas. Estos límites
+no determinan los reintentos HTTP.
+
+### Primeras observaciones
+
+Servicio en frío sobre el árbol `46fa3fe45e23`. Ventanas redondeadas al milisegundo.
+
+| Evento · intento · job | Revisión | Aviso | GET lógicos | Fallidos | Progreso B | Pico | Ventana ms |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [push · 1 · 161048757591](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52084509743/job/161048757591) | `ba58f7e51adc` | PARTIAL | 1 | 1 | 0 | 1 | 6049 |
+| [PR · 1 · 161048770370](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52084513630/job/161048770370) | `46b5a36149de` | COMPLETE | 190 | 0 | 22572364 | 2 | 5781 |
+| [push · 2 · 161067284820](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52084509743/job/161067284820) | `ba58f7e51adc` | COMPLETE | 190 | 0 | 22572364 | 2 | 6019 |
+
+El primer push se detuvo en un POM con `terminalHttp.429=1`, `starts=0`,
+`progressBytes=0` y `http.bodyBytes=null`. El cero se refiere solo al
+progreso observado. Se excluye este intento parcial. La PR y el único reintento del push
+superaron el paso Java con las [comprobaciones de retirada exterior](https://github.com/tfm-goldenpath/golden-path-lab/blob/ba58f7e51adc01b8f8e81896576f982007bf057e/implementation/tests/unit/test_java_consumer.py#L2188-L2246)
+y la limpieza final del job. El contrato de salida del wrapper y los resultados
+de los pasos confirman la retirada. En cada caso, 131 transferencias POM
+(1.863.788 B) y 59 JAR (20.708.576 B) explican todo el progreso. Se observaron
+cero transferencias de metadatos u otros tipos, cero reinicios de cuerpo y
+cero estados HTTP terminales en ambos. El reintento se cuenta aparte de los
+primeros intentos. Se hizo tras el éxito de la PR sobre el mismo árbol,
+con la cola vacía.
+
+Esta pequeña muestra sobre un mismo árbol resulta insuficiente para establecer p95,
+rentabilidad, origen de cuota o tasa de errores HTTP. El [estudio anterior](#maven-efficiency)
+cubre otra población. Completar la medición HTTP requeriría autorizar un
+observador dentro del transporte que contara cada intercambio, reintentos,
+sumas y lecturas reales dentro de TLS sin exponer identificadores ni texto remoto.
+
+### Reproducción y retirada
+
+Desde la raíz del motor ejecuta
+`python3 -B -I -S implementation/tests/unit/test_java_consumer.py ResolverTelemetry ResolverCI RealServiceLifecycleTests`.
+Con las herramientas fijadas ya instaladas como se indica arriba, ejecuta
+`python3 -B -I -S implementation/tests/integration/maven-resolution.py --meter`
+sobre loopback. CI usa la copia existente del builder. En ambos grafos se
+contrastan 26 GET lógicos y 3.272 B con 52 GET en el servidor y 4.312 B
+incluidos 1.040 B de sumas. Al fallar la suma, un único GET lógico inició el cuerpo
+dos veces y acumuló 304 B fallidos. Un 429 recuperado quedó oculto para
+el observador. Tres respuestas 429 persistentes produjeron un 429 terminal.
+
+Cada invocación instrumentada añade una compilación local del observador
+con las bibliotecas de Maven en el tmpfs existente. La compilación tiene
+un límite de 25 s dentro del plazo original de 900 s. Mantiene hasta 128 transferencias activas y acepta hasta un millón
+de eventos GET. El host admite hasta 65.536 inicios lógicos, 65.536 inicios
+de cuerpo y 16 GiB de progreso. Tras retirar el contenedor, comprueba un único
+bloque de 276 B en el inodo original. Un vínculo exclusivo de la invocación
+detecta mezclas. El aviso admite 3.072 caracteres ASCII. El tiempo añadido
+queda sin medir. Se excluyen logs y texto del consumidor. El código
+que comparte JVM o UID sigue dentro del perímetro de confianza. El diagnóstico
+carece de valor como evidencia autenticada. Se conserva la retirada y recuperación normal
+del espacio privado. Para desactivar el adaptador, quita las dos variables del
+paso. Para retirar el estudio, revierte juntas las tres capas y repite la
+suite de transporte anterior.
+
+**Recomendación.** Mantener la resolución privada en frío. Si el propietario
+lo aprueba, revisar observaciones comparables de futuros jobs ordinarios antes
+de decidir si se justifica ampliar la medición. Quedan sin autorizar ejecuciones
+adicionales y pilotos.
 
 ## Nuevas entregas y custodia persistente — 10 de noviembre de 2026
 

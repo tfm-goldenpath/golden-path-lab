@@ -132,9 +132,9 @@ class ResolverTelemetry(unittest.TestCase):
         self.key = self.path.read_bytes()
 
     def frame(self, *, window=1000, peak=1, corrupt=0, status=(0, 0, 0),
-              pom=(1, 0, 1, 0, 7, 0), key=None):
+              pom=(1, 0, 1, 0, 7, 0), jar=(0,)*6, key=None):
         import hmac
-        data = self.t.FRAME.pack(b'GPM1', window, peak, corrupt, *status, *pom, *([0]*18))
+        data = self.t.FRAME.pack(b'GPM1', window, peak, corrupt, *status, *pom, *jar, *([0]*12))
         return data + hmac.digest(key or self.key, data, 'sha256')
 
     def test_explicit_failure_and_recovered_bytes_are_distinct_from_http(self):
@@ -175,6 +175,18 @@ class ResolverTelemetry(unittest.TestCase):
                     self.frame(pom=(1, 0, 2, 1, 3, 0)), self.frame(pom=(1, 0, 1, 0, 1 << 60, 0))):
             with self.assertRaises(ValueError):
                 self.t.decode(bad, self.key)
+
+    def test_strict_connector_allows_one_checksum_reread_per_started_transfer(self):
+        for row in ((1, 0, 2, 1, 7, 0), (1, 1, 2, 1, 7, 7), (1, 1, 1, 0, 7, 7)):
+            sample = self.t.decode(self.frame(corrupt=1, pom=row), self.key)
+            self.assertEqual(sample['restarts'], row[3])
+        for pom, jar in (
+                ((1, 0, 3, 2, 7, 0), (0,)*6),  # Two rereads on one transfer.
+                ((1, 1, 2, 1, 7, 7), (0,)*6),  # A second corruption on that transfer.
+                ((1, 0, 3, 2, 7, 0), (1, 0, 1, 0, 1, 0)),  # Another kind cannot lend capacity.
+                ((1, 1, 2, 1, 7, 7), (1, 0, 1, 0, 1, 0))):
+            with self.subTest(pom=pom, jar=jar), self.assertRaises(ValueError):
+                self.t.decode(self.frame(corrupt=2, pom=pom, jar=jar), self.key)
 
     def test_replacement_deletion_and_links_are_never_adopted(self):
         self.path.write_bytes(self.frame())
@@ -2230,7 +2242,9 @@ def real_service(output):
         for sig in handlers:
             signal.signal(sig, signal.SIG_IGN)
         try:
-            if producer and not producer.get('retired'):
+            # A returned Make command must explicitly confirm group retirement.
+            # Only a pre-launch exception can leave no producer to retire.
+            if (primary is None or producer) and producer.get('retired') is not True:
                 raise ValueError('Java client retirement remains unconfirmed')
             retire_real_output(output, identity, descriptor, output)
             print('Java service test reports retired after producer cleanup.')
@@ -2341,11 +2355,43 @@ class RealServiceLifecycleTests(unittest.TestCase):
         self.assertEqual(notice['processExitCode'], 7)
         self.assertEqual(notice['fixture'], 'retired')
 
+    def test_complete_notice_precedes_outer_retirement_and_cannot_override_failure(self):
+        import hmac
+        t = ResolverCI.t
+        for retired, status in ((None, 0), (False, 0), (True, 0), (True, 2)):
+            with self.subTest(retired=retired, status=status):
+                output = self.parent / f'java-{retired}-{status}'
+                def run(argv, observation):
+                    meter = t.Meter(ResolverCI.env)
+                    meter.prepare(output)
+                    slot = output / t.NAME
+                    frame = t.FRAME.pack(b'GPM1', 42, 1, 0, 0, 0, 0, 1, 0, 1, 0, 7, 0, *([0]*18))
+                    slot.write_bytes(frame + hmac.digest(slot.read_bytes(), frame, 'sha256'))
+                    meter.capture(True)
+                    meter.publish(dict(category='success', cleanup='complete', collection='complete',
+                                       temporaries='retired', processExitCode=0, commandExitCode=0))
+                    if retired is not None:
+                        observation['retired'] = retired
+                    return subprocess.CompletedProcess(argv, status)
+                failure = RuntimeError('pending recovery') if retired else None
+                with patch(__name__+'.run_real_command', side_effect=run), \
+                     patch.object(J, 'cleanup_work', side_effect=failure) as cleanup, \
+                     contextlib.redirect_stdout(io.StringIO()) as console:
+                    self.assertEqual(real_service(output), status or 1)
+                notice, error = console.getvalue().splitlines()
+                self.assertEqual(json.loads(notice.split('::')[-1])['status'], 'COMPLETE')
+                self.assertTrue(error.startswith('::error title=Java test cleanup::'))
+                self.assertEqual(cleanup.called, bool(retired))
+                self.assertTrue(output.exists())
+
     def test_cleanup_failure_preserves_primary_code_and_recovery(self):
         for status in (0, 2):
             with self.subTest(status=status):
                 output = self.parent/('java-'+str(status))
-                with patch(__name__+'.run_real_command', return_value=subprocess.CompletedProcess([], status)), \
+                def run(argv, observation):
+                    observation['retired'] = True
+                    return subprocess.CompletedProcess(argv, status)
+                with patch(__name__+'.run_real_command', side_effect=run), \
                      patch.object(J, 'cleanup_work', side_effect=RuntimeError('synthetic pending recovery')):
                     self.assertEqual(real_service(output), status or 1)
                 self.assertTrue(output.exists())

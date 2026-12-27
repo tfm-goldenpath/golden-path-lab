@@ -38,7 +38,7 @@ public final class ResolverMeter extends AbstractTransferListener implements Eve
     private static final class Active {
         final Counts group;
         long bytes;
-        boolean started, corrupt;
+        boolean started, corrupt, reread;
 
         Active(Counts group) {
             this.group = group;
@@ -125,8 +125,11 @@ public final class ResolverMeter extends AbstractTransferListener implements Eve
             Counts counts = row.group;
             switch (event.getType()) {
                 case STARTED -> {
-                    if (row.started && !row.corrupt) invalid = true;
-                    if (row.started) counts.restarts++;
+                    if (row.started) {
+                        if (!row.corrupt || row.reread) invalid = true;
+                        row.reread = true;
+                        counts.restarts++;
+                    }
                     counts.starts++;
                     row.started = true;
                     row.corrupt = false;
@@ -139,7 +142,9 @@ public final class ResolverMeter extends AbstractTransferListener implements Eve
                     row.bytes += bytes;
                 }
                 case CORRUPTED -> {
-                    if (!row.started || row.corrupt) invalid = true;
+                    // Strict BasicRepositoryConnector 2.0.24 signals only the
+                    // retryable first mismatch. HTTP retries are below this layer.
+                    if (!row.started || row.corrupt || row.reread) invalid = true;
                     corruptions++;
                     row.corrupt = true;
                 }
