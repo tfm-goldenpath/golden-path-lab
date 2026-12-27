@@ -117,6 +117,171 @@ class MavenLoopback(unittest.TestCase):
             self.assertEqual(site.active, 0)
 
 
+class MavenTraffic(unittest.TestCase):
+    """Only fixed loopback fixtures, never an upstream repository."""
+    m = MavenLoopback.transport
+
+    def request(self, site, path, sends=None, broken_headers=False):
+        from unittest.mock import Mock
+        handler = Mock(server=site, path=path)
+        handler.connection.send.side_effect = sends or (lambda data: len(data))
+        if broken_headers:
+            handler.end_headers.side_effect = BrokenPipeError('PRIVATE')
+        self.m.Handler.do_GET(handler)
+        return handler
+
+    def test_partial_writes_are_charged_without_publishing_a_success(self):
+        with self.m.Site('immediate', self.m.FILES, (), None) as site:
+            self.request(site, self.m.PARENT, [2, 5, BrokenPipeError('PRIVATE')])
+            summary = self.m.traffic(site)
+            self.assertEqual(summary['bodyBytes'], 7)
+            self.assertEqual(summary['partialBytes'], 7)
+            self.assertEqual(summary['matchedBytes'], 0)
+            self.assertEqual(summary['status'], {200: 1})
+            self.assertIsNone(summary['windowMs'])
+            self.assertTrue(site.failed)
+            self.assertNotIn('PRIVATE', json.dumps(summary))
+
+    def test_header_failure_and_no_http_are_not_zero_duration_samples(self):
+        with self.m.Site('tls', self.m.FILES, (), None) as site:
+            empty = self.m.traffic(site)
+            self.assertIsNone(empty['windowMs'])
+            self.assertEqual(empty['unanswered'], 0)
+            self.request(site, self.m.PARENT, broken_headers=True)
+            result = self.m.traffic(site)
+            self.assertEqual(result['unanswered'], 1)
+            self.assertEqual(result['status'], {})
+            self.assertTrue(site.failed)
+        with self.m.Site('timeout', self.m.FILES, (), None) as site, patch('time.sleep'):
+            self.request(site, self.m.PARENT)
+            self.assertEqual(self.m.traffic(site)['unanswered'], 1)
+            self.assertIsNone(self.m.traffic(site)['windowMs'])
+            self.assertFalse(site.failed)
+
+    def test_errors_and_bad_checksums_do_not_become_valid_bytes(self):
+        with self.m.Site('mismatch', self.m.FILES, (429,), None) as site:
+            for path in (self.m.PARENT, self.m.PARENT, self.m.PARENT + '.sha1'):
+                self.request(site, path)
+            observed = self.m.traffic(site)
+            self.assertEqual(observed['status'], {429: 1, 200: 2})
+            size = len(self.m.FILES[self.m.PARENT])
+            self.assertEqual(observed['matchedBytes'], size)
+            self.assertEqual(observed['bodyBytes'], size + 40)
+            self.assertEqual(observed['byKind']['checksum']['matchedBytes'], 0)
+            self.assertEqual(observed['byKind']['pom']['requests'], 2)
+            self.assertNotIn('/lab/', json.dumps(observed))
+
+    def test_real_loopback_writes_cover_original_and_checksum(self):
+        import http.client
+        with self.m.Site('immediate', self.m.FILES, (), None) as site:
+            worker = site.start(None)
+            received = 0
+            for path in (self.m.PARENT, self.m.PARENT + '.sha1'):
+                connection = http.client.HTTPConnection('127.0.0.1', site.server_port, timeout=3)
+                with contextlib.closing(connection):
+                    connection.request('GET', path)
+                    response = connection.getresponse()
+                    received += len(response.read())
+        self.assertFalse(worker.is_alive())
+        measured = self.m.traffic(site)
+        self.assertEqual(measured['status'], {200: 2})
+        self.assertEqual(measured['bodyBytes'], received)
+        self.assertEqual(measured['matchedBytes'], received)
+        self.assertIsNotNone(measured['windowMs'])
+
+    def test_incomplete_measurement_fails_closed(self):
+        with self.m.Site('immediate', self.m.FILES, (), None) as site:
+            site.requests.append((self.m.PARENT, 0))
+            with self.assertRaises(SystemExit):
+                self.m.traffic(site)
+
+    def test_graph_coverage_and_no_credit_for_error_payloads(self):
+        _, files = self.m.graph()
+        with self.m.Site('plain', files, (), None) as site:
+            for path in files:
+                self.request(site, path)
+                self.request(site, path + '.sha1')
+            metrics = self.m.traffic(site)
+            self.assertEqual(metrics['bodyBytes'], sum(map(len, files.values())) + 26 * 40)
+            self.assertEqual(metrics['bodyBytes'], metrics['matchedBytes'])
+            self.assertEqual({k: v['requests'] for k, v in metrics['byKind'].items()},
+                             dict(pom=9, metadata=8, jar=9, checksum=26))
+        from unittest.mock import Mock
+        with self.m.Site('plain', {}, (), None) as site:
+            site.requests.append((self.m.PARENT, 0))
+            handler = Mock(server=site, path=self.m.PARENT)
+            handler.connection.send.side_effect = [3, 4]
+            self.m.respond(handler, 1, 503, b'PRIVATE')
+            metrics = self.m.traffic(site)
+            self.assertEqual((metrics['bodyBytes'], metrics['matchedBytes']), (7, 0))
+            self.assertNotIn('PRIVATE', json.dumps(metrics))
+
+    def test_job_totals_reject_dropped_or_duplicate_cases(self):
+        with self.m.Site('plain', self.m.FILES, (), None) as site:
+            self.request(site, self.m.PARENT)
+            row = self.m.traffic(site)
+        cases = [dict(case=name, requests=1, repeated=0, statusRetries=0, traffic=row)
+                 for name in self.m.SUITE]
+        total = self.m.job_totals(cases)
+        self.assertEqual(total['requests'], 20)
+        self.assertEqual(total['bodyBytes'], 20 * len(self.m.FILES[self.m.PARENT]))
+        for bad in (cases[:-1], cases[:-1] + cases[:1], cases + cases[:1]):
+            with self.assertRaises(SystemExit):
+                self.m.job_totals(bad)
+
+        for changes in (dict(matchedBytes=total['bodyBytes'] + 1), dict(partialBytes=-1),
+                        dict(partialBytes=1), dict(bodyBytes=None)):
+            with self.subTest(changes=changes), self.assertRaises(SystemExit):
+                self.m.job_totals([dict(cases[0], traffic={**row, **changes}), *cases[1:]])
+
+    def test_transport_status_retries_are_not_checksum_rereads(self):
+        import time
+
+        def validate(_root, site, _deadline):
+            for _ in range(2):
+                self.request(site, self.m.PARENT)
+                self.request(site, self.m.PARENT + '.sha1')
+            return {'failureKind': 'checksum-mismatch', 'resolutionScope': 'parent-pom'}, 123
+
+        with patch.object(self.m, 'validate', validate):
+            result = self.m.probe(time.monotonic() + 5, 'mismatch', expected='checksum-mismatch')
+        self.assertEqual([result[k] for k in ('requests', 'repeated', 'statusRetries', 'durationMs')],
+                         [4, 2, 0, 123])
+        self.assertEqual(result['traffic']['byKind']['checksum']['bodyBytes'], 80)
+
+    def test_capped_server_and_failed_transfer_cannot_pass(self):
+        import time
+        with self.m.Site('plain', self.m.FILES, (), None) as site:
+            for _ in range(65):
+                self.request(site, self.m.PARENT)
+            self.assertEqual(len(site.requests), 64)
+            self.assertTrue(site.failed)
+
+        def validate(_root, site, _deadline):
+            self.request(site, self.m.PARENT, [5, BrokenPipeError('PRIVATE')])
+            return {}, 10
+
+        with patch.object(self.m, 'validate', validate), contextlib.redirect_stderr(io.StringIO()) as log:
+            with self.assertRaisesRegex(SystemExit, 'incomplete response'):
+                self.m.probe(time.monotonic() + 5, 'immediate')
+        self.assertIn('"partialBytes":5', log.getvalue())
+        self.assertNotIn('PRIVATE', log.getvalue())
+
+    def test_interruption_after_start_retires_listener_and_private_directory(self):
+        import time
+        saved = {}
+        original = self.m.Site.start
+
+        def interrupt(site, root):
+            saved.update(worker=original(site, root), root=root)
+            raise InterruptedError()
+
+        with patch.object(self.m.Site, 'start', interrupt), self.assertRaises(InterruptedError):
+            self.m.probe(time.monotonic() + 5, 'immediate')
+        self.assertFalse(saved['worker'].is_alive())
+        self.assertFalse(saved['root'].exists())
+
+
 class Reports(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='synthetic java reports ')
