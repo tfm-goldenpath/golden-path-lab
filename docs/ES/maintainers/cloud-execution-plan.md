@@ -145,6 +145,8 @@ El [primer escaneo programado tras #151](https://github.com/tfm-goldenpath/golde
 
 El [stack #167](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/167) integró el [estudio de Maven](java-consumer-validation.md#maven-efficiency) como `0666b73ff4d0`, `a4f46f8af2e2` y `a60d9a457486`. El árbol `8a73f0adeeca` coincide con #166. La [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52082879068/job/161043526118) superó 22 pasos al primer intento. En la ventana anterior se detuvieron dos de nueve primeros intentos por un 429 visible. Separar la estimación sintética de reutilización de las observaciones ordinarias del servicio.
 
+El [stack #171](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/171) integró #168–170 como `522cff27e19f`, `c3b98ff461ba` y `8ff6324e8ee7dd0fcaa8089c509fc05375a3e2a2`. El árbol `7e812ede62fb` coincide con #170. La [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52098752096/job/161094460122) superó los 22 pasos al primer intento, sin artefactos. La [observación de Maven](java-consumer-validation.md#maven-telemetry) sigue siendo pasiva.
+
 #### Otro mantenimiento independiente
 
 [Stack #155](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/155) integró el [diagnóstico de contenedores Java](java-consumer-validation.md#container-diagnostics). Las revisiones de #152, #153 y #154 fueron `b2edbbbe110b`, `9b3eeedebc6f`, `f3dddc457536`. Se integraron como `d0815cfc7732`, `ba3d584e1fdd`, `cde1d51ec0fc`. El árbol `4fbce2261013` coincidió con #154 y superó la [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51948314024) al primer intento.
@@ -156,7 +158,7 @@ El [stack #163](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stac
 | Rama y entregable | Entradas y aceptación | Decisión del propietario |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · condiciones de uso y política de seguridad | Revisar derechos y dependencias, verificar recepción privada y versiones con soporte junto al mantenedor designado. | D5 antes de conceder derechos, publicar contactos o cambiar ajustes. |
-| `feat/maven-resolution-telemetry` · [observación del servicio en frío](java-consumer-validation.md#maven-telemetry) | Una invocación Java existente. Contrastar el observador con transferencias aisladas y conservar intentos fallidos y dimensiones HTTP desconocidas. | Revisión conjunta pendiente. Mantener la resolución privada. Revisar observaciones ordinarias comparables antes de ampliar la instrumentación. |
+| `spike/deployed-image-reassessment` · [ensayo offline GP28](attestation-selection-contract.md#gp28) | Investigación independiente previa a RC1 de hallazgos posteriores y vigencia en GP26. Un digest sintético, sin control real ni permiso de reutilización. | Revisión conjunta pendiente. Decidir si ambos límites propuestos de 24 horas y los motivos de invalidación anticipada son adecuados para D2. Monitorización de producción POST_RC1. |
 
 Las recomendaciones y estimaciones de M2.6 que siguen corresponden a su fecha.
 

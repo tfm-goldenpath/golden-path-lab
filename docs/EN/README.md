@@ -15,6 +15,7 @@ Maintainers can follow the [module contract](../../implementation/docs/EN/archit
 the proposed version boundary and continuation from a new task.
 [Propose a use case](use-case-intake.md) or consult the proposed
 [attestation-selection ADR](maintainers/attestation-selection-contract.md).
+[Reassess a running image offline](maintainers/attestation-selection-contract.md#gp28) with a synthetic advisory.
 
 Detailed [architecture](../../implementation/docs/EN/architecture.md),
 [delivery contracts](../../implementation/docs/EN/delivery-contracts.md) and

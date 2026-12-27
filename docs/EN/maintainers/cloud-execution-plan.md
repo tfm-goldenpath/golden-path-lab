@@ -145,6 +145,8 @@ The [first scheduled scan after #151](https://github.com/tfm-goldenpath/golden-p
 
 [Stack #167](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/167) integrated the [Maven study](java-consumer-validation.md#maven-efficiency) as `0666b73ff4d0`, `a4f46f8af2e2` and `a60d9a457486`. Tree `8a73f0adeeca` matches #166. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52082879068/job/161043526118) passed 22 steps on attempt 1. Two of nine original pushes in the earlier window stopped on a visible 429. Keep the synthetic reuse estimate separate from ordinary service observations.
 
+[Stack #171](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/171) integrated #168–170 as `522cff27e19f`, `c3b98ff461ba` and `8ff6324e8ee7dd0fcaa8089c509fc05375a3e2a2`. Tree `7e812ede62fb` matches #170. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52098752096/job/161094460122) passed all 22 steps on attempt 1 with zero artifacts. [Maven observations](java-consumer-validation.md#maven-telemetry) remain passive.
+
 #### Other independent maintenance
 
 [Stack #155](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/155) integrated the [Java container diagnostics](java-consumer-validation.md#container-diagnostics). The reviewed heads of #152, #153 and #154 were `b2edbbbe110b`, `9b3eeedebc6f`, `f3dddc457536`. Their merges were `d0815cfc7732`, `ba3d584e1fdd`, `cde1d51ec0fc`. Tree `4fbce2261013` matched #154 and passed [main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51948314024) on attempt 1.
@@ -156,7 +158,7 @@ The [first scheduled scan after #151](https://github.com/tfm-goldenpath/golden-p
 | Branch and deliverable | Inputs and acceptance | Owner decision |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · reuse terms and security policy | Review rights and dependencies, verify private reporting and supported versions with a named maintainer. | D5 before granting rights, publishing contacts or changing settings. |
-| `feat/maven-resolution-telemetry` · [cold service observation](java-consumer-validation.md#maven-telemetry) | One existing Java invocation. Validate the listener against isolated transfers and preserve failed attempts and unknown HTTP dimensions. | Joint review pending. Keep private resolution. Review comparable ordinary observations before considering further instrumentation. |
+| `spike/deployed-image-reassessment` · [offline GP28 exercise](attestation-selection-contract.md#gp28) | Independent pre-RC1 research on late findings and the freshness part of GP26. One synthetic digest, no live control or reuse grant. | Joint review pending. Decide whether both proposed 24-hour limits and early invalidation triggers fit D2. Production monitoring stays POST_RC1. |
 
 The following M2.6 recommendations and estimates are dated context.
 
