@@ -1,5 +1,6 @@
 """Loopback-only Maven transport probes. No build or code from a consumer."""
 import collections
+import functools
 import hashlib
 import http.server
 import json
@@ -7,6 +8,7 @@ import os
 from pathlib import Path
 import re
 import runpy
+import shutil
 import signal
 import ssl
 import subprocess
@@ -17,6 +19,7 @@ import time
 from email.utils import formatdate
 
 RUNNER = runpy.run_path(str(Path(__file__).resolve().parents[3] / 'src/java-tests.py'))
+METER = runpy.run_path(str(Path(__file__).with_name('maven-telemetry.py')))
 CAPS = {'-Daether.connector.basic.downstreamThreads=2', '-Daether.dependencyCollector.bf.threads=2'}
 PARENT = '/lab/parent/1/parent-1.pom'
 MODEL = '<project><modelVersion>4.0.0</modelVersion>'
@@ -319,6 +322,8 @@ def validate(root, site, deadline):
         # HttpClient 4.5.14 logs only positive delays immediately before sleeping.
         env['MAVEN_OPTS'] += ' -Dorg.slf4j.simpleLogger.log.org.apache.http.impl.execchain.ServiceUnavailableRetryExec=trace'
     args = ['mvn', '-gs', 'empty.xml', '-s', 'settings.xml']
+    if getattr(site, 'classes', None):
+        args.append('-Dmaven.ext.class.path=' + site.classes)
     for arg in RUNNER['MAVEN_ARGS']:
         if site.name == 'graph-original' and arg in CAPS:
             continue
@@ -364,14 +369,37 @@ def check_waits(name, delays, waits, sleeps):
             raise SystemExit('Maven loopback INCONCLUSIVE: ' + name + ' zero delay indistinguishable from backoff')
 
 
-def probe(deadline, name, errors=(), *, after=None, waits=(), expected=None):
+def check_meter(name, sample, metrics, expected_count):
+    """Independent server writes include sidecars. Resolver progress does not."""
+    require(sample is not None, name + ' missing meter')
+    require(sample['initiated'] == expected_count and sample['windowNs'] is not None, name + ' coverage')
+    for kind in METER['KINDS']:
+        observed = metrics['byKind'].get(kind, {}).get('bodyBytes', 0)
+        require(sample['byKind'][kind]['progressBytes'] == observed, name + ' progress by type')
+    checksums = metrics['byKind'].get('checksum', {}).get('bodyBytes', 0)
+    require(sample['progressBytes'] + checksums == metrics['bodyBytes'], name + ' progress')
+    require(sample['restarts'] == sample['corruptions'] == int(name == 'mismatch'), name + ' rereads')
+    require(sample['terminalHttp'] == {'429': int(name in ('persistent', 'excessive')),
+                                       '5xx': 0, 'other': int(name in ('401', '403'))}, name + ' terminal HTTP')
+
+
+def measure(root, site, deadline, classes):
+    if classes is None:
+        return (*validate(root, site, deadline), None)
+    with METER['Channel'](root) as channel:
+        site.classes = classes
+        result = validate(root, site, deadline)
+        return (*result, channel.read())
+
+
+def probe(deadline, name, errors=(), *, after=None, waits=(), expected=None, classes=None):
     project, files = graph() if name.startswith('graph-') else (CHILD, FILES)
     with tempfile.TemporaryDirectory(prefix='maven-probe-') as folder:
         root = Path(folder)
         (root / 'pom.xml').write_text(project)
         with Site(name, files, errors, after) as site:
             site.start(root)
-            diagnostic, elapsed = validate(root, site, deadline)
+            diagnostic, elapsed, sample = measure(root, site, deadline, classes)
     require(not root.exists() and not site.active, name + ' cleanup')
     metrics = traffic(site)
     require(not site.failed and metrics['unanswered'] == int(name == 'timeout'), name + ' incomplete response')
@@ -403,35 +431,55 @@ def probe(deadline, name, errors=(), *, after=None, waits=(), expected=None):
     if errors:
         check_waits(name, delays, waits, site.sleeps)
     counts = collections.Counter(path.rsplit('.', 1)[-1] for path, _ in site.requests)
+    if classes is not None:
+        check_meter(name, sample, metrics, len(files))
+        starts = len(files) if not expected else {'missing': 1, 'mismatch': 2}.get(name, 0)
+        require(sample['starts'] == starts, name + ' body starts')
+        if name.startswith('graph-'):
+            require(sample['peak'] >= site.peak, name + ' transfer overlap')
+        require(sample['failed'] == int(bool(expected)), name + ' failed transfers')
+        require(sample['failedBytes'] == (sample['progressBytes'] if expected else 0), name + ' failed bytes')
     return dict(case=name, result=expected or 'success', requests=len(site.requests), peak=site.peak,
                 repeated=len(site.requests)-len(paths), statusRetries=len(delays) if errors else 0,
                 waitsMs=delays if errors else [], durationMs=elapsed, types=counts, peakByType=site.peaks,
-                traffic=metrics)
+                traffic=metrics, **({'resolverTransfers': sample} if sample is not None else {}))
 
 
-def main():
+def main(libraries=None):
+    if libraries is None:
+        return suite(None)
+    with tempfile.TemporaryDirectory(prefix='maven-meter-') as classes:
+        source = Path(__file__).resolve().with_name('ResolverMeter.java')
+        subprocess.run(['sh', '-c', METER['COMPILE'], 'compile',
+                        classes, str(libraries), str(source)], check=True, timeout=30,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return suite(classes)
+
+
+def suite(classes):
     require(CAPS.issubset(RUNNER['MAVEN_ARGS']), 'concurrency configuration')
     require('-Dmaven.repo.local=/work/repository' in RUNNER['MAVEN_ARGS'], 'private repository')
     deadline = time.monotonic() + 210
+    run = functools.partial(probe, deadline, classes=classes)
     cases = [
-        probe(deadline, 'immediate'),
-        probe(deadline, 'recover', (429,), waits=(2000,)),
-        probe(deadline, 'persistent', (429, 429, 429), waits=(2000, 4000), expected='http-rate-limit'),
-        probe(deadline, 'seconds', (429,), after='3', waits=(3000,)),
-        probe(deadline, 'date', (429,), after='date', waits=(6000,)),
-        probe(deadline, 'excessive', (429,), after='11', expected='http-rate-limit'),
-        probe(deadline, 'invalid', (429,), after='invalid', waits=(2000,)),
-        *(probe(deadline, str(code), (code,), after='0', waits=(0,)) for code in (502, 503, 504)),
-        *(probe(deadline, str(code), (code,), expected='http-access-denied') for code in (401, 403)),
-        probe(deadline, '404', (404,), expected='unresolved-artifact'),
-        probe(deadline, 'missing', expected='missing-checksum'),
-        probe(deadline, 'mismatch', expected='checksum-mismatch'),
-        probe(deadline, 'timeout', expected='read-timeout'),
-        probe(deadline, 'refused', expected='connection-refused'),
-        probe(deadline, 'tls', expected='tls-validation'),
+        run('immediate'),
+        run('recover', (429,), waits=(2000,)),
+        run('persistent', (429, 429, 429), waits=(2000, 4000), expected='http-rate-limit'),
+        run('seconds', (429,), after='3', waits=(3000,)),
+        run('date', (429,), after='date', waits=(6000,)),
+        run('excessive', (429,), after='11', expected='http-rate-limit'),
+        run('invalid', (429,), after='invalid', waits=(2000,)),
+        *(run(str(code), (code,), after='0', waits=(0,)) for code in (502, 503, 504)),
+        *(run(str(code), (code,), expected='http-access-denied') for code in (401, 403)),
+        run('404', (404,), expected='unresolved-artifact'),
+        run('missing', expected='missing-checksum'),
+        run('mismatch', expected='checksum-mismatch'),
+        run('timeout', expected='read-timeout'),
+        run('refused', expected='connection-refused'),
+        run('tls', expected='tls-validation'),
     ]
-    baseline = probe(deadline, 'graph-original')
-    final = probe(deadline, 'graph-final')
+    baseline = run('graph-original')
+    final = run('graph-final')
     require(final['peak'] == 2, 'effective parallelism')
     for kind in ('pom', 'xml', 'jar'):
         require(baseline['peakByType'][kind] > 2 and final['peakByType'][kind] == 2, kind + ' parallelism')
@@ -485,13 +533,16 @@ def from_builder():
                 and os.access(tools + '/maven/bin/mvn', os.X_OK), 'missing builder tools')
         os.environ['JAVA_HOME'] = tools + '/jdk'
         os.environ['PATH'] = tools + '/maven/bin:' + tools + '/jdk/bin:' + os.environ['PATH']
-        return main()
+        return main(Path(tools) / 'maven/lib')
 
 
 def cli():
     try:
-        require(sys.argv[1:] in ([], ['--from-builder']), 'unexpected arguments')
-        summary = from_builder() if sys.argv[1:] else main()
+        require(sys.argv[1:] in ([], ['--from-builder'], ['--meter']), 'unexpected arguments')
+        if sys.argv[1:] == ['--meter']:
+            summary = main(Path(shutil.which('mvn')).resolve().parents[1] / 'lib')
+        else:
+            summary = from_builder() if sys.argv[1:] else main()
     except Exception as error:
         # Preserve both failure classes without exposing Docker output or private paths.
         failures = []

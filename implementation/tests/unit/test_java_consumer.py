@@ -117,6 +117,108 @@ class MavenLoopback(unittest.TestCase):
             self.assertEqual(site.active, 0)
 
 
+class ResolverTelemetry(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.t = load('../implementation/tests/integration/maven-telemetry.py')
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.channel = self.t.Channel(self.root)
+        self.addCleanup(self.channel.close)
+        self.path = self.root / self.t.NAME
+        self.key = self.path.read_bytes()
+
+    def frame(self, *, window=1000, peak=1, corrupt=0, status=(0, 0, 0),
+              pom=(1, 0, 1, 0, 7, 0), key=None):
+        import hmac
+        data = self.t.FRAME.pack(b'GPM1', window, peak, corrupt, *status, *pom, *([0]*18))
+        return data + hmac.digest(key or self.key, data, 'sha256')
+
+    def test_explicit_failure_and_recovered_bytes_are_distinct_from_http(self):
+        self.path.write_bytes(self.frame(status=(1, 0, 0), pom=(2, 1, 1, 0, 7, 0)))
+        sample = self.channel.read()
+        self.assertEqual(sample['terminalHttp'], {'429': 1, '5xx': 0, 'other': 0})
+        self.assertEqual(sample['progressBytes'], 7)
+        self.assertEqual(sample['failedBytes'], 0)
+        self.assertEqual(sample['failed'], 1)
+        self.assertEqual(sample['windowNs'], 1000)
+        self.assertIsNone(sample['http']['requests'])
+        self.assertIsNone(sample['http']['retries'])
+        self.assertIsNone(sample['byKind']['checksum'])
+        with self.assertRaises(ValueError):
+            self.channel.read()
+
+    def test_empty_observation_differs_from_missing_and_zero_duration(self):
+        t = self.t
+        empty = dict(window=0, peak=0, pom=(0,)*6)
+        self.assertIsNone(self.channel.read())
+        for fields, duration in ((empty, None), (dict(window=0), 0)):
+            data = self.frame(**fields)
+            sample = t.decode(data, self.key)
+            self.assertEqual(sample['windowNs'], duration)
+            self.assertEqual(sample['initiated'], int(duration is not None))
+        self.assertEqual(t.decode(self.frame(pom=(1, 1, 1, 0, 5, 5)), self.key)['failedBytes'], 5)
+        server = self.frame(status=(0, 1, 0), pom=(1, 1, 0, 0, 0, 0))
+        self.assertEqual(t.decode(server, self.key)['terminalHttp']['5xx'], 1)
+
+    def test_mixed_truncated_duplicate_and_injected_data(self):
+        data = self.frame()
+        for bad in (data[:-1], data * 2, data + b'\n::notice::PRIVATE', self.frame(key=b'x'*32),
+                    b'x'*5000, self.frame(peak=2), self.frame(window=901_000_000_000),
+                    self.frame(status=(0, 1, 0)), self.frame(corrupt=1),
+                    self.frame(corrupt=1, pom=(2, 1, 1, 0, 7, 0)),
+                    self.frame(pom=(1, 2, 1, 0, 0, 0)), self.frame(pom=(1, 0, 0, 0, 1, 0)),
+                    self.frame(pom=(1, 1, 1, 0, 3, 4)), self.frame(pom=(1, 1, 0, 0, 3, 3)),
+                    self.frame(pom=(1, 0, 2, 1, 3, 0)), self.frame(pom=(1, 0, 1, 0, 1 << 60, 0))):
+            with self.assertRaises(ValueError):
+                self.t.decode(bad, self.key)
+
+    def test_replacement_deletion_and_links_are_never_adopted(self):
+        self.path.write_bytes(self.frame())
+        other = self.root / 'other'
+        self.path.rename(other)
+        self.path.symlink_to(other)
+        with self.assertRaises(ValueError):
+            self.channel.read()
+        self.assertEqual(other.read_bytes(), self.frame())
+        for name in ('remove', 'replace', 'link'):
+            root = self.root / name
+            root.mkdir()
+            with self.t.Channel(root) as channel:
+                path = root / self.t.NAME
+                path.write_bytes(self.frame(key=path.read_bytes()))
+                if name == 'link':
+                    os.link(path, root / 'alias')
+                else:
+                    value = path.read_bytes()
+                    path.unlink()
+                    if name == 'replace':
+                        path.write_bytes(value)
+                with self.assertRaises(ValueError):
+                    channel.read()
+
+    def test_resolver_contrast_rejects_missing_inflated_and_misattributed_progress(self):
+        module = MavenLoopback.transport
+        sample = self.t.decode(self.frame(), self.key)
+        counts = dict(bodyBytes=47, byKind=dict(pom=dict(bodyBytes=7), checksum=dict(bodyBytes=40)))
+        module.check_meter('immediate', sample, counts, 1)
+        for bad in (None, dict(sample, progressBytes=47), dict(sample, initiated=2),
+                    dict(sample, byKind={**sample['byKind'], 'jar': sample['byKind']['pom']})):
+            with self.assertRaises(SystemExit):
+                module.check_meter('immediate', bad, counts, 1)
+
+    def test_preexisting_channel_refused_and_descriptor_retired(self):
+        with self.assertRaises(FileExistsError):
+            self.t.Channel(self.root)
+        fd = self.channel.fd
+        self.channel.close()
+        with self.assertRaises(OSError):
+            os.fstat(fd)
+
+
 class MavenTraffic(unittest.TestCase):
     """Only fixed loopback fixtures, never an upstream repository."""
     m = MavenLoopback.transport
