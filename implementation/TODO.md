@@ -21,13 +21,15 @@
 
 [Stack #163](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/163) integrated [synthetic custody](../docs/EN/legitimate-delivery.md#synthetic-custody) at `e1b8733428db`, tree `126c1ac3ed74` matching #162. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518) stopped on a Maven 429 after the shared tests and passed on attempt 2. In memory, one pair saved 2,654 B and the other cost 3,060 B extra. Both recovered after an interrupted transfer and preserved the held subject. D3 remains proposed without real custody or finalization authority.
 
+[Stack #167](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/167) integrated the [Maven study](../docs/EN/maintainers/java-consumer-validation.md#maven-efficiency) at `a60d9a457486`, tree `8a73f0adeeca` matching #166. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52082879068/job/161043526118) passed 22 steps on attempt 1 with zero artifacts. The two terminal 429s in nine original pushes belong to the earlier #135–163 window.
+
 ### BLOCKED
 
 Technical M2, M3 and GP-RC1 need supported independent admission and exact selection. Keep Kyverno isolated. M2.6 rejected the reviewed single-installation paths. Permitting contextual reuse would leave the selection requirement intact. No implementation or adoption approval.
 
 ### NEXT
 
-Review the three layers of the [Maven study](../docs/EN/maintainers/java-consumer-validation.md#maven-efficiency) together. Keep the existing transport and private repositories. Two of nine original pushes stopped on a 429. The synthetic upper bound cannot price a proxy. The next proposed step requires owner authorization to measure aggregate transfer counts, bytes and resolution time in ordinary jobs.
+Review the three [Resolver telemetry](../docs/EN/maintainers/java-consumer-validation.md#maven-telemetry) layers together. Keep the current transport and cold private repositories. Subject to owner approval, review passive observations from comparable ordinary invocations before considering further instrumentation. No proxy or shared storage is authorized.
 
 [D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) remain PROPOSED / PENDING_OWNER_APPROVAL. The fixed matrix remains PARTIAL. F13 pre-issuance admission remains NOT_EXECUTED. Option 2 for GP-RC1 and option 4 while support is missing remain proposals. M2.8 stays gated on a maintained release, supported patched Kubernetes and credible exact selection under the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27).
 

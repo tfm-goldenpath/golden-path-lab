@@ -157,16 +157,13 @@ pairs in each arm. The model adds no retries. A 429, partial body or missing
 or wrong checksum preserves incurred costs and yields `saved=null`.
 Changed coverage or failed verification also rules out a gain.
 
-### Decision boundary
+### Decision from the initial study
 
-Keep the current configuration. The single proposed next step, subject to owner
-approval, is aggregate measurement on ordinary cold Java jobs. Count transfers,
-retries, statuses and actual body bytes by type inside the trusted transport.
-Time resolution explicitly with a monotonic clock. Keep attempt identity and
-completeness, excluding paths, URLs, headers and remote text. Requests and
-bytes per real job, resolution p95 and financial savings are unknown.
-Only compare complete, equivalent jobs and report failures separately. Before
-reporting a percentile, specify the population, sample size and method.
+Stack [#167](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/167)
+kept private resolution and proposed measuring ordinary jobs.
+The [Resolver notice](#maven-telemetry) now covers logical transfers.
+Only compare equivalent complete samples. Keep failures separate. Before
+reporting a percentile, specify population, sample size and method.
 
 Consider an isolated pilot only with separate authorization if measured costs
 or repeated incidents justify operation, storage and transfer charges.
@@ -175,6 +172,123 @@ strict integrity, quotas, expiry and withdrawal. On integrity, isolation or cost
 regression, withdraw access and return to cold private resolution. This study
 changes no product settings. To withdraw it, revert its test and documentation
 changes together and rerun the original transport suite.
+
+<a id="maven-telemetry"></a>
+## Reading the ordinary Java Resolver notice
+
+**Scope.** In this repository's `ci.yml`, inspect the `tests` job and the
+**Run bounded Java service tests** step. The positive starter runs one
+`mvn verify` with an empty private repository. Only that step enables
+`GP_RESOLVER_TELEMETRY=1`. Quality, negative tests, migration, loopback,
+image builds, experimental admission, deliveries and other consumers are
+outside this sample. Their requests do not enter these counters.
+
+### How to check one attempt
+
+Open its job link and look for **Maven Resolver telemetry** in the check
+annotations. No artifact is needed. Match exactly one
+`maven-resolution-telemetry/v1` notice by `ciRunId`, `ciRunAttempt`,
+`event`, `job=tests`, `profile=java-service-cold`, `head` and `revision`.
+The host supplies these fields. A push checks out the head. A PR checks out
+the integration commit and records the proposed head separately. For example,
+the #169 PR below has `head` starting with `ba58f7e51adc` and `revision` with
+`46b5a36149de`. Check the full SHAs and attempt against GitHub.
+
+Use the step outcome to distinguish skipped or cancelled work, including
+cancellation before publication. Exclude missing, duplicated or mismatched
+notices. `UNAVAILABLE` indicates no usable frame, for example before Maven
+or after compiler fallback. `ERROR` indicates an invalid frame or unconfirmed
+execution. `CANCELLED` reports an observed interruption. `PARTIAL` keeps
+observations from a failed invocation separate.
+Preserve the [first failure](#container-diagnostics) and each retry's identity.
+
+**Positive sample rule.** Require `COMPLETE`, a successful Java service step
+and confirmed retirement of the Make process group and outer report directory
+in that same job and attempt. The notice precedes these final checks. Verify
+the checked-out [wrapper](../../../implementation/tests/unit/test_java_consumer.py)
+and its exit status. `run_real_command` tracks the group, and `real_service`
+returns success only after retirement and directory cleanup. The step prints
+`Java service test reports retired after producer cleanup.` on that path.
+Exclude the sample if either check fails or cannot be verified, even if the
+notice says `COMPLETE`. Record the missing check or failure separately.
+
+### What the counters mean
+
+The [Maven CLI](https://github.com/apache/maven/blob/maven-3.10.0/maven-embedder/src/main/java/org/apache/maven/cli/MavenCli.java#L1015)
+sends an execution request to a core extension. It chains the original transfer
+listener. The nested `transfers` object uses `maven-resolver-transfers/v1`.
+
+| Signal | Fields and limits |
+| --- | --- |
+| Resolver GET callbacks | `initiated` counts logical transfers. `failed` counts failed terminals. `peak` counts overlapping live transfers. `starts` counts body starts and `restarts` additional starts of the same transfer. `corruptions` counts corruption events. |
+| Progress buffer lengths | `progressBytes` sums byte deltas, including repeated writes and delivered prefixes. `failedBytes` is the subset of `progressBytes` from ultimately failed transfers. Never add it again. `byKind` uses typed POM, JAR, metadata or other objects. |
+| Monotonic clock | `windowNs` spans the first initiation through the last terminal callback. Overlap counts once. This end-to-end window includes idle gaps, waits and any intervening plugins or tests. Startup, work outside the window and total Maven time are separate. With no GET the window is null. An observed zero is valid. |
+| Typed HTTP exception on failure | `terminalHttp` counts only 429, 5xx or other explicit 4xx in a direct `HttpTransporterException` cause. A 404 can lose its status in translation. Recovered 429s and 5xx can be invisible. A zero here cannot rule out HTTP errors. |
+| Outside the listener | `http.reason=resolver-events-only`. Physical requests, retries, responses, failures without response and body bytes remain null. The [connector](https://github.com/apache/maven-resolver/blob/maven-resolver-2.0.24/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/BasicRepositoryConnector.java#L536) fetches sidecars separately, so `byKind.checksum` is null. |
+
+The pinned [connector](https://github.com/apache/maven-resolver/blob/maven-resolver-2.0.24/maven-resolver-connector-basic/src/main/java/org/eclipse/aether/connector/basic/BasicRepositoryConnector.java#L551-L569)
+allows at most one reread on a retryable checksum mismatch. The
+[strict policy](https://github.com/apache/maven-resolver/blob/maven-resolver-2.0.24/maven-resolver-impl/src/main/java/org/eclipse/aether/internal/impl/FailChecksumPolicy.java#L33-L36)
+rejects a final mismatch before a second corruption event. In each kind,
+`restarts` cannot exceed `starts - restarts`. Total corruptions cannot exceed
+the number of first reads. These bounds say nothing about HTTP retries.
+
+### First observations
+
+Cold service runs on tree `46fa3fe45e23`. Windows rounded to the nearest millisecond.
+
+| Event · attempt · job | Checkout | Notice | Logical GETs | Failed | Progress B | Peak | Window ms |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| [push · 1 · 161048757591](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52084509743/job/161048757591) | `ba58f7e51adc` | PARTIAL | 1 | 1 | 0 | 1 | 6049 |
+| [PR · 1 · 161048770370](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52084513630/job/161048770370) | `46b5a36149de` | COMPLETE | 190 | 0 | 22572364 | 2 | 5781 |
+| [push · 2 · 161067284820](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52084509743/job/161067284820) | `ba58f7e51adc` | COMPLETE | 190 | 0 | 22572364 | 2 | 6019 |
+
+The first push stopped on a POM with `terminalHttp.429=1`, `starts=0`,
+`progressBytes=0` and `http.bodyBytes=null`. The zero records observed
+progress only. Exclude this partial attempt. The PR and the single push retry each passed
+the Java step including the [outer retirement checks](https://github.com/tfm-goldenpath/golden-path-lab/blob/ba58f7e51adc01b8f8e81896576f982007bf057e/implementation/tests/unit/test_java_consumer.py#L2188-L2246)
+and final job cleanup. Retirement follows from the wrapper exit contract and
+the step results. In each, 131 POM transfers (1,863,788 B) and 59 JAR transfers
+(20,708,576 B) account for all progress. No metadata, other GETs, restarts or
+terminal HTTP statuses were observed in either. Keep the retry separate from
+the original attempts. It followed the successful PR on the same tree after
+the queue drained.
+
+This small sample on one tree cannot establish a p95, financial return,
+quota source or HTTP failure rate. The [earlier study](#maven-efficiency)
+covers a different population. To close the HTTP gap would require an approved
+transport observer counting each exchange, including retries, sidecars and
+actual reads inside TLS, without exposing identifiers or remote text.
+
+### Reproduce and withdraw
+
+From the engine root run
+`python3 -B -I -S implementation/tests/unit/test_java_consumer.py ResolverTelemetry ResolverCI RealServiceLifecycleTests`.
+With the pinned tools already installed as above, run
+`python3 -B -I -S implementation/tests/integration/maven-resolution.py --meter`
+on loopback. CI uses its existing builder copy. Both graphs compare 26 logical
+GETs and 3,272 B with 52 server GETs and 4,312 B including 1,040 B of checksums.
+In the mismatch case, one logical GET started twice, with 304 B of failed
+progress. A recovered 429 was invisible at the listener. Three persistent
+429 responses produced one terminal 429.
+
+Each measured invocation adds one local compilation of the observer
+with Maven's own libraries in the existing tmpfs
+under a 25 s compiler timeout, inside the original 900 s limit. It retains
+at most 128 active transfers and accepts at most one million GET callbacks.
+The host caps initiations and starts at 65,536 each and progress at 16 GiB.
+It checks a single 276-byte frame on the original inode after container
+retirement. A fresh per-invocation binding detects mixed frames. The notice
+is capped at 3,072 ASCII characters. No separate cost timing was collected.
+No log or consumer text feeds the counters. Code sharing the JVM or UID
+remains inside the trust boundary. Treat the result as an unauthenticated diagnostic.
+The private workspace follows normal retirement and recovery. Remove the
+step's two environment entries to disable the adapter. To withdraw the study,
+revert the three layers together and rerun the previous transport suite.
+
+**Recommendation.** Keep cold private resolution. Subject to owner approval,
+review comparable observations from future ordinary jobs before deciding
+whether deeper measurement is justified. No extra runs or pilot are authorized.
 
 ## Renewed delivery and durable custody — 10 November 2026
 
