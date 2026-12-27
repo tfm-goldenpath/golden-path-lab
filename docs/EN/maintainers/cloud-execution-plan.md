@@ -143,7 +143,7 @@ Replay the r33 conflict with fixtures. Distinguish missing pins from inaccessibl
 
 The [first scheduled scan after #151](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51953424707/job/160630196393) passed at `cde1d51ec0fc`. Five families current, no writer, 2,062 notices and 13 matches including 11 beyond the latest 100. Probes retired.
 
-Consider a managed Maven proxy only if repeated cold downloads or 429s materially affect CI. Measure requests and bytes per job, 429 frequency and p95 resolution time against storage and operating costs. Require trusted upstreams, strict integrity checks, read-only isolated consumer access, no promotion of job writes, expiry and storage quotas. This needs a separate owner decision.
+The [Maven study](java-consumer-validation.md#maven-efficiency) found two terminal HTTP 429s in nine original pushes. Keep private repositories and the current limits. Actual request volume, bytes and resolution p95 remain unknown.
 
 #### Other independent maintenance
 
@@ -151,10 +151,12 @@ Consider a managed Maven proxy only if repeated cold downloads or 429s materiall
 
 [Stack #159](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/159) integrated the [Trivy CLI 0.76.2 assessment](security-toolchain-refresh-validation.md#trivy-patch) at `f92991ca066a`, tree `24386ccc39d2` matching #158. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51963071693) passed on attempt 1. Adoption remains INCONCLUSIVE. Keep 0.76.1.
 
+[Stack #163](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/163) merged #160–162 as `55468260e501`, `5c674d6577b1` and `e1b8733428db`. Tree `126c1ac3ed74` matches #162. The [first job](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518/job/160817693382) passed the shared checks, then stopped at Maven HTTP 429 before Surefire. The [second job](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518/job/160820732092) passed on the same SHA. [D3](../legitimate-delivery.md#synthetic-custody) exercised level 2 recovery, tampering and expiry on two synthetic pairs in memory. D3 remains proposed. Real custody and finalization require separate approval.
+
 | Branch and deliverable | Inputs and acceptance | Owner decision |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · reuse terms and security policy | Review rights and dependencies, verify private reporting and supported versions with a named maintainer. | D5 before granting rights, publishing contacts or changing settings. |
-| `design/release-evidence-custody` · [synthetic recovery and budget](../legitimate-delivery.md#synthetic-custody) | Two synthetic pairs exercised level 2, tampering, retry and expiry in memory. | Joint review pending. D3 and separate finalization authority remain prerequisites for real custody. |
+| `spike/maven-resolution-efficiency` · [loopback accounting and offline reuse](java-consumer-validation.md#maven-efficiency) | Keep the 18 cases, both graphs and identical verification coverage. Separate estimates from observed demand. | Joint review pending. Consider authorizing aggregate measurements on ordinary jobs before any proxy pilot. |
 
 The following M2.6 recommendations and estimates are dated context.
 

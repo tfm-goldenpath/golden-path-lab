@@ -55,6 +55,7 @@ def graph():
 # Only these closed dimensions leave the fixture. The raw path is local to the
 # existing transfer-set and retry assertions. Count accepted writes, not headers.
 KINDS = {'pom': 'pom', 'jar': 'jar', 'xml': 'metadata', 'sha1': 'checksum', 'md5': 'checksum'}
+STATUSES = {200, 401, 403, 404, 429, 502, 503, 504}
 SIGNALS = {signal.SIGTERM, signal.SIGINT}
 SUITE = ('immediate', 'recover', 'persistent', 'seconds', 'date', 'excessive', 'invalid',
          '502', '503', '504', '401', '403', '404', 'missing', 'mismatch', 'timeout', 'refused',
@@ -115,7 +116,7 @@ def traffic(site):
         if code is None:
             unanswered += 1
         else:
-            require(code in (200, 401, 403, 404, 429, 502, 503, 504), 'unexpected status')
+            require(type(code) is int and code in STATUSES, 'unexpected status')
             status[code] += 1
         if ended is None:
             partial += sent
@@ -129,21 +130,46 @@ def traffic(site):
                 matchedBytes=sum(g['matchedBytes'] for g in groups.values()), byKind=groups)
 
 
+def is_count(value):
+    return type(value) is int and value >= 0
+
+
+def check_counts(case):
+    """Validate each dimension before aggregation can hide compensating errors."""
+    m = case['traffic']
+    require(all(is_count(case.get(k)) for k in ('requests', 'repeated', 'statusRetries'))
+            and case['statusRetries'] <= case['repeated'] <= case['requests'], 'request counters')
+    require(all(is_count(m.get(k)) for k in ('bodyBytes', 'matchedBytes', 'partialBytes', 'unanswered'))
+            and (m['windowMs'] is None or is_count(m['windowMs'])), 'traffic counters')
+    codes, groups = m['status'], m['byKind']
+    require(all(type(code) is int and code in STATUSES and is_count(n) for code, n in codes.items()),
+            'status counters')
+    for kind, group in groups.items():
+        require(kind in KINDS.values() and set(group) == {'requests', 'bodyBytes', 'matchedBytes'}
+                and all(is_count(v) for v in group.values()) and group['requests'] > 0
+                and group['matchedBytes'] <= group['bodyBytes'], 'category counters')
+    require(sum(codes.values()) + m['unanswered'] == case['requests']
+            == sum(g['requests'] for g in groups.values())
+            and case['repeated'] <= case['requests'] - len(groups)
+            and case['statusRetries'] <= sum(codes.get(c, 0) for c in (429, 502, 503, 504)), 'request totals')
+    require(all(sum(g[k] for g in groups.values()) == m[k] for k in ('bodyBytes', 'matchedBytes'))
+            and m['matchedBytes'] + m['partialBytes'] <= m['bodyBytes']
+            and sum(g['bodyBytes'] > 0 for g in groups.values()) <= sum(codes.values())
+            and sum(g['matchedBytes'] > 0 for g in groups.values()) <= codes.get(200, 0), 'body totals')
+    require(m['windowMs'] is None or (case['requests'] and not m['unanswered'] and not m['partialBytes']),
+            'incomplete window')
+
+
 def job_totals(cases):
     """Descriptive counts within one complete loopback suite, never upstream traffic."""
+    cases = tuple(cases)
     require(tuple(case['case'] for case in cases) == SUITE, 'incomplete or mixed suite')
     result = collections.Counter()
     status = collections.Counter()
     by_kind = collections.Counter()
     for case in cases:
+        check_counts(case)
         metrics = case['traffic']
-        require(sum(metrics['status'].values()) + metrics['unanswered'] == case['requests']
-                == sum(g['requests'] for g in metrics['byKind'].values()), 'request totals')
-        require(all(type(metrics.get(k)) is int and metrics[k] >= 0
-                    for k in ('bodyBytes', 'matchedBytes', 'partialBytes', 'unanswered'))
-                and all(sum(g[k] for g in metrics['byKind'].values()) == metrics[k]
-                        for k in ('bodyBytes', 'matchedBytes'))
-                and metrics['matchedBytes'] + metrics['partialBytes'] <= metrics['bodyBytes'], 'body totals')
         status.update(metrics['status'])
         by_kind.update({k: g['bodyBytes'] for k, g in metrics['byKind'].items()})
         for key in ('requests', 'repeated', 'statusRetries'):

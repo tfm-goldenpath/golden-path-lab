@@ -223,6 +223,7 @@ class MavenTraffic(unittest.TestCase):
         cases = [dict(case=name, requests=1, repeated=0, statusRetries=0, traffic=row)
                  for name in self.m.SUITE]
         total = self.m.job_totals(cases)
+        self.assertEqual(self.m.job_totals(iter(cases)), total)
         self.assertEqual(total['requests'], 20)
         self.assertEqual(total['bodyBytes'], 20 * len(self.m.FILES[self.m.PARENT]))
         for bad in (cases[:-1], cases[:-1] + cases[:1], cases + cases[:1]):
@@ -233,6 +234,41 @@ class MavenTraffic(unittest.TestCase):
                         dict(partialBytes=1), dict(bodyBytes=None)):
             with self.subTest(changes=changes), self.assertRaises(SystemExit):
                 self.m.job_totals([dict(cases[0], traffic={**row, **changes}), *cases[1:]])
+
+    def test_job_totals_reject_impossible_counters_even_when_sums_balance(self):
+        pom = dict(requests=1, bodyBytes=7, matchedBytes=5)
+        metrics = dict(status={200: 1}, unanswered=0, windowMs=1, partialBytes=0,
+                       bodyBytes=7, matchedBytes=5, byKind={'pom': pom})
+        cases = [dict(case=name, requests=1, repeated=0, statusRetries=0, traffic=metrics)
+                 for name in self.m.SUITE]
+        for changes in (dict(status={200: 2, 429: -1}), dict(status={200: True}),
+                        dict(status={200.0: 1}), dict(status={201: 1}), dict(status={'200': 1}),
+                        dict(unanswered=False), dict(windowMs=-1), dict(partialBytes=0.0),
+                        dict(byKind={'other': pom}), dict(byKind={'pom': dict(pom, requests=True)}),
+                        dict(byKind={'pom': dict(pom, bodyBytes=7.0)}),
+                        dict(byKind={'pom': dict(pom, matchedBytes=5.0)}),
+                        dict(byKind={'pom': dict(pom, requests=2),
+                                     'jar': dict(requests=-1, bodyBytes=0, matchedBytes=0)})):
+            with self.subTest(changes=changes), self.assertRaises(SystemExit):
+                self.m.job_totals([dict(cases[0], traffic={**metrics, **changes}), *cases[1:]])
+        for changes in (dict(statusRetries=5), dict(statusRetries=1), dict(statusRetries=False),
+                        dict(requests=True), dict(repeated=2), dict(repeated=-1), dict(repeated=0.0)):
+            with self.subTest(changes=changes), self.assertRaises(SystemExit):
+                self.m.job_totals([{**cases[0], **changes}, *cases[1:]])
+        groups = dict(pom=dict(pom, bodyBytes=4), jar=dict(requests=1, bodyBytes=3, matchedBytes=0))
+        balanced = dict(metrics, status={200: 2}, byKind=groups)
+        with self.assertRaises(SystemExit):  # POM matches more bytes than were written.
+            self.m.job_totals([dict(cases[0], requests=2, traffic=balanced), *cases[1:]])
+
+    def test_unanswered_requests_cannot_supply_bytes_or_elapsed_time(self):
+        pom = dict(requests=1, bodyBytes=0, matchedBytes=0)
+        metrics = dict(status={}, unanswered=1, windowMs=None, partialBytes=0,
+                       bodyBytes=0, matchedBytes=0, byKind={'pom': pom})
+        cases = [dict(case=name, requests=1, repeated=0, statusRetries=0, traffic=metrics)
+                 for name in self.m.SUITE]
+        for changes in (dict(windowMs=1), dict(bodyBytes=7, byKind={'pom': dict(pom, bodyBytes=7)})):
+            with self.subTest(changes=changes), self.assertRaises(SystemExit):
+                self.m.job_totals([dict(cases[0], traffic={**metrics, **changes}), *cases[1:]])
 
     def test_transport_status_retries_are_not_checksum_rereads(self):
         import time
@@ -345,6 +381,18 @@ class MavenReuse(unittest.TestCase):
             for value in (a.pair, foreign):
                 forged = tuple(r._replace(hit=True, pair=value) if r == a else r for r in cold)
                 self.assertIsNone(m.savings(cold, cold, forged, view))
+
+    def test_untrusted_first_fill_invalidates_savings_even_with_an_authentic_view(self):
+        m = self.model
+        first = m.read()
+        view = m.freeze(first, m.BUDGET)
+        a, b = [r for r in first if r.key.path.endswith('.jar')][:2]
+        swapped = {a.key: b.pair, b.key: a.pair}
+        forged = tuple(r._replace(pair=swapped.get(r.key, r.pair)) for r in first)
+        self.assertEqual(first, forged)
+        self.assertIsNot(a.pair, b.pair)
+        self.assertFalse(m.freeze(forged, m.BUDGET))
+        self.assertIsNone(m.savings(forged, first, m.read(view), view))
 
     def test_no_promotion_for_errors_partial_bytes_or_unverified_sidecars(self):
         m = self.model

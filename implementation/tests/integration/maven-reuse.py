@@ -64,10 +64,16 @@ def eligible(key):
     return key in SOURCE and key.path.endswith(('.pom', '.jar'))
 
 
+def trusted_fill(first):
+    """Equal empty JARs can belong to distinct keys. Require the exact origin object."""
+    return (isinstance(first, tuple) and len(first) == len(SOURCE) and
+            all(r.key == key and r.hit is False and r.pair is pair and pair.valid(key)
+                for r, (key, pair) in zip(first, SOURCE.items())))
+
+
 def freeze(first, budget):
     """Only the fixed origin can publish a view. Never copy a reader's output."""
-    if (tuple(r.key for r in first) != tuple(SOURCE) or
-            any(r.hit or r.pair is not SOURCE[r.key] or not r.pair.valid(r.key) for r in first)):
+    if not trusted_fill(first):
         return MappingProxyType({})
     entries = {}
     for key, pair in SOURCE.items():
@@ -106,7 +112,7 @@ def cost(rows):
 
 def savings(first, control, candidate, view):
     """Withhold the estimate unless both arms cover and verify the full pinned graph."""
-    if not control or first != read():
+    if not control or not trusted_fill(first):
         return None
     scope = control[0].key
     plan = tuple(k._replace(origin=scope.origin, context=scope.context) for k in SOURCE)

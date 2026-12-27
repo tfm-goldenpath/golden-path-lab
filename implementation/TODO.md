@@ -19,13 +19,15 @@
 
 [Stack #159](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/159) integrated the [Trivy CLI 0.76.2 assessment](../docs/EN/maintainers/security-toolchain-refresh-validation.md#trivy-patch) at `f92991ca066a`, tree `24386ccc39d2` matching #158. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51963071693) passed on attempt 1. Adoption remains INCONCLUSIVE. Keep 0.76.1.
 
+[Stack #163](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/163) integrated [synthetic custody](../docs/EN/legitimate-delivery.md#synthetic-custody) at `e1b8733428db`, tree `126c1ac3ed74` matching #162. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518) stopped on a Maven 429 after the shared tests and passed on attempt 2. In memory, one pair saved 2,654 B and the other cost 3,060 B extra. Both recovered after an interrupted transfer and preserved the held subject. D3 remains proposed without real custody or finalization authority.
+
 ### BLOCKED
 
 Technical M2, M3 and GP-RC1 need supported independent admission and exact selection. Keep Kyverno isolated. M2.6 rejected the reviewed single-installation paths. Permitting contextual reuse would leave the selection requirement intact. No implementation or adoption approval.
 
 ### NEXT
 
-Review the three layers of [synthetic custody](../docs/EN/legitimate-delivery.md#synthetic-custody) together and decide whether to retain the proposed D3 level 2 design for future validation. In memory, one pair saved 2,654 B and the other cost 3,060 B extra. Both recovered after an interrupted transfer and preserved the held subject. No real custody or finalization authority.
+Review the three layers of the [Maven study](../docs/EN/maintainers/java-consumer-validation.md#maven-efficiency) together. Keep the existing transport and private repositories. Two of nine original pushes stopped on a 429. The synthetic upper bound cannot price a proxy. The next proposed step requires owner authorization to measure aggregate transfer counts, bytes and resolution time in ordinary jobs.
 
 [D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) remain PROPOSED / PENDING_OWNER_APPROVAL. The fixed matrix remains PARTIAL. F13 pre-issuance admission remains NOT_EXECUTED. Option 2 for GP-RC1 and option 4 while support is missing remain proposals. M2.8 stays gated on a maintained release, supported patched Kubernetes and credible exact selection under the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27).
 

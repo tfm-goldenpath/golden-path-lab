@@ -59,6 +59,123 @@ CI copies the tools from a stopped container with no host mount. It verifies rem
 
 Treat `resolutionScope`, `component`, `failureKind` and optional `httpStatus` as reported symptoms. Only explicit transfer statuses qualify. For 429, gateway errors or timeouts, apply the [recovery rules](#container-diagnostics). Investigate access, missing artifacts, TLS, metadata and checksum errors directly. Keep strict checksums to reject missing or inconsistent content even after the connector's built-in reread. Never infer a cause from `unknown` or retry on log text alone.
 
+<a id="maven-efficiency"></a>
+## Maven demand and reuse decision
+
+**Keep the current transport and private repositories.** Two of nine original
+pushes stopped on a visible 429. We lack the volume and time data needed to
+justify a proxy.
+
+### What stopped on main
+
+For each push to `main` in `.github/workflows/ci.yml` from #135 through #163,
+match the job and its annotations by run, attempt and revision. Read all attempts
+and count the bounded Java service step once per original run. Seven passed,
+two stopped during download. None were skipped, cancelled or unobservable.
+A dash means there was no second attempt. Each retry kept the same SHA.
+
+| Run | SHA | Attempt 1 | Attempt 2 |
+| --- | --- | --- | --- |
+| [51356351099](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51356351099) | `b31c152dfe29` | PASS | — |
+| [51447162297](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51447162297) | `79df2b271685` | PASS | — |
+| [51686248259](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51686248259) | `1aa2294d8433` | PASS | — |
+| [51745971122](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51745971122) | `bca2c99462b6` | [HTTP 429](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51745971122/job/159967598176) | [PASS](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51745971122/job/159972620942) |
+| [51840671194](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51840671194) | `3d079cc48ace` | PASS | — |
+| [51856918680](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51856918680) | `e3d496f9bcf2` | PASS | — |
+| [51948314024](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51948314024) | `cde1d51ec0fc` | PASS | — |
+| [51963071693](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51963071693) | `f92991ca066a` | PASS | — |
+| [52012427518](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518) | `e1b8733428db` | [HTTP 429](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518/job/160817693382) | [PASS](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518/job/160820732092) |
+
+Both failures reported `dependency-resolution`, `maven-resources-plugin` and
+`http-rate-limit` before Surefire. The first #163 job had already passed the
+shared checks including synthetic custody. Collection and retirement completed.
+Exclude PRs, experiments, Docker failures, JUnit text and synthetic 429s.
+**2/9 counts visible terminal failures.** A passing job can hide native retries.
+The exact failed URL, quota source and HTTP error rate remain unknown. On recurrence,
+preserve the first attempt and follow the [recovery limit](#container-diagnostics)
+on the same SHA. Stop if recovery is uncertain or the one retry fails.
+
+### Observed local transfers
+
+In [PR #164, attempt 1](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52014265551/job/160823561368)
+on `0bee2a66f7fd`, both cold graphs returned 52 matching HTTP 200 bodies.
+Each wrote 4,312 B (9 POMs 1,962 B, 8 metadata files 1,112 B, 9 JARs 198 B,
+26 checksums 1,040 B). Neither graph repeated a GET.
+
+| Loopback graph | Peak handlers | First GET to last write (ms) | Maven process (ms) |
+| --- | ---: | ---: | ---: |
+| Original | 5 | 1,037 | 1,768 |
+| Two thread limits | 2 | 1,775 | 2,519 |
+
+One controlled pair includes artificial delays. The local window includes
+intervening waits and excludes startup. It is unavailable without GETs or
+with incomplete responses. Process time covers the entire invocation.
+Neither duration measures production resolution.
+
+Across this job's 18 probes and two graphs, `loopbackTotals` counts 142 GETs,
+11 repeats of a path within a case (9 status retries plus 2 checksum-related
+rereads), 8 synthetic 429s and one unanswered GET. Refused connections and
+TLS failures precede HTTP. Body writes totalled 10,696 B. Of these, 10,616 B
+matched individual fixture bodies. The two wrong checksums account for 80 B.
+A matching POM alone cannot satisfy strict verification.
+
+Count bytes accepted by the server socket, including any error bodies and
+known partial prefixes. Exclude headers and transport overhead. Client receipt
+remains unknown. Missing observations invalidate a sample. An interrupted write
+can provide a lower bound only. Never infer delivery from `Content-Length`.
+Keep these mixed case totals separate from any savings estimate.
+
+### Offline upper bound
+
+From the repository root with Python 3.11 or later, run
+`python3 -B -I -S implementation/tests/integration/maven-reuse.py`.
+This optional model uses the same fixed graph in memory, without starting
+Maven, writing files or contacting a server. Run its regressions with
+`python3 -B -I -S implementation/tests/unit/test_java_consumer.py MavenReuse`.
+
+| Two modeled reads | Origin GETs | Origin body bytes | Logical fill bytes | Verified pairs |
+| --- | ---: | ---: | ---: | ---: |
+| Cold control | 104 | 8,624 | 0 | 52 |
+| Same scope, 3,072 B limit | 68 | 5,744 | 2,880 | 52 |
+| Same scope, 1,536 B limit | 76 | 7,138 | 1,486 | 52 |
+| Expired, withdrawn or different origin or trust | 104 | 8,624 | 2,880 | 52 |
+
+Every miss costs one GET per attempted body and sidecar, counting all bytes
+returned. The trusted origin fills the read-only view during the first 52 GETs.
+Each logical entry costs payload plus 40 B for its checksum, in fixture order,
+leaving 192 B at full fill. The view expires at 60 simulated seconds or on
+withdrawal and disappears with the process. Fill excludes indexes, memory
+overhead and physical storage costs.
+
+Recheck the SHA-256 reference and the strict SHA-1 sidecar on each use.
+Only exact release POM and JAR identities, versions, digests, origin and trust
+can hit. Job output never populates the view. Always request mutable metadata
+and its checksums (16 GETs, 1,432 B per read). At best, 18 hits save 36 GETs
+and 2,880 B over two reads. With zero capacity both reads are cold.
+A terminal 429 at the second read's first metadata lookup leaves 27 verified
+pairs in each arm. The model adds no retries. A 429, partial body or missing
+or wrong checksum preserves incurred costs and yields `saved=null`.
+Changed coverage or failed verification also rules out a gain.
+
+### Decision boundary
+
+Keep the current configuration. The single proposed next step, subject to owner
+approval, is aggregate measurement on ordinary cold Java jobs. Count transfers,
+retries, statuses and actual body bytes by type inside the trusted transport.
+Time resolution explicitly with a monotonic clock. Keep attempt identity and
+completeness, excluding paths, URLs, headers and remote text. Requests and
+bytes per real job, resolution p95 and financial savings are unknown.
+Only compare complete, equivalent jobs and report failures separately. Before
+reporting a percentile, specify the population, sample size and method.
+
+Consider an isolated pilot only with separate authorization if measured costs
+or repeated incidents justify operation, storage and transfer charges.
+Require approved origins, an isolated trusted writer, read-only consumers,
+strict integrity, quotas, expiry and withdrawal. On integrity, isolation or cost
+regression, withdraw access and return to cold private resolution. This study
+changes no product settings. To withdraw it, revert its test and documentation
+changes together and rerun the original transport suite.
+
 ## Renewed delivery and durable custody — 10 November 2026
 
 Both fresh deliveries PASS on actual engine
