@@ -219,6 +219,89 @@ class ResolverTelemetry(unittest.TestCase):
             os.fstat(fd)
 
 
+class ResolverCI(unittest.TestCase):
+    t = load('../implementation/tests/integration/maven-telemetry.py')
+    env = dict(GITHUB_ACTIONS='true', GITHUB_EVENT_NAME='pull_request', GITHUB_JOB='tests',
+               GITHUB_RUN_ID='1234', GITHUB_RUN_ATTEMPT='2', GITHUB_SHA='a'*40, GP_PR_HEAD='b'*40)
+
+    def test_exact_host_identity_and_scope(self):
+        identity = self.t.identity(self.env)
+        self.assertEqual(identity['revision'], 'a'*40)
+        self.assertEqual(identity['head'], 'b'*40)
+        self.assertEqual(identity['ciRunAttempt'], '2')
+        push = self.t.identity(dict(self.env, GITHUB_EVENT_NAME='push', GP_PR_HEAD=''))
+        self.assertEqual(push['head'], push['revision'])
+        self.assertNotEqual(push['event'], identity['event'])
+        for changes in (dict(GITHUB_JOB='producer'), dict(GITHUB_RUN_ID='012'), dict(GITHUB_RUN_ATTEMPT=''),
+                        dict(GITHUB_EVENT_NAME='workflow_dispatch'), dict(GITHUB_ACTIONS='false'),
+                        dict(GITHUB_SHA='a'*40+'\n::notice::PRIVATE'), dict(GP_PR_HEAD=''),
+                        dict(GITHUB_EVENT_NAME='push'), dict(GP_PR_HEAD='a'*40),
+                        dict(GITHUB_SHA='0'*40), dict(GP_PR_HEAD='0'*40)):
+            self.assertIsNone(self.t.identity({**self.env, **changes}))
+
+    def test_missing_and_cancelled_are_distinct_and_not_counted_twice(self):
+        for category, expected in [('interrupted', 'CANCELLED'), ('preparation-failure', 'UNAVAILABLE')]:
+            meter = self.t.Meter(self.env)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                for _ in range(2):
+                    meter.publish(dict(category=category, reason='\n::error::PRIVATE', processExitCode=None))
+            self.assertNotIn('PRIVATE', out.getvalue())
+            self.assertEqual(out.getvalue().count('::notice '), 1)
+            notice = json.loads(out.getvalue().split('::')[-1])
+            self.assertEqual(notice['status'], expected)
+            self.assertIsNone(notice['transfers'])
+
+    def test_compile_fallback_executes_the_original_arguments_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            # No compiler is available on this synthetic PATH. The consumer must still execute.
+            stub = root/'mvn'
+            stub.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\nexit 9\n')
+            stub.chmod(0o700)
+            meter = self.t.Meter(self.env)
+            try:
+                prefix = meter.prepare(root)
+                self.assertEqual((root / 'ResolverMeter.java').read_bytes(),
+                                 (ROOT/'implementation/tests/integration/ResolverMeter.java').read_bytes())
+                command = [arg.replace('/work/', d + '/').replace('/tmp/gp-meter', d + '/classes') for arg in prefix]
+                result = subprocess.run([*command, 'mvn', *J.MAVEN_ARGS, 'verify'], env=dict(PATH=d),
+                                        cwd=d, capture_output=True, timeout=5, text=True)
+                self.assertEqual(result.returncode, 9)
+                self.assertEqual(result.stdout.splitlines(), [*J.MAVEN_ARGS, 'verify'])
+                self.assertEqual(result.stderr, '')
+            finally:
+                meter.capture(True)
+            self.assertIsNone(meter.transfers)
+
+    def test_make_failure_before_maven_keeps_both_diagnostics(self):
+        import shutil
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            (root/'python3').symlink_to(sys.executable)
+            docker = root/'docker'
+            docker.write_text('#!/bin/sh\necho "::notice::PRIVATE" >&2\nexit 1\n')
+            docker.chmod(0o700)
+            output = root / 'service'
+            cmd = [shutil.which('make', path=os.defpath), '-C', str(ROOT/'implementation'), 'test-java',
+                   'JAVA_TEST_OUTPUT=' + str(output), '--silent', '--no-print-directory']
+            result = subprocess.run(cmd, env=dict(self.env, PATH=d, GP_RESOLVER_TELEMETRY='1'),
+                                    text=True, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 2)
+            self.assertNotIn('PRIVATE', result.stdout + result.stderr)
+            self.assertEqual(result.stdout.count('::error title=Java test summary::'), 1)
+            line, = [line for line in result.stdout.splitlines() if line.startswith('::notice ')]
+            record = json.loads(line.split('::')[-1])
+            self.assertEqual((record['status'], record['reason']), ('UNAVAILABLE', 'before-maven'))
+            self.assertIsNone(record['transfers'])
+
+    def test_workflow_opt_in_is_confined_to_one_step(self):
+        ci = (ROOT/'.github/workflows/ci.yml').read_text()
+        positive = ci.split('name: Run bounded Java service tests')[1].split('- name:')[0]
+        self.assertIn('GP_RESOLVER_TELEMETRY:', positive)
+        self.assertIn('github.event.pull_request.head.sha', positive)
+        self.assertEqual(ci.count('GP_RESOLVER_TELEMETRY:'), 1)
+
+
 class MavenTraffic(unittest.TestCase):
     """Only fixed loopback fixtures, never an upstream repository."""
     m = MavenLoopback.transport
@@ -1393,12 +1476,12 @@ class CollectionBoundary(unittest.TestCase):
     def retire(self, *args, **kwargs):
         self.retired = True
 
-    def run_mock(self):
+    def run_mock(self, meter=None):
         with patch.object(J, 'capacity'), patch.object(J, 'docker', side_effect=self.docker), \
              patch.object(J.subprocess, 'run', side_effect=self.execute), \
              patch.object(J, 'cleanup', side_effect=self.retire) as cleanup:
             try:
-                J.run(ROOT/'templates/java-http/service', self.out)
+                J.run(ROOT/'templates/java-http/service', self.out, meter=meter)
             finally:
                 self.cleanup_calls = cleanup.call_count
 
@@ -1407,6 +1490,104 @@ class CollectionBoundary(unittest.TestCase):
             if file.is_file():
                 self.assertNotIn(self.sentinel.read_bytes(), file.read_bytes(), str(file))
         self.assertFalse((self.out/'java-tests.json').exists())
+
+    def test_interruption_during_publication_keeps_the_first_error(self):
+        meter = ResolverCI.t.Meter(ResolverCI.env)
+        self.exit, self.state = 1, exited(ExitCode=1)
+        with patch.object(meter, 'publish', side_effect=KeyboardInterrupt):
+            with self.assertRaisesRegex(ValueError, 'Java test process'):
+                self.run_mock(meter)
+        self.assertFalse(self.work.exists())
+        self.assertIsNone(meter.channel.fd)
+
+    def test_signal_during_execution_retires_channel_and_keeps_cancellation(self):
+        import signal
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            self.out = self.root / str(sig)
+            self.produce = lambda: signal.raise_signal(sig)
+            meter = ResolverCI.t.Meter(ResolverCI.env)
+            previous = signal.signal(sig, signal.default_int_handler)
+            try:
+                with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaises(KeyboardInterrupt):
+                    self.run_mock(meter)
+            finally:
+                signal.signal(sig, previous)
+            self.assertEqual(self.cleanup_calls, 1)
+            self.assertFalse(self.work.exists())
+            self.assertIsNone(meter.channel.fd)
+            self.assertEqual(json.loads(out.getvalue().split('::')[-1])['status'], 'CANCELLED')
+
+    def test_complete_zero_window_does_not_read_log_or_use_other_invocation(self):
+        import hmac
+        t = ResolverCI.t
+        meter = t.Meter(ResolverCI.env)
+        def produce():
+            slot = self.work / t.NAME
+            fields = t.FRAME.pack(b'GPM1', 0, 1, 0, 0, 0, 0, 1, 0, 1, 0, 73, 0, *([0]*18))
+            slot.write_bytes(fields + hmac.digest(slot.read_bytes(), fields, 'sha256'))
+            (self.out/'unit-tests.log').write_text('::notice::PRIVATE HTTP 429')
+        self.produce = produce
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.run_mock(meter)
+        self.assertEqual(out.getvalue().count('::notice '), 1)
+        self.assertNotIn('PRIVATE', out.getvalue())
+        record = json.loads(out.getvalue().split('::')[-1])
+        self.assertEqual(record['status'], 'COMPLETE')
+        self.assertEqual(record['transfers']['progressBytes'], 73)
+        self.assertEqual(record['transfers']['terminalHttp']['429'], 0)
+        self.assertEqual(record['transfers']['windowNs'], 0)
+        self.assertFalse(self.work.exists())
+        self.assertIsNone(meter.channel.fd)
+
+    def test_meter_failure_and_forged_stdout_cannot_change_service_result(self):
+        meter = ResolverCI.t.Meter(ResolverCI.env)
+        def tamper():
+            slot = self.work / ResolverCI.t.NAME
+            slot.unlink()
+            slot.write_bytes(b'::notice title=Maven telemetry::PRIVATE')
+            (self.out/'unit-tests.log').write_bytes(b'::notice title=Maven telemetry::PRIVATE')
+        self.produce = tamper
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            self.run_mock(meter)
+        self.assertEqual(self.cleanup_calls, 1)
+        self.assertTrue((self.out/'java-tests.json').is_file())
+        self.assertFalse(self.work.exists())
+        self.assertNotIn('PRIVATE', out.getvalue())
+        record = json.loads(out.getvalue().split('::')[-1])
+        self.assertEqual(record['status'], 'ERROR')
+        self.assertIsNone(record['transfers'])
+
+    def test_meter_on_verified_container_exit_preserves_failures_and_retirement(self):
+        import hmac
+        t = ResolverCI.t
+        meter = t.Meter(ResolverCI.env)
+        self.exit, self.state = 1, exited(ExitCode=1)
+        def produce():
+            slot = self.work / t.NAME
+            fields = t.FRAME.pack(b'GPM1', 42, 1, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, *([0]*18))
+            slot.write_bytes(fields + hmac.digest(slot.read_bytes(), fields, 'sha256'))
+        self.produce = produce
+        with contextlib.redirect_stdout(io.StringIO()) as out, self.assertRaisesRegex(ValueError, 'Java test process'):
+            self.run_mock(meter)
+        record = json.loads(out.getvalue().split('::')[-1])
+        self.assertEqual(record['status'], 'PARTIAL')
+        self.assertEqual(record['transfers']['terminalHttp']['429'], 1)
+        self.assertFalse(self.work.exists())
+        self.assertFalse((self.out/'java-tests.json').exists())
+        self.assertEqual(self.cleanup_calls, 1)
+
+    def test_meter_preparation_and_emit_errors_do_not_mask_collection_error(self):
+        meter = ResolverCI.t.Meter(ResolverCI.env)
+        self.produce = lambda: (self.report/'external.txt').symlink_to(self.sentinel)
+        with patch.object(meter, 'prepare', side_effect=OSError), patch.object(meter, 'publish', side_effect=OSError):
+            with self.assertRaises(J.UnsafeJavaOutput):
+                self.run_mock(meter)
+        self.assertEqual(self.cleanup_calls, 1)
+        self.assertTrue(self.work.exists())  # Unsafe collection still requires explicit recovery.
+        record = J.lifecycle.regular_json(self.out/'java-test-work.json')
+        J.retire_work(self.work, record, {self.work.parent})
+        self.assertFalse(self.work.exists())
+        self.assert_no_external()
 
     def test_external_report_symlink_never_collected(self):
         self.produce = lambda: (self.report/'external.txt').symlink_to(self.sentinel)

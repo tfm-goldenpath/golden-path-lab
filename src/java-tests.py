@@ -795,7 +795,7 @@ def container_fields(stage, error, observed):
         return {}
 
 
-def run(service, output, *, actions_annotation=False):
+def run(service, output, *, actions_annotation=False, meter=None):
     errors, observed, diagnostic_reports = [], {}, []
     work, started, work_record = None, None, None
     status, retired, collected, work_removed, receipt_ready = 1, False, False, False, False
@@ -832,9 +832,14 @@ def run(service, output, *, actions_annotation=False):
             shutil.copytree(service/'src', app/'src', symlinks=False)
             (work/'.started').touch()
             started = (work/'.started').stat().st_mtime_ns
-            status, _, _, retired, execution_errors = execute(work, output,
-                ['mvn', *MAVEN_ARGS, 'verify'],
-                observation=observed)
+            argv = ['mvn', *MAVEN_ARGS, 'verify']
+            if meter is not None:
+                # The trusted CI adapter can prefix this one invocation. No consumer hook.
+                try:
+                    argv = [*meter.prepare(work), *argv]
+                except Exception:
+                    pass  # Observation setup cannot prevent the original command.
+            status, _, _, retired, execution_errors = execute(work, output, argv, observation=observed)
             errors.extend(execution_errors)
         except BaseException as error:
             errors.append(('preparation' if not observed else 'execution', error))
@@ -844,6 +849,13 @@ def run(service, output, *, actions_annotation=False):
                 retired = True
             except BaseException as cleanup_error:
                 errors.append(('cleanup', cleanup_error))
+    if meter is not None:
+        try:
+            meter.capture(retired)
+        except KeyboardInterrupt as error:
+            errors.append(('execution', error))
+        except Exception:
+            pass  # Failed observations are reported separately after work retirement.
     if retired:
         try:
             (output/'java-test-exit.txt').write_text(str(status)+'\n')
@@ -953,6 +965,14 @@ def run(service, output, *, actions_annotation=False):
         if re.fullmatch(r'[1-9][0-9]{0,19}', value):summary[key] = value
     try:emit_summary(summary, annotation=actions_annotation)
     except BaseException:pass  # Diagnostic output never suppresses cleanup or the primary failure.
+    if meter is not None:
+        try:
+            meter.publish(summary)
+        except KeyboardInterrupt:
+            if not errors:
+                raise
+        except Exception:
+            pass  # Do not replace the first failure or change the exit status.
     if errors:
         primary = errors[0][1]
         for stage, error in errors[1:]:
@@ -961,11 +981,11 @@ def run(service, output, *, actions_annotation=False):
         raise primary
 
 
-def main(argv=None):
+def main(argv=None, *, meter=None):
     argv = sys.argv[1:] if argv is None else argv
     if len(argv) == 2 and argv[0] not in ('cleanup', 'cleanup-work'):
         try:
-            run(*argv, actions_annotation=True)
+            run(*argv, actions_annotation=True, meter=meter)
             return 0
         except BaseException:
             return 1  # run preserves the primary for API callers; the CLI prints no traceback.
