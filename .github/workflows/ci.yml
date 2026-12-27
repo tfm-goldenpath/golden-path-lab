@@ -172,6 +172,9 @@ jobs:
       - name: Run bounded Java service tests
         id: java
         if: steps.scope.outputs.scope != 'docs'
+        env:
+          GP_RESOLVER_TELEMETRY: '1'
+          GP_PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 tests/unit/test_java_consumer.py --real-service "$GP_CI_DIR/java-service-tests"
       - name: Exercise pinned Maven transport against isolated loopback fixtures
         id: resolution

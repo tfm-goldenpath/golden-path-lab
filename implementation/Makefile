@@ -75,4 +75,8 @@ deliver:
 .PHONY: test-java
 # Explicit opt-in; normal Node tests do not need Java or a builder container.
 test-java:
+ifeq ($(GP_RESOLVER_TELEMETRY),1)
+	python3 -B -I -S tests/integration/maven-telemetry.py "$(JAVA_TEST_OUTPUT)"
+else
 	python3 ../src/java-tests.py ../templates/java-http/service "$(JAVA_TEST_OUTPUT)"
+endif
