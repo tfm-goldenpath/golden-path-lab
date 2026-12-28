@@ -168,7 +168,10 @@ class Repository:
             name = paths[path.decode()]
             if name in entries or kind != 'blob' or mode not in ('100644', '100755') or not SHA.fullmatch(oid):
                 raise Invalid('unsafe-file', name)
-            data = self.git('cat-file', 'blob', oid, reason='base-history' if commit != self.head else 'git-input')
+            try:
+                data = self.git('cat-file', 'blob', oid, reason='base-history' if commit != self.head else 'git-input')
+            except Invalid as exc:
+                raise Invalid(exc.reason, name) from None
             file = File(mode, data)
             if file.entry() != (mode, oid):
                 raise Invalid('object-mismatch', name)

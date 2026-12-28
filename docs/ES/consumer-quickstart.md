@@ -51,13 +51,68 @@ identidad local declarada, nunca un repositorio alojado real.
 
 ## Actualizar un consumidor existente
 
-Seleccione el SHA revisado del motor y actualice `engine.commit` en el
-`golden-path.json` del consumidor. Compare `service/Dockerfile` y
-`service/.dockerignore` con los de `$ENGINE/templates/node-http/service/`.
-Copie exactamente los archivos de plantilla que hayan cambiado, incluidas las
-versiones de seguridad de Alpine. El motor rechaza un Dockerfile anterior aunque
-esté en Git. Conserve el código de la aplicación, revise y confirme juntos los
-cambios de configuración y plantilla y ejecute las comprobaciones siguientes.
+<a id="plan-consumer"></a>
+
+**Planifique antes de cambiar el pin.** Para Node y Java, use repositorios Git
+separados y limpios con las rutas absolutas anteriores. Anote el commit del
+consumidor y el pin original. Fije `ENGINE_SHA` al SHA revisado de 40 caracteres
+del HEAD del motor de destino. El motor necesita ambas revisiones en local y
+el origen exacto `https://github.com/tfm-goldenpath/golden-path-lab` sin `.git`.
+Si hace falta, prepare un clon completo aparte, fuera del planificador y sin
+modificar los remotos existentes. Deténgase ante una divergencia o retroceso.
+
+Se comprueba solo la configuración Git local. Si el consumidor tiene origen,
+debe coincidir exactamente con la URL HTTPS declarada. Sin origen figura
+`unverified`. Ningún resultado autentica un servidor. Use clones independientes
+con índice local, sin objetos compartidos, worktrees enlazados, inclusiones
+de configuración ni clonación parcial. Mantenga ambos repositorios estables
+durante la lectura. Cada archivo y el parche tienen un límite de 64 KiB.
+Revise el HEAD del consumidor y ambos commits del motor antes de editar.
+
+Desde cualquier directorio, use Python 3 y el Git del sistema con soporte para
+`--no-lazy-fetch` (compruébelo con `/usr/bin/git --no-lazy-fetch --version` en
+Linux). El planificador funciona sin red, Docker ni Maven. No ejecuta código
+del consumidor ni escribe archivos.
+
+```bash
+python3 -B -E -S "$ENGINE/implementation/scripts/dependencies/maintenance.py" plan-consumer --consumer "$CONSUMER" --target "$ENGINE_SHA"
+```
+
+Compare la plantilla fijada, el commit del consumidor y el destino. Añada
+`--json` para obtener `consumer-upgrade/v1` o `--diff` para revisar el parche
+unificado por stdout y el resumen por stderr. Nunca encadene la salida a Git.
+Para cada cambio, `changes` muestra el modo Git y el ID del blob antes y
+después. Repita el plan si cambia algún commit o archivo. El inventario
+compara el pin y los bytes de trabajo por separado. No comprueba permisos
+de ejecución ni demuestra la relación entre commits.
+
+| Salida | Decisión |
+| --- | --- |
+| 0 · `current` | Las rutas gestionadas coinciden. Revise el workflow aparte. |
+| 1 · `plan` | Revise solo las rutas `update`. Conserve los archivos `unchanged` y `aligned`. |
+| 1 · `review` | Deténgase ante cambios locales, simultáneos o contexto inseguro como datos privados en el JSON. Reconcilie manualmente. No hay parche parcial. |
+| 2 · `incomplete` | Compruebe revisiones, historial, orígenes, archivos ausentes y cambios en el índice o sin confirmar antes de reintentar. |
+
+Para Node, cambie solo `engine.commit` en `golden-path.json` y los fijos
+pendientes, `service/Dockerfile` o `service/.dockerignore`, en un único commit
+revisado. Respete bytes y permisos de ejecución de
+`$ENGINE/templates/node-http/service/`, incluidas las versiones de Alpine.
+Conserve identidad, fuentes, pruebas, `package.json`, `package-lock.json` y
+cualquier `quality-gate.json`. Revise las diferencias de
+`.github/workflows/ci.yml` aparte. El planificador nunca modifica workflows.
+
+Ejecute el inventario antes y después del cambio. La salida 1 enumera rutas
+desactualizadas.
+
+```bash
+python3 -B -E -S "$ENGINE/implementation/scripts/dependencies/maintenance.py" inventory --consumer "$CONSUMER"
+```
+
+Tras el commit, exija `current` e inventario `compatible` (ambos con salida 0).
+Ejecute `check` y las pruebas siguientes antes de plantearse la entrega.
+La coincidencia no demuestra seguridad ni autoriza el despliegue. Para recuperar,
+restaure juntos el pin y los fijos desde una revisión aprobada cuya seguridad
+siga verificada. Conserve los cambios ajenos y repita los controles con ese motor.
 
 El productor experimental simula primero la resolución de APK en la imagen Node
 fijada con índices firmados recién descargados. Con el repositorio completo y

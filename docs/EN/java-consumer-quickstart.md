@@ -195,21 +195,28 @@ The signed snapshot supplies the index and the Ubuntu archive supplies the bytes
 An existing checkout needs a manual migration. Mixing engines and Dockerfiles
 fails `check` before consumer code runs, as does mixing Surefire 3.6.1 and 3.7.0 POMs.
 
-1. Record the current consumer commit and engine SHA. Compare
-   `templates/java-http/` at the old and new reviewed engine revisions.
-   Review local differences before editing. Preserve service identity,
-   sources, tests, resources and any `service/quality-gate.json`.
-2. In one dedicated consumer commit, update `engine.commit` in
-   `golden-path.json` to the new full SHA and match `service/pom.xml`,
-   `service/Dockerfile` and `service/.dockerignore` byte for byte to the new
-   template. Review any changes to `.github/workflows/ci.yml` alongside them.
-   Stop delivery on conflicts.
-3. Before and after migration, compare with the clean target engine using
-   `python3 -B "$ENGINE/implementation/scripts/dependencies/maintenance.py" inventory --consumer "$CONSUMER"`.
-   Exit 1 lists stale paths. Require exit 0 and `compatible` before running
-   `check` and the development delivery above. Repeat `quality` if enabled.
-   File alignment alone cannot authenticate packages. Check installed versions
-   against the SBOM for the deployed digest and review the OS scan.
+**Before editing**, follow the [shared planner setup and exit codes](consumer-quickstart.md#plan-consumer).
+Keep the original pin and point `ENGINE` at a separate clean checkout of the
+reviewed `ENGINE_SHA` with both revisions available locally. Run these commands
+separately before and after the migration commit. A stale inventory exits 1.
+
+```bash
+python3 -B -E -S "$ENGINE/implementation/scripts/dependencies/maintenance.py" plan-consumer --consumer "$CONSUMER" --target "$ENGINE_SHA"
+python3 -B -E -S "$ENGINE/implementation/scripts/dependencies/maintenance.py" inventory --consumer "$CONSUMER"
+```
+
+Planning is offline and read-only, even without Docker or Maven. If the result
+is `plan`, append `--diff` to the first command for review. Stop on `review`
+or `incomplete`. Resolve conflicts and missing history before continuing.
+
+In one dedicated commit update only `engine.commit` in `golden-path.json` and
+the pending fixed files. Match `service/pom.xml`, `service/Dockerfile` and
+`service/.dockerignore` to `$ENGINE/templates/java-http/` in bytes and executable
+modes. Preserve identity, sources, tests, resources and `service/quality-gate.json`.
+Review `.github/workflows/ci.yml` separately. After committing require `current`
+and inventory `compatible` (both exit 0), then run `check`, tests and any enabled
+`quality` gate. The plan cannot authorize delivery or authenticate packages.
+Check installed versions against the deployed digest's SBOM and review the OS scan.
 
 **Recovery.** On failure, isolate the affected service. Restore the engine pin
 and fixed files together from an approved, verified safe revision, preserving

@@ -183,22 +183,31 @@ Un consumidor existente requiere migración manual. Si mezcla revisiones del mot
 y el Dockerfile o del POM de Surefire 3.6.1 y 3.7.0, `check` falla antes de
 ejecutar código del consumidor.
 
-1. Anote el commit actual del consumidor y el SHA del motor. Compare
-   `templates/java-http/` en las revisiones anterior y nueva del motor.
-   Revise las diferencias locales antes de editar. Conserve la identidad del
-   servicio, fuentes, pruebas, recursos y, si existe, `service/quality-gate.json`.
-2. En un único commit dedicado del consumidor, actualice `engine.commit` en
-   `golden-path.json` al nuevo SHA completo y haga coincidir `service/pom.xml`,
-   `service/Dockerfile` y `service/.dockerignore` byte a byte con la plantilla
-   nueva. Revise también los cambios de `.github/workflows/ci.yml`. Detenga
-   la entrega si hay conflictos.
-3. Antes y después de migrar, compare con el motor de destino limpio mediante
-   `python3 -B "$ENGINE/implementation/scripts/dependencies/maintenance.py" inventory --consumer "$CONSUMER"`.
-   El código 1 enumera las rutas desactualizadas. Exija 0 y `compatible` antes de
-   ejecutar `check` y la entrega de desarrollo anteriores. Repita `quality` si está
-   habilitado. La coincidencia de archivos por sí sola no autentica paquetes.
-   Contraste las versiones instaladas con el SBOM del digest desplegado y revise
-   el análisis del sistema operativo.
+**Antes de editar**, consulte la [preparación y los códigos del planificador común](consumer-quickstart.md#plan-consumer).
+Conserve el pin original y dirija `ENGINE` a un checkout limpio y separado del
+`ENGINE_SHA` revisado con ambas revisiones disponibles en local. Ejecute estos
+comandos por separado antes y después del commit de migración. Si hay rutas
+desactualizadas, el inventario devuelve 1.
+
+```bash
+python3 -B -E -S "$ENGINE/implementation/scripts/dependencies/maintenance.py" plan-consumer --consumer "$CONSUMER" --target "$ENGINE_SHA"
+python3 -B -E -S "$ENGINE/implementation/scripts/dependencies/maintenance.py" inventory --consumer "$CONSUMER"
+```
+
+El planificador solo lee datos locales y funciona sin red, Docker ni Maven.
+Si el resultado es `plan`, añada `--diff` al primer comando para revisarlo.
+Deténgase ante `review` o `incomplete`. Resuelva los conflictos y recupere el
+historial que falte antes de continuar.
+
+En un único commit dedicado cambie solo `engine.commit` en `golden-path.json`
+y los fijos pendientes. Respete los bytes y permisos de ejecución de
+`service/pom.xml`, `service/Dockerfile` y `service/.dockerignore` según
+`$ENGINE/templates/java-http/`. Conserve identidad, fuentes, pruebas, recursos
+y `service/quality-gate.json`. Revise `.github/workflows/ci.yml` por separado.
+Tras el commit, exija `current` e inventario `compatible` (ambos con salida 0).
+Ejecute `check`, las pruebas y, si está habilitado, `quality`. El plan no
+autoriza la entrega ni autentica paquetes. Contraste las versiones instaladas
+con la SBOM del digest desplegado y revise el análisis del sistema operativo.
 
 **Recuperación.** En caso de fallo, aísle el servicio afectado. Restablezca juntos
 el SHA del motor y los archivos fijos desde una revisión segura, aprobada y verificada.
