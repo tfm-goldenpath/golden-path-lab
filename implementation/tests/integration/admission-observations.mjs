@@ -34,7 +34,7 @@ export function report(data) {
       'Case controls refer to the pair block. No per-case identity or I3 digest in the notices.');
     for (const step of profile.steps) lines.push('  '+step.id+' · '+step.observed+' · '+
       (step.matched ? explanations[step.id] : 'UNCONFIRMED · expected '+step.expected));
-    lines.push('Producer integrity '+profile.integrity+' · function '+profile.functional+
+    lines.push('Producer '+profile.producer+' · integrity '+profile.integrity+' · function '+profile.functional+
       ' · cleanup '+profile.cleanup+' · retention '+profile.retention);
   }
   return lines.join('\n');
@@ -42,8 +42,13 @@ export function report(data) {
 
 function options(args) {
   const values = new Map();
-  for (let i=0;i<args.length;i+=2) {
-    const key = args[i], value = args[i+1];
+  for (let i=0;i<args.length;i++) {
+    const key = args[i];
+    if (key === '--view' && !values.has(key)) {
+      values.set(key,true);
+      continue;
+    }
+    const value = args[++i];
     if (values.has(key) || !['--expect-sha','--run','--job','--attempt'].includes(key) ||
         (key === '--expect-sha' ? !revision(value) : !/^[1-9]\d{0,18}$/.test(value)))
       throw new Error();
@@ -52,15 +57,27 @@ function options(args) {
   const expected = values.get('--expect-sha');
   const [run,job,attempt] = ['--run','--job','--attempt'].map(key=>values.get(key));
   if ((run || job || attempt) && !(run && job && attempt)) throw new Error();
-  return {expected,source:run ? {run,job,attempt} : null};
+  return {view:values.has('--view'),expected,source:run ? {run,job,attempt} : null};
 }
 
 if (import.meta.main) {
   try {
-    const {source,expected} = options(process.argv.slice(2));
+    const {source,expected,view} = options(process.argv.slice(2));
     const data = {...await readJob(process.stdin,expected),source};
     console.log(report(data));
     process.exitCode = data.state === 'READ' ? 0 : 2;
+    if (view) {
+      const {start} = await import('./admission-observations/server.mjs');
+      const server = await start(data);
+      function stop() {
+        server.close();
+        server.closeAllConnections();
+      }
+      process.once('SIGINT',stop);
+      process.once('SIGTERM',stop);
+      console.log('http://127.0.0.1:'+server.address().port+'/');
+      console.log('Ctrl+C para cerrar / Press Ctrl+C to stop');
+    }
   } catch {
     console.error('ERROR · Check the job log, limits, identities and options. No reading available.');
     process.exitCode = 1;

@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Golden Path Lab · Admisión</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true">
+    <symbol id="shield" viewBox="0 0 24 24"><path d="m12 2 9 4v5q0 7-9 11-9-4-9-11V6zM8 11l3 3 5-6"/></symbol>
+    <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M6 6l12 12"/></symbol>
+    <symbol id="warn" viewBox="0 0 24 24"><path d="m12 3 10 17H2zM12 9v4m0 3v.1"/></symbol>
+    <symbol id="gap" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 10a3 3 0 1 1 4 3l-1 1m0 3v.1"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+    <symbol id="stack" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="note" viewBox="0 0 24 24"><path d="M5 2h10l4 4v16H5zM9 11h6m-6 4h6M14 2v5h5"/></symbol>
+  </svg>
+  <header>
+    <div class="bar">
+      <div class="brand">
+        <svg width="32" height="34" viewBox="0 0 36 37" aria-hidden="true">
+          <path fill="#143553" d="m1 22 17 10 17-10v5L18 37 1 27z"/>
+          <path fill="#027d78" d="m1 13 17 10 17-10v5L18 28 1 18z"/>
+          <path fill="#13a596" d="M1 9 18 0l17 9-17 10z"/>
+          <path stroke="white" fill="none" stroke-width="2.2" d="m11 10 5 3 9-6"/>
+        </svg>
+        Golden Path Lab
+      </div>
+      <span class="source" data-word="source">Fuente declarada · solo lectura</span>
+      <div class="language">
+        <button lang="es" aria-label="Español">ES</button>
+        <button lang="en" aria-label="English">EN</button>
+      </div>
+    </div>
+  </header>
+  <p id="error" role="alert" hidden>Lectura no disponible · Reading unavailable</p>
+  <noscript>Activa JavaScript · Enable JavaScript</noscript>
+  <main hidden>
+    <div class="context"><span id="job"></span><span id="scope"></span></div>
+    <nav>
+      <button id="f13" aria-controls="story"><svg class="icon" aria-hidden="true"><use href="#note"/></svg>F13 <span></span></button>
+      <button id="pair" aria-controls="story"><svg class="icon" aria-hidden="true"><use href="#stack"/></svg>L01 <span></span></button>
+    </nav>
+    <p id="warning" hidden></p>
+    <section id="story" aria-labelledby="question">
+      <div class="intro">
+        <div aria-live="polite">
+          <h1 id="question"></h1>
+          <p id="answer"></p>
+        </div>
+        <svg class="art" viewBox="0 0 245 124" aria-hidden="true">
+          <path d="M13 68h36q10 0 10 10v17h165M111 23h104q8 0 8 8v55" stroke="#90c8c0" fill="none" stroke-dasharray="4 5"/>
+          <g stroke="#126c70" stroke-width="1.6" stroke-linejoin="round">
+            <g transform="translate(49 10) rotate(-13 45 53)">
+              <rect x="0" y="12" width="79" height="87" rx="6" fill="#68cfbb"/>
+              <rect x="7" y="6" width="79" height="87" rx="6" fill="#b5ecda"/>
+              <path d="M20 0h51l21 21v60q0 6-6 6H20q-6 0-6-6V6q0-6 6-6z" fill="#fff"/>
+              <path d="M71 0v21h21" fill="#dbf2ee"/>
+              <path d="M27 21h23m-23 13h52M27 46h52M27 58h43M27 70h23" stroke-width="3" stroke-linecap="round"/>
+            </g>
+            <path d="m159 28 33 12v23q0 28-33 42-33-14-33-42V40z" fill="#13566a"/>
+            <path d="m166 24 33 12v23q0 28-33 42-33-14-33-42V36z" fill="#10998e"/>
+            <path d="m150 59 12 11 21-24" stroke="white" stroke-width="5" stroke-linecap="round" fill="none"/>
+            <path d="M26 38h12m-6-6v12m173 37h12m-6-6v12M140 10h8m-4-4v8"/>
+          </g>
+        </svg>
+      </div>
+      <div class="layout">
+        <article>
+          <h2 data-word="what"></h2>
+          <ol></ol>
+        </article>
+        <aside></aside>
+      </div>
+    </section>
+    <details>
+      <summary data-word="detail"></summary>
+      <dl id="references"></dl>
+      <h2 data-word="codes"></h2>
+      <div id="codes"></div>
+    </details>
+    <footer data-word="scope"></footer>
+  </main>
+</body>
+</html>

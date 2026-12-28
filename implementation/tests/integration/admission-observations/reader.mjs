@@ -54,10 +54,17 @@ export async function readJob(stream, expected) {
     if (lines === 1) line = line.replace(/^\uFEFF/,'');
     if (line.endsWith('\r')) line = line.slice(0,-1);
     const stamp = prefix.exec(line);
-    requireInput(stamp && !/[\r\0]/.test(line) &&
-      new Date(stamp[1]+'Z').toISOString() === stamp[1]+'.000Z');
+    requireInput(!/[\r\0\uFEFF]/.test(line));
+    if (!stamp) {
+      // Multiline action inputs (including runCmd and its blank terminator)
+      // continue without timestamps. Count the bytes and physical lines but
+      // never search continuation text for commands, notices or job markers.
+      requireInput(lines > 1 && !ended && !/^\d{4}-\d\d-\d\dT/.test(line));
+      return;
+    }
+    requireInput(new Date(stamp[1]+'Z').toISOString() === stamp[1]+'.000Z');
     const message = line.slice(stamp[0].length);
-    if (message.startsWith('Current runner version:')) requireInput(!named && lines === 1);
+    requireInput(message.startsWith('Current runner version: ') === (lines === 1));
     if (message.startsWith('Complete job name:')) {
       requireInput(!named && message === 'Complete job name: admission');
       named = true;
