@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Golden Path Lab · Redespliegue</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/style.css">
+  <script type="module" src="/app.mjs"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="compare" viewBox="0 0 24 24"><path d="M12 3v18M8 5H3v14h5m8-14h5v14h-5"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="inspect" viewBox="0 0 24 24"><path d="M8 5H5v16h14V5h-3M8 3h8v4H8zM9 14l2 2 4-5"/></symbol>
+    <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4"/><path d="M4 21v-2q0-5 8-5t8 5v2"/></symbol>
+    <symbol id="key" viewBox="0 0 24 24"><path d="M11 8a5.5 5.5 0 1 1 5 5L8 21H3v-5l2-2h3v-3z"/><circle cx="17" cy="7" r="1"/></symbol>
+    <symbol id="clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="list" viewBox="0 0 24 24"><path d="M4 6h1m4 0h11M4 12h1m4 0h11M4 18h1m4 0h11"/></symbol>
+    <symbol id="risk" viewBox="0 0 24 24"><path d="M8 2h8l6 6v8l-6 6H8l-6-6V8zM12 7v6m0 4h.01"/></symbol>
+    <symbol id="refresh" viewBox="0 0 24 24"><path d="M20 10a8 8 0 1 0-1 6m1-12v6h-6"/></symbol>
+    <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6m0-10h.01"/></symbol>
+  </svg>
+  <button id="skip" class="skip" data-text="skip"></button>
+  <header>
+    <div class="brand">
+      <svg width="35" height="36" viewBox="0 0 36 36" aria-hidden="true">
+        <path fill="#143553" d="m1 22 17 10 17-10v5L18 37 1 27z"/>
+        <path fill="#027d78" d="m1 13 17 10 17-10v5L18 28 1 18z"/>
+        <path fill="#13a596" d="M1 9 18 0l17 9-17 10z"/>
+        <path stroke="white" fill="none" stroke-width="2.2" d="m11 10 5 3 9-6"/>
+      </svg>
+      Golden Path Lab <span data-text="name"></span>
+    </div>
+    <span class="simulation" data-text="simulation">Simulación · sin cambios en el clúster</span>
+    <div id="languages">
+      <button lang="es" aria-label="Español">ES</button>
+      <button lang="en" aria-label="English">EN</button>
+    </div>
+  </header>
+  <p id="failure" role="alert" hidden>Vista no disponible · View unavailable</p>
+  <noscript>Activa JavaScript · Enable JavaScript</noscript>
+  <div id="workspace" hidden>
+    <aside>
+      <div class="heading">
+        <h2><span data-text="cases"></span> <span id="count" role="status"></span></h2>
+        <button id="clear" class="text" data-text="clear" hidden></button>
+      </div>
+      <label class="search">
+        <svg class="icon" aria-hidden="true"><use href="#search"/></svg>
+        <input id="query" type="search" autocomplete="off" maxlength="80">
+      </label>
+      <div class="filters">
+        <select id="family"></select>
+        <select id="result"></select>
+      </div>
+      <p id="empty" role="status" hidden data-text="empty"></p>
+      <nav id="operations"></nav>
+    </aside>
+    <main>
+      <div class="canvas">
+        <div class="heading top">
+          <h1 tabindex="-1" data-text="question"></h1>
+          <div class="compare">
+            <label>
+              <svg class="icon" aria-hidden="true"><use href="#compare"/></svg>
+              <span data-text="compare"></span>
+              <svg class="icon" aria-hidden="true"><use href="#down"/></svg>
+              <select id="second"></select>
+            </label>
+            <button type="button" class="text" data-text="close" id="close" hidden></button>
+          </div>
+        </div>
+        <div id="picked" aria-live="polite" class="sr"></div>
+        <div id="decision"></div>
+        <div id="time"></div>
+        <p class="limit" data-text="limit"></p>
+      </div>
+    </main>
+  </div>
+  <template id="illustration">
+    <svg viewBox="0 0 280 175" class="art" aria-hidden="true">
+      <defs>
+        <linearGradient id="top" x2="1" y2="1">
+          <stop stop-color="#fff"/><stop offset="1" stop-color="#bfe7e7"/>
+        </linearGradient>
+        <linearGradient id="glass" x2="0.2" y2="1">
+          <stop stop-color="#64ead0"/><stop offset="1" stop-color="#099a99"/>
+        </linearGradient>
+      </defs>
+      <g fill="none" stroke="#7ab8b8" stroke-width="1.2">
+        <path stroke-dasharray="4 4" d="m19 76 123 67 125-69M52 139l91-48 109 57"/>
+        <path d="m11 107 49 26 33-18m106-38 30-17h24M44 43l69 39"/>
+        <circle cx="11" cy="107" r="3"/><circle cx="44" cy="43" r="3"/><circle cx="256" cy="60" r="3"/>
+      </g>
+      <path d="m54 115 87-48 87 48-87 49z" fill="#087473" opacity=".12"/>
+      <g stroke="#15686e" stroke-linejoin="round" stroke-width="1.5">
+        <path d="m54 102 87 47 87-47v9l-87 48-87-48z" fill="#15686e"/>
+        <path d="m54 102 87 47v10l-87-48z" fill="#83d8ca"/>
+        <path d="m54 102 87-47 87 47-87 47z" fill="url(#top)"/>
+        <path d="m81 92 60-33 60 33-60 33z" fill="#36a49f" stroke-dasharray="3 4" opacity=".45"/>
+        <path d="M93 38v51l48 26V64z" fill="url(#glass)"/>
+        <path d="M141 64v51l48-26V38z" fill="#087b7c"/>
+        <path d="m93 38 48-26 48 26-48 26z" fill="#a2f5e1"/>
+        <path d="m112 28 48 26v14l9-5V49l-47-26z" fill="#f3fffb"/>
+        <path d="m101 76 18 10m-18-5 9 5" stroke="#fff" stroke-width="2"/>
+      </g>
+      <g transform="rotate(-14 194 83)">
+        <path stroke="#173858" stroke-width="11" stroke-linecap="round" d="m211 101 17 25"/>
+        <circle cx="194" cy="83" r="30" fill="#b5ecf2" stroke="#143553" stroke-width="5"/>
+        <circle cx="194" cy="83" r="25" fill="#f1ffff" opacity=".8"/>
+        <path d="m183 77 12-6 11 6v13l-11 6-12-6zM183 77l12 6 11-6m-11 6v13" stroke="#087b7c" stroke-width="2.4" fill="none"/>
+      </g>
+      <path stroke="#138a89" stroke-width="2" d="M67 52h12m-6-6v12m139-30h10m-5-5v10M36 93h8m-4-4v8"/>
+    </svg>
+  </template>
+</body>
+</html>
