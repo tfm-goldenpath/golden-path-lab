@@ -9,6 +9,7 @@ export const words = {
     checks:'Productor', integrity:'Integridad', functional:'Función', cleanup:'Limpieza', retention:'Retención',
     unmatched:'Sin confirmar', incomplete:'Los datos no permiten confirmar el recorrido completo.',
     partial:'Lectura parcial', read:'F13 y L01 leídos', unknown:'Sin datos suficientes para atribuir este paso.',
+    cleanupPending:'Los controles coincidieron con lo esperado. La retirada aún requiere revisión.',
     verify:'Consulta el aviso original y la retirada del perfil antes de sacar conclusiones.',
     scope:'Solo se leen avisos del job indicado. La entrada no autentica el origen, no verifica firmas ni autoriza entregas.',
     f13:{
@@ -44,6 +45,7 @@ export const words = {
     checks:'Producer', integrity:'Integrity', functional:'Function', cleanup:'Cleanup', retention:'Retention',
     unmatched:'Unconfirmed', incomplete:'The observations cannot establish the full sequence.',
     partial:'Partial reading', read:'F13 and L01 read', unknown:'Insufficient information to attribute this step.',
+    cleanupPending:'The observed controls matched expectations. Cleanup still needs review.',
     verify:'Review the original notice and profile cleanup before drawing conclusions.',
     scope:'Only notices from the stated job are read. Input cannot authenticate origin, verify signatures or grant delivery permission.',
     f13:{
@@ -91,6 +93,9 @@ export function story(data, key, lang) {
     probe('replacement','I2'),event('http',['l01-http-both'])
   ];
   const view = {...t[key],events};
-  if (!profile.complete) Object.assign(view,{answer:t.incomplete,protected:t.unknown,next:t.verify});
+  if (!profile.complete) {
+    if (events.every(x=>x.matched)) Object.assign(view,{answer:t.cleanupPending,next:t.verify});
+    else Object.assign(view,{answer:t.incomplete,protected:t.unknown,limit:t.unknown,next:t.verify});
+  }
   return view;
 }

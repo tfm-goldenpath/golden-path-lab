@@ -47,7 +47,7 @@ function details(t,profile) {
     reference(t.functional,profile.functional),reference(t.cleanup,profile.cleanup),
     reference(t.retention,profile.retention));
   $('#codes').replaceChildren(...profile.steps.map(step=>node('section','case',
-    node('h3','',step.id),node('dl','',reference(t.result,step.observed),
+    node('h3','',step.id),node('dl','',reference(t.result,step.matched ? step.observed : step.observed+' · '+t.unmatched),
       reference(t.expected,step.expected),reference(t.control,step.control)))));
 }
 
