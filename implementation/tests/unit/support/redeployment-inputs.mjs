@@ -9,31 +9,33 @@ const ids = ['statement','representation','signature','bundle'];
 export const scopeKeys = ['actor','controller','rights','trust','policy'];
 export const fields = ['consumer','source','commit','engine','config','environment','cluster',
   'namespace','namespaceUid','workload','workloadUid','serviceAccount','accountUid','command'];
-const token = s => typeof s === 'string' && /^[a-zA-Z0-9._/-]{1,128}$/.test(s);
-const positive = n => Number.isSafeInteger(n) && n > 0;
-const unique = a => Array.isArray(a) && a.length > 0 && new Set(a).size === a.length;
-const exact = (obj,keys) => obj && Object.getPrototypeOf(obj) === Object.prototype
+export const token = s => typeof s === 'string' && /^[a-zA-Z0-9._/-]{1,128}$/.test(s);
+export const positive = n => Number.isSafeInteger(n) && n > 0;
+export const unique = a => Array.isArray(a) && a.length > 0 && new Set(a).size === a.length;
+export const exact = (obj,keys) => obj && Object.getPrototypeOf(obj) === Object.prototype
   && same(Object.keys(obj).sort(),[...keys].sort());
 const one = (v,...opts) => opts.includes(v);
-const validTime = s => typeof s === 'string' && /^[1-9]\d{3}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s)
+export const validTime = s => typeof s === 'string' && /^[1-9]\d{3}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/.test(s)
   && Number.isFinite(Date.parse(s)) && new Date(s).toISOString() === s.slice(0,-1)+'.000Z';
 
-export function intent(i) {
+export const image = v => typeof v === 'string'
+  && /^registry\.invalid\/[a-z0-9-]+(?:\/[a-z0-9-]+)*@sha256:[0-9a-f]{64}$/.test(v);
+export const extras = v => Array.isArray(v) && v.every(s => typeof s === 'string' && s.length > 0);
+function intent(i) {
   return exact(i,[...fields,'image','replicas','extraImages']) && fields.every(k => token(i[k]))
-    && typeof i.image === 'string' && /^registry\.invalid\/[a-z0-9-]+(?:\/[a-z0-9-]+)*@sha256:[0-9a-f]{64}$/.test(i.image)
-    && positive(i.replicas) && Array.isArray(i.extraImages) && i.extraImages.every(s => typeof s === 'string' && s.length > 0);
+    && image(i.image) && positive(i.replicas) && extras(i.extraImages);
 }
 const state = s => exact(s,['deliveryId','generation','intent']) && hex(s.deliveryId)
   && positive(s.generation) && intent(s.intent);
 const scope = s => exact(s,scopeKeys) && scopeKeys.every(k => token(s[k]));
 
 export function validContext(g,r,f) {
-  return exact(g,['authorizationId','deliveryId','scope','intent','selection','contextSha256','sbomSha256',
+  return exact(g,['original','authorizationId','deliveryId','scope','intent','selection','contextSha256','sbomSha256',
     'maxReplicas','operations','from','until',...('reuse' in g ? ['reuse'] : [])])
     && (!('reuse' in g) || typeof g.reuse === 'boolean') && positive(g.maxReplicas)
     && unique(g.operations) && g.operations.every(o => operations.includes(o))
     && exact(r,['authorizationId','deliveryId','attemptId','operation','intent'])
-    && exact(f,['authorizationId','operation','scope','effective','now','authorization','key','cache',
+    && exact(f,['security','authorizationId','operation','scope','effective','now','authorization','key','cache',
       'registry','verifier','rights','destination','lineage','podUid','originalPodUid','attempts','deliveries',
       'previous','expected','response','live','selected','proofs'])
     && [g.authorizationId,g.deliveryId,g.contextSha256,g.sbomSha256,r.authorizationId,r.deliveryId,
@@ -57,7 +59,7 @@ export function validContext(g,r,f) {
 }
 
 function identities(list, proof = false) {
-  const keys = proof ? ['image','contextSha256','sbomSha256','authorizationId','verdict'] : [];
+  const keys = proof ? ['image','contextSha256','sbomSha256','authorizationId','scanSha256','verdict'] : [];
   return Array.isArray(list) && list.length === types.length
     && types.every(t => list.some(p => p?.type === t))
     && list.every(p => exact(p,['type',...ids,...keys]) && ids.every(k => hex(p[k])))
@@ -70,8 +72,11 @@ export function checkSelection(g,f,result) {
   const {deny,error,renew} = result;
   if (f.registry !== 'complete') error('REGISTRY_UNAVAILABLE');
   if (!Array.isArray(f.proofs)) return error('INVALID_INVENTORY');
+  if (![g.authorizationId,g.sbomSha256,g.contextSha256,g.original?.decision?.scanSha256].every(hex)
+      || !intent(g.intent)) return error('UNKNOWN_BINDING');
   const bound = p => p.image === g.intent.image && p.contextSha256 === g.contextSha256
-    && p.sbomSha256 === g.sbomSha256 && p.authorizationId === g.authorizationId;
+    && p.sbomSha256 === g.sbomSha256 && p.authorizationId === g.authorizationId
+    && hex(p.scanSha256) && p.scanSha256 === g.original?.decision?.scanSha256;
   const matches = (p,s) => p.type === s.type && ids.every(k => p[k] === s[k]);
   const selections = [g.selection,f.selected].filter(list => identities(list));
   for (const p of f.proofs) {
