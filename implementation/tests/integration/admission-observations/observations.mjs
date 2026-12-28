@@ -152,7 +152,9 @@ function journey(name, group, engine) {
   const integrity = ['PASS','ERROR','INCOMPLETE'].includes(result.integrity) ? result.integrity : 'UNKNOWN';
   const functional = receipt.functionalExitStatus === 0 ? 'PASS' :
     Number.isInteger(receipt.functionalExitStatus) ? 'FAILED' : 'UNKNOWN';
-  const complete = Object.keys(result).every(k=>scope.includes(k)) &&
+  const producer = result.producerExit === 0 && result.checkStatus === 'PASS' ? 'PASS' :
+    result.producerExit === undefined && result.checkStatus === undefined ? 'UNKNOWN' : 'ERROR';
+  const associated = Object.keys(result).every(k=>scope.includes(k)) &&
     Object.keys(receipt).every(k=>['schema','mode','operation','runId','finishedAt','exitStatus',
       'functionalExitStatus','cleanupStatus','retentionStatus','retained'].includes(k)) &&
     integrity === 'PASS' && revision(engine) && result.engineSha === engine &&
@@ -164,11 +166,18 @@ function journey(name, group, engine) {
     same(result.missingObservations,[]) && !group.has('unreached') && !group.has('blockingAnalysis') &&
     !Object.hasOwn(result,'reason') && ![...group.values()].some(x=>Object.hasOwn(x,'diagnostic')) &&
     receipt.schema === lifecycle+'/v1' && receipt.mode === 'development' && receipt.operation === 'run' &&
-    receipt.exitStatus === 0 && token(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/,receipt.finishedAt) &&
+    receipt.exitStatus === 0;
+  if (!associated) {
+    for (const step of steps) {
+      step.matched = false;
+      step.control = null;
+    }
+  }
+  const complete = associated && token(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/,receipt.finishedAt) &&
     Number.isFinite(Date.parse(receipt.finishedAt)) && cleanup === 'COMPLETE' && retention === 'REMOVED' &&
     functional === 'PASS' && steps.every(x=>x.matched);
   return {runId:runId ?? null,digest:digest ?? null,replacement:second ?? null,
-    integrity,functional,cleanup,retention,steps,complete};
+    producer,integrity,functional,cleanup,retention,steps,complete};
 }
 
 // Pure projection of parsed notices in log order. Framing is established only

@@ -63,3 +63,43 @@ test('never turn operational failure, missing observations or failed retirement 
     (_,f,o,p,c) => delete c.cases['l01-replacement-intact']
   ]) assert.equal((await read(change(edit))).state,'PARTIAL',String(edit));
 });
+
+test('pair case tuples alone cannot attribute a replacement or directed rejection',async () => {
+  for (const edit of [n=>n.splice(3,1),n=>n[3].integrity='ERROR',n=>n[3].producerExit=1]) {
+    const n = fixtures();
+    edit(n);
+    const data = await read(log(n));
+    assert.equal(data.pair.steps[0].observed,'ACCEPT');
+    assert.doesNotMatch(report(data),/I2 replaced I1|UPDATE rejected as expected/);
+  }
+});
+
+test('real CLI accepts BOM and inert multiline runner text without interpreting embedded commands', async () => {
+  const {spawnSync} = await import('node:child_process');
+  const {fileURLToPath} = await import('node:url');
+  const cli = fileURLToPath(new URL('../integration/admission-observations.mjs',import.meta.url));
+  const readCLI = input => spawnSync(process.execPath,[cli],{input,encoding:'utf8',env:{},timeout:5000});
+  const stamp = '2026-01-02T10:00:00.0000000Z ';
+  const block = [stamp+"  runCmd: bash -o pipefail <<'TRIAL'",'set -eu',
+    '##[notice]{"profile":"f13","section":"outcome"}','##[error]IGNORE_ME',
+    'Complete job name: unrelated','Cleaning up orphan processes','TRIAL','',stamp+'  checkoutPath: .'];
+  const original = log().toString();
+  const lines = original.split('\n');
+  lines.splice(2,0,...block);
+  const bytes = '\uFEFF'+lines.join('\r\n');
+  const good = readCLI(bytes);
+  assert.equal(good.status,0);
+  assert.equal(good.stdout,readCLI(original).stdout);
+  assert.doesNotMatch(good.stdout,/IGNORE_ME|TRIAL|checkoutPath/);
+  const missing = readCLI(bytes.replace(stamp+'##[notice]{"profile":"f13","section":"f13"',
+    '##[notice]{"profile":"f13","section":"f13"'));
+  assert.equal(missing.status,2);
+  assert.doesNotMatch(missing.stdout,/3 authenticated/);
+  for (const broken of [lines.slice(1).join('\n'),bytes+bytes,bytes.slice(0,-4),
+    bytes.replace('TRIAL\r\n\r\n','X'.repeat(65537)+'\n')]) {
+    const bad = readCLI(broken);
+    assert.equal(bad.status,1);
+    assert.equal(bad.stdout,'');
+  }
+  assert.equal(readCLI(original.slice(0,original.lastIndexOf(stamp))).status,2);
+});
