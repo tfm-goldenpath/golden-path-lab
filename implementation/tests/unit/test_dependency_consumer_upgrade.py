@@ -53,8 +53,9 @@ class Planner(unittest.TestCase):
         (self.consumer/PIN).write_text(json.dumps(self.config, indent=2)+'\n')
 
     def git(self, repo, *args, data=None):
-        return subprocess.run(['git', *args], cwd=repo, env=self.env, input=data, capture_output=True,
-                              timeout=10, check=True).stdout.decode().strip()
+        # Disposable fixture commits must not detach workers that outlive the test.
+        return subprocess.run(['git', '-c', 'maintenance.auto=false', *args], cwd=repo, env=self.env,
+                              input=data, capture_output=True, timeout=10, check=True).stdout.decode().strip()
 
     def commit(self, repo):
         self.git(repo, 'add', '-A')
@@ -72,6 +73,13 @@ class Planner(unittest.TestCase):
 
     def plan(self, *, code=1):
         return json.loads(self.invoke('--json', code=code).stdout)
+
+    def test_fixture_git_disables_background_maintenance(self):
+        for repo in (self.engine, self.consumer):
+            self.assertEqual(self.git(repo, 'config', '--type=bool', '--default=true',
+                                      '--get', 'maintenance.auto'), 'false')
+            self.assertEqual(self.git(repo, 'config', '--local', '--type=bool', '--default=true',
+                                      '--get', 'maintenance.auto'), 'true')
 
     def test_java_three_commits_and_workflow_review(self):
         plan = self.plan()
