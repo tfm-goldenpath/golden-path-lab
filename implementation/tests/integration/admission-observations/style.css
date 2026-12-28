@@ -17,6 +17,8 @@ html { scroll-padding-top:85px }
 .source { margin-left:auto; background:#ebf9f5; color:var(--teal); padding:6px 12px; font-size:13px;
   font-weight:650; gap:8px; border:1px solid #bce6de; border-radius:20px }
 .source::before { content:''; background:#0b8d7e; width:8px; height:8px; border-radius:50% }
+.source.annotations { background:#fff1df; color:#874310; border-color:#f3d9b8 }
+.source.annotations::before { background:currentColor }
 .language { padding:3px; background:#edf2f7; border-radius:9px }
 .language button { font-size:13px; padding:6px 11px; border-radius:7px }
 .language button[aria-pressed=true] { background:white; box-shadow:0 1px 3px #223a5626; color:#143553 }

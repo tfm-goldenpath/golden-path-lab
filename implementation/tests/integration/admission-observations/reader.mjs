@@ -1,4 +1,4 @@
-// Read one untrusted, time-prefixed Actions job, never a run archive.
+// Read one untrusted Actions job log or its check annotations, never a run archive.
 // Only parsed notice objects can cross this boundary. Do not retain log lines.
 import {summarize} from './observations.mjs';
 
@@ -41,20 +41,43 @@ export function parseNotice(body) {
   return data;
 }
 
-export async function readJob(stream, expected) {
+async function readLines(stream, consume) {
   const decoder = new TextDecoder('utf-8',{fatal:true,ignoreBOM:true});
   const buffer = Buffer.alloc(limits.lineBytes);
-  let length = 0, bytes = 0, lines = 0, named = false, ended = false, errors = false;
-  const records = [];
+  let length = 0, bytes = 0, lines = 0;
 
-  function consume() {
+  function finishLine() {
     requireInput(++lines <= limits.lines);
     let line = decoder.decode(buffer.subarray(0,length));
     length = 0;
     if (lines === 1) line = line.replace(/^\uFEFF/,'');
     if (line.endsWith('\r')) line = line.slice(0,-1);
-    const stamp = prefix.exec(line);
     requireInput(!/[\r\0\uFEFF]/.test(line));
+    consume(line,lines);
+  }
+
+  for await (const chunk of stream) {
+    requireInput(chunk instanceof Uint8Array && (bytes += chunk.length) <= limits.bytes);
+    let start = 0;
+    while (start < chunk.length) {
+      const newline = chunk.indexOf(10,start);
+      const end = newline < 0 ? chunk.length : newline;
+      requireInput(length + end - start <= buffer.length);
+      buffer.set(chunk.subarray(start,end),length);
+      length += end - start;
+      if (newline < 0) break;
+      finishLine();
+      start = end + 1;
+    }
+  }
+  requireInput(lines && !length);
+}
+
+export async function readJob(stream, expected) {
+  let named = false, ended = false, errors = false;
+  const records = [];
+  await readLines(stream,(line,lines) => {
+    const stamp = prefix.exec(line);
     if (!stamp) {
       // Multiline action inputs (including runCmd and its blank terminator)
       // continue without timestamps. Count the bytes and physical lines but
@@ -79,22 +102,27 @@ export async function readJob(stream, expected) {
     if (!body.trimStart().startsWith('{')) return; // tool notices are plain text
     requireInput(named && !ended && records.length < limits.notices);
     records.push(parseNotice(body));
-  }
-
-  for await (const chunk of stream) {
-    requireInput(chunk instanceof Uint8Array && (bytes += chunk.length) <= limits.bytes);
-    let start = 0;
-    while (start < chunk.length) {
-      const newline = chunk.indexOf(10,start);
-      const end = newline < 0 ? chunk.length : newline;
-      requireInput(length + end - start <= buffer.length);
-      buffer.set(chunk.subarray(start,end),length);
-      length += end - start;
-      if (newline < 0) break;
-      consume();
-      start = end + 1;
-    }
-  }
-  requireInput(named && !length);
+  });
+  requireInput(named);
   return summarize(records,{expected, ended, errors});
+}
+
+// gh --jq emits one [annotation_level,message] pair per physical line.
+// Only a native notice can contribute observations. Error text is never data.
+export async function readAnnotations(stream, expected) {
+  const records = [];
+  let errors = false, warnings = false;
+  await readLines(stream,(line,count) => {
+    requireInput(count <= limits.notices);
+    let pair;
+    try { pair = JSON.parse(line); }
+    catch { throw new Error('Invalid check annotation'); }
+    requireInput(Array.isArray(pair) && pair.length === 2);
+    const [level,message] = pair;
+    requireInput(typeof message === 'string' && ['notice','warning','failure'].includes(level));
+    if (level === 'failure') errors = true;
+    else if (level === 'warning') warnings = true;
+    else if (message.trimStart().startsWith('{')) records.push(parseNotice(message));
+  });
+  return summarize(records,{expected,annotations:true,errors,warnings});
 }

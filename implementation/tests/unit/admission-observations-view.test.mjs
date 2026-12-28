@@ -2,7 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixtures,log} from './support/admission-observation-fixture.mjs';
 import {readJob} from '../integration/admission-observations/reader.mjs';
-import {story,words} from '../integration/admission-observations/words.mjs';
+import {story,warning,words} from '../integration/admission-observations/words.mjs';
+
+test('complete controls from annotations still show a partial source in both languages', async () => {
+  const data = await readJob([log()]);
+  for (const lang of ['en','es']) {
+    assert.equal(warning(data,lang),'');
+    const input = {...data,state:'PARTIAL',annotations:true,gaps:['ANNOTATIONS_ONLY','NO_JOB_END']};
+    assert.match(warning(input,lang),lang === 'es' ?
+      /^PARTIAL.*anotaciones sin autenticar.*cierre.*resultado.*todos los avisos/ :
+      /^PARTIAL.*unauthenticated check annotations.*completion.*result.*all notices/);
+    for (const key of ['f13','pair']) assert.deepEqual(story(input,key,lang),story(data,key,lang));
+    input.gaps.push('RUNNER_ERROR','JAVA_OUTCOME_INCOMPLETE');
+    assert.match(warning(input,lang),/RUNNER_ERROR · JAVA_OUTCOME_INCOMPLETE/);
+  }
+});
 
 test('both translations cover every step once with a separate recommendation',async () => {
   const data = await readJob([log()]);

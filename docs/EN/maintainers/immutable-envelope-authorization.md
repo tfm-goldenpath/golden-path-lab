@@ -72,6 +72,69 @@ The experimental workflow checks the tested merge's ordered parents and combines
 
 Read the scope summary for the comparison, revisions and selected jobs. The shared CI profile is independent. For example, the maintainer decision in [#109](https://github.com/tfm-goldenpath/golden-path-lab/pull/109) still requires full shared CI, but a proven documentation-only stack needs just scope in this workflow. Changing the selector itself requires selection, producer, controller and admission.
 
+<a id="admission-observations"></a>
+### Read one completed admission job
+
+From the repository root on Linux, use Bash, the pinned Node and an existing
+`gh` session. Start with **check annotations** for this [#182 admission job](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52260393588/job/161630290728)
+from `experimental-envelope.yml` if you have Checks read access.
+
+```bash
+set -o pipefail
+gh api 'repos/tfm-goldenpath/golden-path-lab/check-runs/161630290728/annotations?per_page=100' \
+  --paginate --jq '.[] | [.annotation_level,.message]' |
+  node implementation/tests/integration/admission-observations.mjs --annotations \
+    --run 52260393588 --job 161630290728 --attempt 1 \
+    --expect-sha 14ca5e2f66573c0850a92b6177c16621e0232527 --view
+```
+
+Expect **PARTIAL (2)** even with three F13 and nine L01 observations.
+`ANNOTATIONS_ONLY` and `NO_JOB_END` mean the source cannot prove completion,
+exhaustiveness or authenticity. Keep the original order of all pages. The
+reader accepts the entire sequence forward or reversed, up to 128 pairs.
+Failure annotations add a gap. Free text never supplies decisions.
+
+If your existing access permits reading the **job log**, use this alternative.
+A 403 on logs can coexist with readable annotations. No permission change is needed.
+
+```bash
+set -o pipefail
+gh api repos/tfm-goldenpath/golden-path-lab/actions/jobs/161630290728/logs |
+  node implementation/tests/integration/admission-observations.mjs \
+    --run 52260393588 --job 161630290728 --attempt 1 \
+    --expect-sha 14ca5e2f66573c0850a92b6177c16621e0232527 --view
+```
+
+Open the printed loopback address on the same machine and select **EN**. Stop
+with **Ctrl+C**. Omit `--view` for terminal output only. No log or artifact is
+saved. If access fails, check Actions read permission and log expiry. An expired
+log cannot be reconstructed from retired development evidence.
+
+- **F13** separates missing results in CI, the unsent admission request
+  (`NOT_EXECUTED`) and later recovery with four statements on the same digest.
+- **L01** separates the I1 to I2 replacement from I3 UPDATE and Pod dry-run
+  denials. The pair block supplies the two digests. Case rows only carry the
+  decision and control. No I3 digest or independent per-row identity is available.
+
+In Bash, inspect `echo "${PIPESTATUS[@]}"` immediately after the pipeline.
+Expect `0 2` for annotations. Discard the reading if `gh` failed, even if a
+partial page reached Node. The reader cannot see the upstream exit code.
+
+For another job, check the job name, run and attempt with
+`gh api repos/tfm-goldenpath/golden-path-lab/actions/jobs/JOB_ID --jq '[.name,.run_id,.run_attempt,.check_run_url]'`.
+Take the check ID from `check_run_url` and update all references together. Use the
+`checkout` SHA in the scope notice for `--expect-sha`. PR head and current main
+can differ. Run, job and attempt are operator labels. The reader cannot
+authenticate stdin, bind labels to it, verify signatures or grant permission.
+
+For logs, use the full timestamped job stream with runner start, job name, native
+`##[notice]` lines and end marker. Untimestamped continuations are inert.
+Limits are 8 MiB, 50,000 lines, 64 KiB per line and 128 JSON notices of up to
+4 KiB each. With a successful pipe, reader exits are **0 READ** for a complete
+reading, **2 PARTIAL** for gaps or failures, **1 ERROR** for invalid input or
+options. An expected denial can match. Neither READ nor a profile PASS settles
+the job verdict. Check retirement separately. The fixed matrix stays PARTIAL.
+
 ### Reproduce the compatibility matrix
 
 Run one profile at a time in the pinned checkout. Wait for successful cleanup and retirement before continuing. Each independent consumer pins the engine commit. The fixed profile runs the detailed admission matrix.

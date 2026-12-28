@@ -2,6 +2,8 @@
 export const words = {
   es:{
     title:'Admisión', source:'admission · fuente declarada · solo lectura', navigate:'Recorridos',
+    annotationSource:'Anotaciones · fuente declarada · solo lectura',
+    annotationWarning:'Solo se leen anotaciones sin autenticar. No confirman el cierre del job, su resultado ni que estén todos los avisos.',
     run:'Ejecución', attempt:'Intento', unspecified:'Referencia sin indicar',
     job:'Job', what:'Qué ocurrió', protected:'Qué se protegió', limit:'Qué falta', next:'Recomendación',
     detail:'Referencias y retirada', codes:'Observaciones por control', control:'Control', expected:'Esperado',
@@ -9,6 +11,7 @@ export const words = {
     checks:'Productor', integrity:'Integridad', functional:'Función', cleanup:'Limpieza', retention:'Retención',
     unmatched:'Sin confirmar', incomplete:'Los datos no permiten confirmar el recorrido completo.',
     partial:'Lectura parcial', read:'F13 y L01 leídos', unknown:'Sin datos suficientes para atribuir este paso.',
+    cleanupPending:'Los controles coincidieron con lo esperado. La retirada aún requiere revisión.',
     verify:'Consulta el aviso original y la retirada del perfil antes de sacar conclusiones.',
     scope:'Solo se leen avisos del job indicado. La entrada no autentica el origen, no verifica firmas ni autoriza entregas.',
     f13:{
@@ -37,6 +40,8 @@ export const words = {
   },
   en:{
     title:'Admission', source:'admission · declared source · read only', navigate:'Journeys',
+    annotationSource:'Annotations · declared source · read only',
+    annotationWarning:'Only unauthenticated check annotations are available. They cannot establish job completion, the overall result or whether all notices are present.',
     run:'Run', attempt:'Attempt', unspecified:'Reference not provided',
     job:'Job', what:'What happened', protected:'What was protected', limit:'What is missing', next:'Recommendation',
     detail:'References and cleanup', codes:'Observations by control', control:'Control', expected:'Expected',
@@ -44,6 +49,7 @@ export const words = {
     checks:'Producer', integrity:'Integrity', functional:'Function', cleanup:'Cleanup', retention:'Retention',
     unmatched:'Unconfirmed', incomplete:'The observations cannot establish the full sequence.',
     partial:'Partial reading', read:'F13 and L01 read', unknown:'Insufficient information to attribute this step.',
+    cleanupPending:'The observed controls matched expectations. Cleanup still needs review.',
     verify:'Review the original notice and profile cleanup before drawing conclusions.',
     scope:'Only notices from the stated job are read. Input cannot authenticate origin, verify signatures or grant delivery permission.',
     f13:{
@@ -72,6 +78,15 @@ export const words = {
   }
 };
 
+export function warning(data,lang) {
+  const t = words[lang];
+  if (data.annotations) {
+    const other = data.gaps.filter(code=>code !== 'ANNOTATIONS_ONLY' && code !== 'NO_JOB_END');
+    return ['PARTIAL',t.annotationWarning,...other].join(' · ');
+  }
+  return data.state === 'READ' ? '' : t.partial+' · '+data.gaps.join(' · ');
+}
+
 export function story(data, key, lang) {
   const t = words[lang], profile = data[key];
   const items = new Map(profile.steps.map(step=>[step.id,step]));
@@ -91,6 +106,9 @@ export function story(data, key, lang) {
     probe('replacement','I2'),event('http',['l01-http-both'])
   ];
   const view = {...t[key],events};
-  if (!profile.complete) Object.assign(view,{answer:t.incomplete,protected:t.unknown,next:t.verify});
+  if (!profile.complete) {
+    if (events.every(x=>x.matched)) Object.assign(view,{answer:t.cleanupPending,next:t.verify});
+    else Object.assign(view,{answer:t.incomplete,protected:t.unknown,limit:t.unknown,next:t.verify});
+  }
   return view;
 }

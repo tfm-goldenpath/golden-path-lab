@@ -10,6 +10,8 @@ entrada de navegación, separada de la [explicación de entrega](../docs/ES/how-
 [Compara decisiones de redespliegue en local](../docs/ES/maintainers/attestation-selection-contract.md#redeployment-view)
 con la versión fijada de Node. Explora 31 operaciones sintéticas sin iniciar el clúster.
 
+[Lee F13 y L01 de un job de Actions finalizado](../docs/ES/maintainers/immutable-envelope-authorization.md#admission-observations) sin volver a desplegar.
+
 ## Ejecutar el laboratorio
 
 El [runbook L01/F13](../implementation/docs/ES/cases/L01-F13/runbook.md) define

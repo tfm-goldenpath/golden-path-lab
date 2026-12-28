@@ -72,6 +72,73 @@ El workflow experimental comprueba los padres ordenados del merge evaluado y com
 
 El resumen de scope identifica la comparación, revisiones y trabajos seleccionados. El perfil de CI compartida es independiente. Por ejemplo, la decisión de mantenimiento de [#109](https://github.com/tfm-goldenpath/golden-path-lab/pull/109) sigue requiriendo CI compartida completa, pero un stack documental verificado solo necesita scope en este workflow. Modificar el propio selector exige selection, producer, controller y admission.
 
+<a id="admission-observations"></a>
+### Leer un job de admisión finalizado
+
+Desde la raíz del repositorio en Linux, usa Bash, la versión fijada de Node y
+una sesión de `gh`. Empieza con las **anotaciones** de este [job de admisión de #182](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52260393588/job/161630290728)
+de `experimental-envelope.yml` si tienes lectura de Checks.
+
+```bash
+set -o pipefail
+gh api 'repos/tfm-goldenpath/golden-path-lab/check-runs/161630290728/annotations?per_page=100' \
+  --paginate --jq '.[] | [.annotation_level,.message]' |
+  node implementation/tests/integration/admission-observations.mjs --annotations \
+    --run 52260393588 --job 161630290728 --attempt 1 \
+    --expect-sha 14ca5e2f66573c0850a92b6177c16621e0232527 --view
+```
+
+Espera **PARTIAL (2)** incluso con tres observaciones de F13 y nueve de L01.
+`ANNOTATIONS_ONLY` y `NO_JOB_END` indican que la fuente no permite confirmar
+cierre, exhaustividad ni autenticidad. Conserva el orden de todas las páginas.
+El lector admite la secuencia completa directa o inversa, hasta 128 pares.
+Las anotaciones de error añaden una laguna. El texto libre no aporta decisiones.
+
+Si ya tienes acceso al **log del job**, puedes usar esta alternativa.
+Si el log devuelve 403, las anotaciones pueden seguir disponibles sin ampliar permisos.
+
+```bash
+set -o pipefail
+gh api repos/tfm-goldenpath/golden-path-lab/actions/jobs/161630290728/logs |
+  node implementation/tests/integration/admission-observations.mjs \
+    --run 52260393588 --job 161630290728 --attempt 1 \
+    --expect-sha 14ca5e2f66573c0850a92b6177c16621e0232527 --view
+```
+
+Abre la dirección local en la misma máquina. Cierra con **Ctrl+C**. Omite
+`--view` si solo quieres el resumen en la terminal. No se guardan logs ni
+artefactos. Si falla el acceso, comprueba los permisos de lectura de Actions
+y la caducidad del log. Las evidencias de desarrollo retiradas no permiten
+reconstruir un log caducado.
+
+- **F13** distingue los resultados ausentes en CI, la petición de admisión
+  sin enviar (`NOT_EXECUTED`) y la recuperación posterior con cuatro
+  declaraciones para el mismo digest.
+- **L01** distingue la sustitución de I1 por I2 de los rechazos del UPDATE y
+  el dry-run de Pod con I3. Los dos digest proceden del bloque pair. Cada caso
+  solo aporta decisión y control. Faltan identidad propia por fila y digest de I3.
+
+En Bash, ejecuta `echo "${PIPESTATUS[@]}"` justo después de la tubería.
+Espera `0 2` para anotaciones. Descarta la lectura si falló `gh`, aunque
+llegase parte de una página. Node no recibe el código de salida de `gh`.
+
+Para otro job, comprueba el nombre, la ejecución y el intento con
+`gh api repos/tfm-goldenpath/golden-path-lab/actions/jobs/JOB_ID --jq '[.name,.run_id,.run_attempt,.check_run_url]'`.
+Toma el ID del check de `check_run_url` y actualiza las referencias juntas. Usa el SHA
+`checkout` del aviso de alcance en `--expect-sha`. Puede diferir del head de la
+PR y de main. Ejecución, job e intento son etiquetas declaradas. El lector no
+autentica la entrada ni su vínculo con esas etiquetas, no verifica firmas ni
+concede permisos.
+
+Para logs, usa el flujo completo con fechas, inicio del runner, nombre del job, avisos
+nativos `##[notice]` y marca de cierre. Las continuaciones sin fecha son texto
+inerte. Límites de 8 MiB, 50 000 líneas, 64 KiB por línea y 128 avisos JSON de
+hasta 4 KiB cada uno. Si la tubería entrega los datos, el lector devuelve
+**0 READ** para lectura completa, **2 PARTIAL** para lagunas o fallos y
+**1 ERROR** para entrada u opciones inválidas. Un rechazo esperado puede
+coincidir. Ni READ ni un PASS de perfil califican el job completo. Comprueba
+la retirada por separado. La matriz fija sigue PARTIAL.
+
 ### Reproducir la matriz de compatibilidad
 
 Ejecuta un perfil cada vez en el checkout fijado. Espera la limpieza y retirada correctas antes de continuar. Cada consumidor independiente fija el commit del motor. El perfil fijo ejecuta la matriz detallada de admisión.

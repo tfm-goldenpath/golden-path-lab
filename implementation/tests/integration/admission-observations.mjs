@@ -1,5 +1,5 @@
 // stdin is the sole source. No GitHub client, credentials, files or subprocesses.
-import {readJob} from './admission-observations/reader.mjs';
+import {readAnnotations,readJob} from './admission-observations/reader.mjs';
 import {revision} from './admission-observations/observations.mjs';
 
 const explanations = {
@@ -24,6 +24,9 @@ export function report(data) {
     'Reading only. No job verdict, signature verification or authorization.',
     'Integration checkout '+(engine ?? 'UNKNOWN')+' · fixed '+fixed
   ];
+  if (data.annotations) lines.push(
+    'PARTIAL · Solo anotaciones. No se puede confirmar el cierre, la exhaustividad ni la autenticidad.',
+    'PARTIAL · Annotations only. Job completion, completeness and authenticity cannot be established.');
   if (source) lines.push('Operator reference only · run '+source.run+' · job '+source.job+' · attempt '+source.attempt);
   if (gaps.length) lines.push('Gaps · '+gaps.join(' · '));
   for (const [name,profile] of [['F13',data.f13],['L01',data.pair]]) {
@@ -44,7 +47,7 @@ function options(args) {
   const values = new Map();
   for (let i=0;i<args.length;i++) {
     const key = args[i];
-    if (key === '--view' && !values.has(key)) {
+    if (['--view','--annotations'].includes(key) && !values.has(key)) {
       values.set(key,true);
       continue;
     }
@@ -57,13 +60,14 @@ function options(args) {
   const expected = values.get('--expect-sha');
   const [run,job,attempt] = ['--run','--job','--attempt'].map(key=>values.get(key));
   if ((run || job || attempt) && !(run && job && attempt)) throw new Error();
-  return {view:values.has('--view'),expected,source:run ? {run,job,attempt} : null};
+  return {read:values.has('--annotations') ? readAnnotations : readJob,
+    view:values.has('--view'),expected,source:run ? {run,job,attempt} : null};
 }
 
 if (import.meta.main) {
   try {
-    const {source,expected,view} = options(process.argv.slice(2));
-    const data = {...await readJob(process.stdin,expected),source};
+    const {source,expected,view,read} = options(process.argv.slice(2));
+    const data = {...await read(process.stdin,expected),source};
     console.log(report(data));
     process.exitCode = data.state === 'READ' ? 0 : 2;
     if (view) {
@@ -79,7 +83,7 @@ if (import.meta.main) {
       console.log('Ctrl+C para cerrar / Press Ctrl+C to stop');
     }
   } catch {
-    console.error('ERROR · Check the job log, limits, identities and options. No reading available.');
+    console.error('ERROR · Check the input, limits, identities and options. No reading available.');
     process.exitCode = 1;
   }
 }
