@@ -26,6 +26,17 @@ export function link({id, other, lang}) {
   return '#' + params;
 }
 
+// A bad selection can still have an unambiguous error language.
+export function language(hash) {
+  const values = new URLSearchParams(hash.slice(1)).getAll('lang');
+  if (values.length === 1 && Object.hasOwn(copy,values[0])) return values[0];
+}
+
+export function sameView(previous, next) {
+  return !!previous && !!next && previous.id === next.id &&
+    previous.other === next.other && previous.lang === next.lang;
+}
+
 export function read(hash, rows) {
   if (!hash) return {id:'8', other:'', lang:'es'};
   const p = new URLSearchParams(hash.slice(1));
@@ -63,8 +74,15 @@ export function differences(a, b, lang) {
   const t = copy[lang];
   const preset = pairs.findIndex(ids => ids.includes(a.id) && ids.includes(b.id));
   if (preset >= 0) return t.delta[preset];
-  return [a,b].map(row => [t.case + ' ' + row.id, t.result[row.decision], t.action[row.action],
-    t.renewal + ' · ' + t.renew[row.newAuthority]].join(' — ')).join(' / ');
+  const changes = [a,b].map(row => {
+    const fields = [t.case+' '+row.id+' · '+describe(row.id,lang).title];
+    if (a.decision !== b.decision) fields.push(t.result[row.decision]);
+    else if (a.action !== b.action) fields.push(t.action[row.action]);
+    if (a.newAuthority !== b.newAuthority) fields.push(t.renewal+' · '+t.renew[row.newAuthority]);
+    return fields.join(' — ');
+  });
+  const shared = a.action === b.action ? ' · '+t.next+' — '+t.action[a.action] : '';
+  return changes.join(' / ') + shared;
 }
 
 // sameImage compares the full repository@digest. GP28 always describes the original.

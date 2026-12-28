@@ -78,6 +78,38 @@ The 28 cases include three additional subcases (8a, 18a and 24a). A confirmed re
 | 27 | Mutating webhook changes template | Policy | DENY | PARTIAL | Deny unapproved changes after defaulting. Current rules check fields, not complete intent |
 | 28 | Additional init or sidecar image | Verifier | DENY | PARTIAL | Reject until explicitly bound with its own proofs and runtime review. Current checks lack full template equality |
 
+<a id="redeployment-view"></a>
+### Can we redeploy this image?
+
+Use the pinned Node from the repository root. No install or cluster is needed.
+
+```bash
+node implementation/tests/integration/redeployment-view.mjs
+```
+
+Open the printed loopback address in a browser on the same machine. Select
+**EN** and choose an operation by ID, name, family or current outcome.
+**Compare** offers guided pairs and a second case of your choice. Read the
+next step first, then check who should act and whether another grant is needed.
+Expand the decision for blockers or GP28 for the original reference's scan.
+Changing the repository still requires separate verification of the new
+reference, even with the same digest.
+
+Try these comparisons from the menu or append the fragment to the printed URL.
+Reload and Back preserve the cases and language.
+
+- `#case=8&compare=8a&lang=en` · Only the reusable grant allows rechecking
+  for a new delivery. The single-delivery grant requires a replacement.
+- `#case=20&compare=21&lang=en` · A confirmed critical finding blocks the next
+  write. A stale database calls for a refresh and rescan. Neither action stops
+  a running container.
+
+The 31 cases are synthetic and separate from the 20 Fxx/Lxx scenarios.
+Even `ALLOW` grants no permission. D2's 24 h limits are proposed and the 12 h
+example is illustrative. The viewer reads no live reports, performs zero
+admissions and keeps its snapshot in memory. Stop it with **Ctrl+C**. After
+restarting, reuse the fragment with the newly printed address.
+
 <a id="redeployment-exercise"></a>
 ### Before repeating a delivery · offline GP26, GP27 and GP33
 

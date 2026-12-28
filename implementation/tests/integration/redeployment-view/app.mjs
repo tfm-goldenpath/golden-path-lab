@@ -1,5 +1,5 @@
 import {copy} from './copy.mjs';
-import {catalog, differences, filter, link, optionFor, pairs, present, read} from './state.mjs';
+import {catalog, differences, filter, language, link, optionFor, pairs, present, read, sameView} from './state.mjs';
 import {describe} from './cases.mjs';
 
 const $ = selector => document.querySelector(selector);
@@ -138,13 +138,16 @@ function translate() {
   options(result,t.results,Object.fromEntries([...outcomes].map(key => [key,t.result[key]])));
 }
 
-function render() {
+function render(errorLanguage = language(location.hash)) {
   try {
     const fromList = operations.contains(document.activeElement);
     const selected = read(location.hash,rows);
+    // The first activation of case 8 can add a hash without changing the view.
+    // Keep the focused link, open details and scroll position intact.
+    if (sameView(selection,selected)) return;
     const changed = selected?.id !== selection?.id || selected?.other !== selection?.other;
     selection = selected;
-    lang = selected?.lang ?? lang ?? 'es';
+    lang = selected?.lang ?? errorLanguage ?? lang ?? 'es';
     t = copy[lang];
     translate();
     list();
@@ -196,7 +199,7 @@ async function start() {
   $('#skip').onclick = () => $('h1').focus();
   for (const button of languages) button.onclick = () => {
     if (selection) location.hash = link({...selection,lang:button.lang});
-    else { lang = button.lang; render(); }
+    else render(button.lang);
   };
   $('#clear').onclick = () => {
     query.value = family.value = result.value = '';
@@ -216,7 +219,7 @@ async function start() {
     location.hash = link({id:selection.id,lang});
     second.focus();
   };
-  addEventListener('hashchange',render);
+  addEventListener('hashchange',() => render());
   $('#workspace').hidden = false;
   render();
 }
