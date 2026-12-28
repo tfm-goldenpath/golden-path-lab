@@ -1,4 +1,4 @@
-import {story,words} from './words.mjs';
+import {story,warning,words} from './words.mjs';
 
 const $ = selector => document.querySelector(selector);
 const nav = document.querySelectorAll('nav button');
@@ -56,6 +56,8 @@ function render() {
   document.documentElement.lang = lang;
   document.title = t.title+' · '+(key === 'pair' ? 'L01' : 'F13')+' · Golden Path Lab';
   for (const item of document.querySelectorAll('[data-word]')) item.textContent = t[item.dataset.word];
+  $('.source').classList.toggle('annotations',!!data.annotations);
+  if (data.annotations) $('.source').textContent = t.annotationSource;
   for (const button of languages) button.setAttribute('aria-pressed',String(button.lang === lang));
   $('nav').setAttribute('aria-label',t.navigate);
   for (const button of nav) {
@@ -65,9 +67,10 @@ function render() {
   const ref = data.source;
   $('#job').textContent = 'experimental-envelope.yml / admission · '+(ref ?
     [t.run+' '+ref.run,t.job+' '+ref.job,t.attempt+' '+ref.attempt].join(' · ') : t.unspecified);
-  $('#scope').textContent = (data.state === 'READ' ? t.read : t.partial)+' · fixed '+data.fixed;
-  $('#warning').hidden = data.state === 'READ';
-  $('#warning').textContent = t.partial+' · '+data.gaps.join(' · ');
+  const caution = warning(data,lang);
+  $('#scope').textContent = (caution ? t.partial : t.read)+' · fixed '+data.fixed;
+  $('#warning').hidden = !caution;
+  $('#warning').textContent = caution;
   $('#question').textContent = view.question;
   $('#answer').textContent = view.answer;
   $('.art').classList.toggle('absent',!profile.complete);

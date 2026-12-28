@@ -23,15 +23,19 @@ function bind(actual, expected) {
   if (actual !== undefined && expected !== undefined) check(actual === expected);
 }
 
-function index(notices, expected) {
+function positionOf({profile,section}) {
+  return profiles.indexOf(profile)*sections.length + sections.indexOf(section);
+}
+
+function index(notices, expected, annotations) {
   const groups = new Map(profiles.map(key => [key,new Map()]));
-  const runs = new Set();
+  const runs = new Set(), fixedCases = new Set();
   let engine, order = -1;
   for (const notice of notices) {
     check(record(notice));
     const {profile,section} = notice;
     const group = groups.get(profile);
-    const position = profiles.indexOf(profile)*sections.length + sections.indexOf(section);
+    const position = positionOf(notice);
     check(group && sections.includes(section) && position >= order);
     order = position;
     if (section === 'f13') {
@@ -50,7 +54,17 @@ function index(notices, expected) {
       }
     }
     // The full fixed matrix is legitimately emitted in multiple notice batches.
-    if (section === 'cases' && profile === 'fixed') continue;
+    if (section === 'cases' && profile === 'fixed') {
+      // Repeated check pages can overlap even when their block ranks agree.
+      if (annotations) {
+        check(record(notice.cases) && Object.keys(notice.cases).length);
+        for (const id of Object.keys(notice.cases)) {
+          check(!fixedCases.has(id));
+          fixedCases.add(id);
+        }
+      }
+      continue;
+    }
     check(!group.has(section));
     group.set(section,notice);
     if (section !== 'outcome') continue;
@@ -220,15 +234,24 @@ function journey(name, group, engine) {
 
 // Pure projection of parsed notices in log order. Framing is established only
 // by the streaming reader. A caller with annotations alone cannot assert EOF.
-export function summarize(notices,{expected,ended=false,errors=false}={}) {
+export function summarize(notices,{expected,ended=false,errors=false,annotations=false,warnings=false}={}) {
   check(Array.isArray(notices) && notices.length <= 128);
   if (expected !== undefined) check(revision(expected));
-  const {groups,engine} = index(notices,expected);
+  // GitHub can present the whole check newest first. Reverse once or keep
+  // the input unchanged. The index must then validate every adjacent block.
+  if (annotations && notices.length > 1) {
+    const first = positionOf(notices[0]), last = positionOf(notices.at(-1));
+    check(first !== last);
+    if (first > last) notices = notices.toReversed();
+  }
+  const {groups,engine} = index(notices,expected,annotations);
   const f13 = journey('f13',groups.get('f13'),engine);
   const pair = journey('pair',groups.get('pair'),engine);
   const fixed = groups.get('fixed').get('outcome')?.matrixStatus === 'PARTIAL' ? 'PARTIAL' : 'UNKNOWN';
   const gaps = [];
-  if (!ended) gaps.push('NO_JOB_END');
+  if (annotations) gaps.push('ANNOTATIONS_ONLY');
+  if (!ended || annotations) gaps.push('NO_JOB_END');
+  if (warnings) gaps.push('CHECK_WARNING');
   if (errors) gaps.push('RUNNER_ERROR');
   if (fixed !== 'PARTIAL') gaps.push('FIXED_UNKNOWN');
   for (const key of profiles) {
@@ -240,5 +263,6 @@ export function summarize(notices,{expected,ended=false,errors=false}={}) {
   }
   if (!f13.complete) gaps.push('F13_INCOMPLETE');
   if (!pair.complete) gaps.push('L01_INCOMPLETE');
-  return {state:gaps.length ? 'PARTIAL' : 'READ',engine:engine ?? null,fixed,gaps,f13,pair};
+  const summary = {state:gaps.length ? 'PARTIAL' : 'READ',engine:engine ?? null,fixed,gaps,f13,pair};
+  return annotations ? {...summary,annotations:true} : summary;
 }

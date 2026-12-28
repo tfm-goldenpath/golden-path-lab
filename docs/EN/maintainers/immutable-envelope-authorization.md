@@ -76,8 +76,26 @@ Read the scope summary for the comparison, revisions and selected jobs. The shar
 ### Read one completed admission job
 
 From the repository root on Linux, use Bash, the pinned Node and an existing
-`gh` session with Actions read access. This [example from #182](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52260393588/job/161630290728)
-reads one `admission` job from `experimental-envelope.yml`.
+`gh` session. Start with **check annotations** for this [#182 admission job](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52260393588/job/161630290728)
+from `experimental-envelope.yml` if you have Checks read access.
+
+```bash
+set -o pipefail
+gh api 'repos/tfm-goldenpath/golden-path-lab/check-runs/161630290728/annotations?per_page=100' \
+  --paginate --jq '.[] | [.annotation_level,.message]' |
+  node implementation/tests/integration/admission-observations.mjs --annotations \
+    --run 52260393588 --job 161630290728 --attempt 1 \
+    --expect-sha 14ca5e2f66573c0850a92b6177c16621e0232527 --view
+```
+
+Expect **PARTIAL (2)** even with three F13 and nine L01 observations.
+`ANNOTATIONS_ONLY` and `NO_JOB_END` mean the source cannot prove completion,
+exhaustiveness or authenticity. Keep the original order of all pages. The
+reader accepts the entire sequence forward or reversed, up to 128 pairs.
+Failure annotations add a gap. Free text never supplies decisions.
+
+If your existing access permits reading the **job log**, use this alternative.
+A 403 on logs can coexist with readable annotations. No permission change is needed.
 
 ```bash
 set -o pipefail
@@ -98,12 +116,18 @@ log cannot be reconstructed from retired development evidence.
   denials. The pair block supplies the two digests. Case rows only carry the
   decision and control. No I3 digest or independent per-row identity is available.
 
-For another job, change the endpoint and all references together. Use the
+In Bash, inspect `echo "${PIPESTATUS[@]}"` immediately after the pipeline.
+Expect `0 2` for annotations. Discard the reading if `gh` failed, even if a
+partial page reached Node. The reader cannot see the upstream exit code.
+
+For another job, check the job name, run and attempt with
+`gh api repos/tfm-goldenpath/golden-path-lab/actions/jobs/JOB_ID --jq '[.name,.run_id,.run_attempt,.check_run_url]'`.
+Take the check ID from `check_run_url` and update all references together. Use the
 `checkout` SHA in the scope notice for `--expect-sha`. PR head and current main
 can differ. Run, job and attempt are operator labels. The reader cannot
 authenticate stdin, bind labels to it, verify signatures or grant permission.
 
-Use the full timestamped job stream with runner start, job name, native
+For logs, use the full timestamped job stream with runner start, job name, native
 `##[notice]` lines and end marker. Untimestamped continuations are inert.
 Limits are 8 MiB, 50,000 lines, 64 KiB per line and 128 JSON notices of up to
 4 KiB each. With a successful pipe, reader exits are **0 READ** for a complete

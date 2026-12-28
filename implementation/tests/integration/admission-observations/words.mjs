@@ -2,6 +2,8 @@
 export const words = {
   es:{
     title:'Admisión', source:'admission · fuente declarada · solo lectura', navigate:'Recorridos',
+    annotationSource:'Anotaciones · fuente declarada · solo lectura',
+    annotationWarning:'Solo se leen anotaciones sin autenticar. No confirman el cierre del job, su resultado ni que estén todos los avisos.',
     run:'Ejecución', attempt:'Intento', unspecified:'Referencia sin indicar',
     job:'Job', what:'Qué ocurrió', protected:'Qué se protegió', limit:'Qué falta', next:'Recomendación',
     detail:'Referencias y retirada', codes:'Observaciones por control', control:'Control', expected:'Esperado',
@@ -38,6 +40,8 @@ export const words = {
   },
   en:{
     title:'Admission', source:'admission · declared source · read only', navigate:'Journeys',
+    annotationSource:'Annotations · declared source · read only',
+    annotationWarning:'Only unauthenticated check annotations are available. They cannot establish job completion, the overall result or whether all notices are present.',
     run:'Run', attempt:'Attempt', unspecified:'Reference not provided',
     job:'Job', what:'What happened', protected:'What was protected', limit:'What is missing', next:'Recommendation',
     detail:'References and cleanup', codes:'Observations by control', control:'Control', expected:'Expected',
@@ -73,6 +77,15 @@ export const words = {
     }
   }
 };
+
+export function warning(data,lang) {
+  const t = words[lang];
+  if (data.annotations) {
+    const other = data.gaps.filter(code=>code !== 'ANNOTATIONS_ONLY' && code !== 'NO_JOB_END');
+    return ['PARTIAL',t.annotationWarning,...other].join(' · ');
+  }
+  return data.state === 'READ' ? '' : t.partial+' · '+data.gaps.join(' · ');
+}
 
 export function story(data, key, lang) {
   const t = words[lang], profile = data[key];

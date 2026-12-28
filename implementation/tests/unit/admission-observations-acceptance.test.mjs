@@ -9,7 +9,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {fixtures,log} from './support/admission-observation-fixture.mjs';
-import {limits,readJob} from '../integration/admission-observations/reader.mjs';
+import {limits,readAnnotations,readJob} from '../integration/admission-observations/reader.mjs';
 import {story,words} from '../integration/admission-observations/words.mjs';
 
 const root = fileURLToPath(new URL('../../../',import.meta.url));
@@ -20,12 +20,63 @@ const stamp = '2026-01-02T10:00:00.0000000Z ';
 const invoke = (input,args=[]) => spawnSync(process.execPath,[cli,...args],
   {input,encoding:'utf8',env:{},timeout:5000});
 const read = rows => readJob([log(rows)]);
+const annotation = (level,message) => JSON.stringify([level,message])+'\n';
+const annotations = rows => Buffer.from(rows.map(row=>annotation('notice',JSON.stringify(row))).join(''));
+
+test('check annotations accept either whole order but never establish a complete job',async () => {
+  const rows = fixtures(), expected = 'a'.repeat(40);
+  const input = annotations(rows);
+  const data = await readAnnotations([input.subarray(0,7),input.subarray(7)],expected);
+  assert.deepEqual(await readAnnotations([annotations([...rows].reverse())],expected),data);
+  assert.equal(data.annotations,true);
+  assert.equal(data.state,'PARTIAL');
+  assert.ok(data.gaps.includes('ANNOTATIONS_ONLY') && data.gaps.includes('NO_JOB_END'));
+  assert.ok(data.f13.complete && data.pair.complete);
+  const missing = await readAnnotations([annotations(rows.filter(row=>row.section!=='cases'))]);
+  assert.ok(missing.gaps.includes('L01_INCOMPLETE'));
+  const noise = 'PRIVATE /home/user\n##[notice]'+JSON.stringify(rows[2]);
+  const other = annotation('notice',noise)+annotation('warning',JSON.stringify(rows[2]))+annotation('failure',noise);
+  const cliRead = invoke(other+input,['--annotations','--expect-sha',expected]);
+  assert.equal(cliRead.status,2);
+  assert.match(cliRead.stdout,/Solo anotaciones/);
+  assert.match(cliRead.stdout,/Annotations only/);
+  assert.match(cliRead.stdout,/ANNOTATIONS_ONLY/);
+  assert.match(cliRead.stdout,/CHECK_WARNING/);
+  assert.match(cliRead.stdout,/RUNNER_ERROR/);
+  assert.doesNotMatch(cliRead.stdout+cliRead.stderr,/PRIVATE|home|##\[notice\]/);
+});
+
+test('reject mixed annotation order, duplicate keys, malformed rows and untrusted streams',async () => {
+  const rows = fixtures(), good = annotations(rows);
+  const mixed = [...rows];
+  [mixed[1],mixed[2]] = [mixed[2],mixed[1]];
+  const duplicate = good.toString().replace(annotation('notice',JSON.stringify(rows[1])),
+    annotation('notice',JSON.stringify(rows[1]).replace('{','{"section":"f13",')));
+  for (const bad of [annotations(mixed),annotations([...rows,...rows]),log(),Buffer.alloc(0),
+    duplicate,good+'["notice","PRIVATE"',good+'["notice",{}]\n',good+'["notice","a",2]\n',
+    good+annotation('invalid','PRIVATE')]) {
+    await assert.rejects(readAnnotations([Buffer.from(bad)]));
+  }
+  async function* interrupted() { yield good; throw new Error('PRIVATE'); }
+  await assert.rejects(readAnnotations(interrupted()));
+  await assert.rejects(readAnnotations([good,Buffer.alloc(limits.lineBytes+1,32)]));
+  const excess = annotation('notice','ignored').repeat(limits.notices+1);
+  await assert.rejects(readAnnotations([good,Buffer.from(excess)]));
+  for (const args of [[],['--annotations','--annotations'],['--annotations','--expect-sha','b'.repeat(40)]]) {
+    const r = invoke(good,args);
+    assert.equal(r.status,1);
+    assert.equal(r.stdout,'');
+  }
+});
 
 test('keep both legitimate fixed batches but reject reserved F13/L01 rows in another profile',async () => {
   const values = fixtures();
   const batch = cases => ({profile:'fixed',section:'cases',cases});
   values.splice(1,0,batch({rollout:['ACCEPT','delivery/rollout']}),batch({http:['ACCEPT','delivery/http']}));
   assert.equal((await read(values)).state,'READ');
+  assert.equal((await readAnnotations([annotations(values.toReversed())])).state,'PARTIAL');
+  const overlap = values.toSpliced(1,0,values[1]);
+  await assert.rejects(readAnnotations([annotations(overlap)]));
   for (const profile of ['fixed','node','java']) {
     for (const id of ['l01-update','l01-initial-intact','f13-admission']) {
       const bad = fixtures();
@@ -145,30 +196,42 @@ test('synthetic inputs agree with the existing F13 and pair oracles', () => {
   assert.equal(python.status,0,python.stderr);
 });
 
-test('both guides give the same Bash pipeline and the real CLI exits without retaining input',async t => {
-  function command(lang) {
+test('both guides give the same Bash pipelines and the real CLI exits without retaining input',async t => {
+  function commands(lang) {
     const path = join(root,'docs',lang,'maintainers/immutable-envelope-authorization.md');
-    return readFileSync(path,'utf8').split('<a id="admission-observations"></a>')[1].split('```bash\n')[1].split('\n```')[0];
+    const section = readFileSync(path,'utf8').split('<a id="admission-observations"></a>')[1].split('\n### ').slice(0,2).join('');
+    return Array.from(section.matchAll(/```bash\n([\s\S]*?)\n```/g),match=>match[1]);
   }
-  const example = command('EN');
-  assert.equal(example,command('ES'));
-  assert.equal(spawnSync('bash',['-n'],{input:example}).status,0);
-  assert.match(example,/^set -o pipefail\ngh api repos\/tfm-goldenpath\/golden-path-lab\/actions\/jobs\/([1-9]\d*)\/logs \|/);
-  const [commandName,path,...args] = example.split('|')[1].trim().replaceAll('\\\n',' ').split(/\s+/);
-  assert.equal(commandName,'node');
-  assert.equal(path,file);
-  assert.equal(args[3],example.match(/jobs\/(\d+)\/logs/)[1]);
-  assert.match(args[7],/^[a-f0-9]{40}$/);
+  const examples = commands('EN');
+  assert.deepEqual(examples,commands('ES'));
+  assert.equal(examples.length,2);
+  const [checkArgs,logArgs] = examples.map((example,index) => {
+    assert.equal(spawnSync('bash',['-n'],{input:example}).status,0);
+    const [producer,reader] = example.replaceAll('\\\n',' ').split(/\|\s+node\s+/);
+    assert.match(producer,/^set -o pipefail\ngh api '?repos\/tfm-goldenpath\/golden-path-lab\//);
+    const [path,...args] = reader.trim().split(/\s+/);
+    assert.equal(path,file);
+    if (index===0) {
+      assert.match(producer,/check-runs\/\d+\/annotations\?per_page=100'\s+--paginate --jq '\.\[\] \| \[\.annotation_level,\.message\]'/);
+      assert.equal(args.shift(),'--annotations');
+    } else assert.match(producer,/jobs\/\d+\/logs\s+$/);
+    assert.equal(args[3],producer.match(/(?:jobs|check-runs)\/(\d+)\//)[1]);
+    assert.match(args[7],/^[a-f0-9]{40}$/);
+    return args;
+  });
+  assert.deepEqual(checkArgs,logArgs);
   // Only the syntax and the reader are exercised here. Never request a real log.
   const refs = ['1','2','1','a'.repeat(40)];
-  refs.forEach((value,i)=>{args[2*i+1]=value;});
+  refs.forEach((value,i)=>{logArgs[2*i+1]=value;});
   const cwd = mkdtempSync(join(tmpdir(),'gp-admission-reader-'));
   t.after(()=>rmdirSync(cwd));
   const options = {cwd,env:{HOME:cwd,TMPDIR:cwd},timeout:15000,killSignal:'SIGKILL'};
-  for (const partial of [false,true]) {
+  for (const mode of ['log','failed','annotations']) {
+    const partial = mode!=='log', checks = mode==='annotations';
+    const args = checks ? ['--annotations',...logArgs] : logArgs;
     const values = fixtures();
-    if (partial) values[5].matrixStatus='FAILED';
-    const input = log(values);
+    if (mode==='failed') values[5].matrixStatus='FAILED';
+    const input = checks ? annotations(values.reverse()) : log(values);
     const plain = spawnSync(process.execPath,[cli,...args.slice(0,-1)],{...options,input,encoding:'utf8'});
     assert.equal(plain.status,partial ? 2 : 0);
     assert.doesNotMatch(plain.stdout,/http:|##\[notice\]/);
@@ -186,7 +249,8 @@ test('both guides give the same Bash pipeline and the real CLI exits without ret
       assert.match(url,/^http:\/\/127\.0\.0\.1:\d+\/$/);
       const response = await fetch(url+'summary.json',{signal:AbortSignal.timeout(3000)});
       const data = await response.json();
-      assert.deepEqual(data,{...await read(values),source:{run:'1',job:'2',attempt:'1'}});
+      const expected = checks ? await readAnnotations([input]) : await read(values);
+      assert.deepEqual(data,{...expected,source:{run:'1',job:'2',attempt:'1'}});
       for (const key of ['f13','pair'])
         for (const step of data[key].steps) assert.ok(text.includes(step.id+' · '+step.observed));
     } finally {
