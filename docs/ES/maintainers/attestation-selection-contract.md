@@ -81,6 +81,39 @@ Los 28 casos incluyen tres subcasos adicionales (8a, 18a y 24a). Una revocación
 | 27 | Mutación de plantilla por webhook | Policy | DENY | PARTIAL | Denegar cambios sin aprobar tras valores predeterminados. Reglas parciales sobre campos |
 | 28 | Imagen init o sidecar adicional | Verifier | DENY | PARTIAL | Denegar hasta aprobar su vínculo, pruebas y ejecución. Falta igualdad completa de plantilla |
 
+<a id="redeployment-view"></a>
+### ¿Podemos volver a desplegar esta imagen?
+
+Desde la raíz del repositorio, usa la versión fijada de Node. No necesitas
+instalar nada ni iniciar el clúster.
+
+```bash
+node implementation/tests/integration/redeployment-view.mjs
+```
+
+Abre la dirección local que aparece en la terminal en un navegador de la misma
+máquina. Elige la operación por ID, nombre, familia o resultado actual.
+**Comparar** ofrece parejas guiadas y permite elegir un segundo caso. Lee
+primero el siguiente paso, quién debe actuar y si hace falta otro permiso.
+Despliega la decisión para ver los bloqueantes o GP28 para consultar el análisis
+de la referencia original. Si cambia el repositorio, la nueva referencia
+requiere su propia verificación aunque el digest coincida.
+
+Prueba estas comparaciones desde el menú o añade el fragmento a la dirección
+local. Al recargar o volver atrás se conservan los casos y el idioma.
+
+- `#case=8&compare=8a&lang=es` · Solo el permiso reutilizable permite volver
+  a verificar para otra entrega. El de una sola entrega exige otro permiso.
+- `#case=20&compare=21&lang=es` · Un hallazgo crítico confirmado bloquea la
+  próxima escritura. Una base caducada exige actualizar y repetir el análisis.
+  Ninguna acción detiene un contenedor en ejecución.
+
+Los 31 casos son sintéticos e independientes de los 20 escenarios Fxx/Lxx.
+Ni siquiera `ALLOW` concede permiso. Los límites de 24 h de D2 son propuestas
+y el de 12 h es ilustrativo. La vista funciona en memoria, sin leer informes
+reales ni realizar admisiones. Ciérrala con **Ctrl+C**. Al reiniciarla, usa
+el fragmento con la nueva dirección que imprima.
+
 <a id="redeployment-exercise"></a>
 ### Antes de repetir una entrega · ensayo sin red de GP26, GP27 y GP33
 

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {project} from './support/redeployment-view.mjs';
 import {describe} from '../integration/redeployment-view/cases.mjs';
 import {copy} from '../integration/redeployment-view/copy.mjs';
-import {read, link, filter, optionFor, pairs, differences, catalog, present} from '../integration/redeployment-view/state.mjs';
+import {read, language, sameView, link, filter, optionFor, pairs, differences, catalog, present} from '../integration/redeployment-view/state.mjs';
 
 const data = project(), rows = catalog(data);
 
@@ -18,6 +18,24 @@ test('links round trip selection and comparison, invalid choices have no fallbac
   for (const bad of ['case=0','case=8&case=2','case=18A','case=3&compare=3','case=5&compare=99',
     'case=1&lang=xx','case=1&extra=x','case=<script>','case=__proto__','compare=1'])
     assert.equal(read('#'+bad, rows), null);
+});
+
+test('activating the default operation keeps its focused list without redrawing the same view', () => {
+  const initial = read('',rows), canonical = read('#case=8&lang=es',rows);
+  assert.ok(sameView(initial,canonical));
+  assert.ok(sameView(canonical,read(link(canonical),rows)));
+  for (const hash of ['#case=8a','#case=8&lang=en','#case=8&compare=8a','#case=99'])
+    assert.equal(sameView(initial,read(hash,rows)),false);
+  assert.equal(sameView(null,null),false);
+});
+
+test('one valid language can label an invalid selection without recovering a decision', () => {
+  for (const hash of ['#case=99&lang=en','#lang=en&compare=1','#case=1&case=2&lang=en']) {
+    assert.equal(read(hash,rows),null);
+    assert.equal(language(hash),'en');
+  }
+  for (const hash of ['#lang=en&lang=es','#lang=en&lang=en','#lang=toString','#lang=xx','#case=99'])
+    assert.equal(language(hash),undefined);
 });
 
 test('both languages cover all decisions, actions, families and guided changes', () => {
@@ -39,6 +57,14 @@ test('both languages cover all decisions, actions, families and guided changes',
   }
   assert.throws(() => describe('unknown','es'));
   assert.throws(() => describe('1','fr'));
+});
+
+test('free comparison identifies different changes even when the next step is identical', () => {
+  for (const lang of ['en','es']) {
+    const diff = differences(rows.get('13'),rows.get('14'),lang);
+    for (const id of ['13','14']) assert.ok(diff.includes(describe(id,lang).title));
+    assert.equal(diff.split(copy[lang].action.REQUEST_NEW_GRANT).length,2);
+  }
 });
 
 test('comparison navigation keeps the active keyboard option on redraw', () => {

@@ -8,6 +8,9 @@ The executable research laboratory remains under `implementation/`. This directo
 is a navigation entry only. It groups experiments and presentation material apart
 from the [delivery explanation](../docs/EN/how-it-works.md).
 
+[Compare redeployment decisions locally](../docs/EN/maintainers/attestation-selection-contract.md#redeployment-view) with the pinned Node.
+Explore 31 synthetic operations without running a cluster.
+
 ## Running the laboratory
 
 Use the [L01/F13 runbook](../implementation/docs/EN/cases/L01-F13/runbook.md) for
