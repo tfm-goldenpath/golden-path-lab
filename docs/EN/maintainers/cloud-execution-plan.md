@@ -158,7 +158,8 @@ The [first scheduled scan after #151](https://github.com/tfm-goldenpath/golden-p
 | Branch and deliverable | Inputs and acceptance | Owner decision |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · reuse terms and security policy | Review rights and dependencies, verify private reporting and supported versions with a named maintainer. | D5 before granting rights, publishing contacts or changing settings. |
-| `spike/deployed-image-reassessment` · [offline GP28 exercise](attestation-selection-contract.md#gp28) | Independent pre-RC1 research on late findings and the freshness part of GP26. One synthetic digest, no live control or reuse grant. | Joint review pending. Decide whether both proposed 24-hour limits and early invalidation triggers fit D2. Production monitoring stays POST_RC1. |
+| [Stack #175](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/175) · [GP28 exercise](attestation-selection-contract.md#gp28) | Integrated at `29c1391ce9f7` with the #174 tree `0503ea9477bb`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52185570644/job/161372931099) passed 22/22 steps on attempt 1 with zero artifacts. | Production monitoring remains POST_RC1. |
+| `spike/context-bound-redeployment` · [GP26, GP27 and GP33 exercise](attestation-selection-contract.md#redeployment-exercise) | 31 synthetic cases on decisions, GP28 freshness and trust. Zero real admissions or reuse permissions. | Jointly review scope and conflicts (D1), both ages and advisories (D2), trust and availability (D4). |
 
 The following M2.6 recommendations and estimates are dated context.
 

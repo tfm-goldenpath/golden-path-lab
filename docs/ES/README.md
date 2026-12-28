@@ -16,6 +16,7 @@ el alcance propuesto de versión y la continuidad desde otra tarea.
 [Propón un caso de uso](use-case-intake.md) o consulta el
 [ADR propuesto de selección](maintainers/attestation-selection-contract.md).
 [Reevalúa una imagen en ejecución sin red](maintainers/attestation-selection-contract.md#gp28) con un aviso sintético.
+[Decide cuándo reintentar o pedir otra autorización](maintainers/attestation-selection-contract.md#redeployment-exercise) con la matriz sintética.
 
 La [arquitectura](../../implementation/docs/ES/architecture.md), los
 [contratos](../../implementation/docs/ES/delivery-contracts.md) y el

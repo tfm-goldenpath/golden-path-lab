@@ -158,7 +158,8 @@ El [stack #163](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stac
 | Rama y entregable | Entradas y aceptación | Decisión del propietario |
 | --- | --- | --- |
 | `chore/security-and-distribution-governance` · condiciones de uso y política de seguridad | Revisar derechos y dependencias, verificar recepción privada y versiones con soporte junto al mantenedor designado. | D5 antes de conceder derechos, publicar contactos o cambiar ajustes. |
-| `spike/deployed-image-reassessment` · [ensayo offline GP28](attestation-selection-contract.md#gp28) | Investigación independiente previa a RC1 de hallazgos posteriores y vigencia en GP26. Un digest sintético, sin control real ni permiso de reutilización. | Revisión conjunta pendiente. Decidir si ambos límites propuestos de 24 horas y los motivos de invalidación anticipada son adecuados para D2. Monitorización de producción POST_RC1. |
+| [Stack #175](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/175) · [ensayo GP28](attestation-selection-contract.md#gp28) | Integrado en `29c1391ce9f7` con el árbol `0503ea9477bb` de #174. La [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52185570644/job/161372931099) superó 22/22 pasos al primer intento, sin artefactos. | Monitorización de producción POST_RC1. |
+| `spike/context-bound-redeployment` · [ensayo GP26, GP27 y GP33](attestation-selection-contract.md#redeployment-exercise) | 31 casos sintéticos sobre decisiones, vigencia de GP28 y confianza. Sin admisiones reales ni permiso de reutilización. | Revisar conjuntamente el ámbito y los conflictos (D1), las dos edades y avisos (D2) y los requisitos de confianza y disponibilidad (D4). |
 
 Las recomendaciones y estimaciones de M2.6 que siguen corresponden a su fecha.
 

@@ -2,7 +2,7 @@
 import {isDeepStrictEqual as same} from 'node:util';
 import {checkAnalysis} from './redeployment-assessment.mjs';
 import {hex} from './reassessment-inputs.mjs';
-import {checkSelection, controllers, extras, fields, image, operations, positive, scopeKeys,
+import {checkSelection, controllers, extras, fields, image, operations, positive, samePodRestart, scopeKeys,
   token, unique, validContext, validTime} from './redeployment-inputs.mjs';
 
 function constraints() {
@@ -98,9 +98,10 @@ function operation(g,r,f,checks) {
     else note('PREDECESSOR_UNCHANGED');
     return 'RETRY_AFTER_REVERIFY';
   }
-  if (controller) note('CURRENT_'+op.toUpperCase());
-  if (op === 'restart') note('SAME_POD');
-  return op === 'restart' ? 'NO_ADMISSION' : controller ? 'CHECK_CONTROLLER' : 'REVERIFY';
+  const unchanged = r.operation === op && f.response === 'acknowledged' && f.lineage === 'current'
+    && same(f.live,f.expected) && same(r.intent,g.intent) && same(f.effective,r.intent);
+  if (controller && unchanged && f.scope.controller === g.scope.controller) note('CURRENT_'+op.toUpperCase());
+  return controller ? 'CHECK_CONTROLLER' : 'REVERIFY';
 }
 
 function explain({groups}, ordinary) {
@@ -116,7 +117,10 @@ function explain({groups}, ordinary) {
     : ['REVERIFY',ordinary === 'CHECK_CONTROLLER' ? 'REVERIFY' : ordinary];
   // Row 20 asks for re-verification. Its confirmed blocker still stops
   // progress. Row 26 likewise distinguishes changed rights from lost rights.
-  const proposal = deny.length === 1 && deny[0] === 'CONFIRMED_SEVERE' ? 'REVERIFY'
+  // A process restart creates no admission. The decision and any STOP
+  // still describe the next attempted write against the observed risk.
+  const proposal = ordinary === 'NO_ADMISSION' ? 'NOT_APPLICABLE'
+    : deny.length === 1 && deny[0] === 'CONFIRMED_SEVERE' ? 'REVERIFY'
     : deny.length === 1 && deny[0] === 'RIGHTS_DENIED' ? 'REAUTHORIZE'
     : decision === 'REVERIFY' && renew.includes('POLICY_CHANGED') ? 'REAUTHORIZE' : decision;
   const blockers = [...new Set([...deny,...error,...pending,...refresh,...renew,...verify])];
@@ -131,11 +135,18 @@ export function evaluate(input) {
     const {grant:g, request:r, facts:f} = input;
     trust(g,f,checks);
     violations(g,r,f,checks);
+    if (samePodRestart(g,r,f)) {
+      checks.note('SAME_POD');
+      ordinary = 'NO_ADMISSION';
+    }
     checkSelection(g,f,checks);
     checkAnalysis(input,checks);
     if (!same(Object.keys(input).sort(),['facts','grant','request','review']) || !validContext(g,r,f))
       checks.error('INVALID_CONTEXT');
-    else ordinary = operation(g,r,f,checks);
+    else {
+      const next = operation(g,r,f,checks);
+      ordinary ??= next;
+    }
   } catch {
     checks.error('INVALID_CONTEXT');
   }

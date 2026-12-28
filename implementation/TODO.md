@@ -25,13 +25,15 @@
 
 [Stack #171](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/171) integrated the [Resolver observation](../docs/EN/maintainers/java-consumer-validation.md#maven-telemetry) at `8ff6324e8ee7` with the reviewed #170 tree `7e812ede62fb`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52098752096/job/161094460122) passed 22 steps on attempt 1 with zero artifacts. Keep private cold resolution and passive observation.
 
+[Stack #175](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/175) integrated the [GP28 exercise](../docs/EN/maintainers/attestation-selection-contract.md#gp28) at `29c1391ce9f7` with the reviewed #174 tree `0503ea9477bb`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52185570644/job/161372931099) passed 22/22 steps on attempt 1 with zero artifacts.
+
 ### BLOCKED
 
 Technical M2, M3 and GP-RC1 need supported independent admission and exact selection. Keep Kyverno isolated. M2.6 rejected the reviewed single-installation paths. Permitting contextual reuse would leave the selection requirement intact. No implementation or adoption approval.
 
 ### NEXT
 
-Review the [offline GP28 exercise](../docs/EN/maintainers/attestation-selection-contract.md#gp28) and GP26 freshness checks together. The owner decision is whether the two proposed 24-hour limits and early invalidation triggers fit D2. An applicable advisory can change the risk before either age expires. This research leaves the product gate and reuse rights unchanged.
+Review the [31 synthetic redeployment cases](../docs/EN/maintainers/attestation-selection-contract.md#redeployment-exercise) together. Decide whether the D1 reuse boundary, D2 clocks and early triggers, and D4 live trust requirements reflect the intended operating model. A retry and an intentional redeployment can share a digest while requiring different decisions. Product behavior is unchanged.
 
 [D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) remain PROPOSED / PENDING_OWNER_APPROVAL. The fixed matrix remains PARTIAL. F13 pre-issuance admission remains NOT_EXECUTED. Option 2 for GP-RC1 and option 4 while support is missing remain proposals. M2.8 stays gated on a maintained release, supported patched Kubernetes and credible exact selection under the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27).
 

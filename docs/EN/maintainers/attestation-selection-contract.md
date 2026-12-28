@@ -78,6 +78,56 @@ The 28 cases include three additional subcases (8a, 18a and 24a). A confirmed re
 | 27 | Mutating webhook changes template | Policy | DENY | PARTIAL | Deny unapproved changes after defaulting. Current rules check fields, not complete intent |
 | 28 | Additional init or sidecar image | Verifier | DENY | PARTIAL | Reject until explicitly bound with its own proofs and runtime review. Current checks lack full template equality |
 
+<a id="redeployment-exercise"></a>
+### Before repeating a delivery · offline GP26, GP27 and GP33
+
+Run this fixed synthetic exercise from the repository root with the pinned Node.
+It needs no registry, credentials, cluster or output files.
+
+```bash
+node implementation/tests/integration/redeployment-decisions.mjs
+```
+
+**Read the last JSON line first.** Expect `"modeled":31`, `"admissions":0`
+and `"write":false`. Exit 0 means the 28 operations and subcases 8a, 18a and
+24a matched the [proposed expectations](../../../implementation/tests/unit/support/redeployment-matrix.mjs).
+Exit 1 signals an exercise failure. Neither outcome grants permission.
+
+* **Operations** reads live state after D7/T1 times out. If the exact previous
+  state still holds, reverify before considering T2 on D7. If D7 already
+  matches, observe without writing again. Reconcile an unexpected UID,
+  generation, digest or template first. Restarting a process in the same Pod
+  never creates an admission request (`NOT_APPLICABLE`). For a revoked key or
+  confirmed severe finding, `STOP` applies only to a future write. The risk
+  stays visible and the exercise cannot prevent a process restart.
+* **Security (D1)** decides which contexts may reuse the four selected originals.
+  D8 needs explicit reuse under A1 and fresh checks. An unspecified rule
+  stops for owner review. D9 changes configuration and D10 rolls back.
+  Both require a new grant. A verified rejection or revocation stops reuse,
+  even during an unrelated outage. An incomplete lookup cannot prove absence.
+* **Product (D2)** decides age limits and early triggers. In [GP28](#gp28),
+  an advisory calls for a rescan. A confirmed HIGH or CRITICAL stops the
+  operation. A new clean analysis cannot clear a prior incident or grant
+  authority. Check the original SBOM and the DB actually used.
+* **Platform and security (D4)** decide current identity, effective rights,
+  revocation, availability and cache rules. Bypass stale entries. Investigate
+  unavailable trust or verification before considering a write.
+
+For the same DB, publication ≤ start ≤ finish. At one verification instant
+the DB is therefore at least as old as the analysis. With both proposed limits
+inclusive at 86,400 seconds, the scan cannot expire first. Here the DB first
+expires on January 2 at 08:00:01Z and the scan at 09:00:01Z. Equal timestamps
+tie. A shorter **illustrative** 12-hour scan window expires first on January 1
+at 21:00:01Z. Requiring a newer DB leaves the original age unchanged.
+
+The [evaluator](../../../implementation/tests/unit/support/redeployment.mjs)
+separates the proposal, current decision, blockers, next action and need
+for renewed authority. Even `ALLOW` is a synthetic comparison. The model
+assumes independent facts, opaque statement and bundle identities and a
+bounded history in memory. It establishes neither Kubernetes equivalence nor
+durable single-use enforcement (GP34). The current command still prepares a
+fresh delivery. Exact admission selection and the M2.6 limits remain open.
+
 ### Later vulnerabilities
 
 For reuse require the build decision, SBOM and DB revision under approved custody. Repeat delivery if verifiable originals are unavailable. Development stays ephemeral. Before reuse, compare both scan age and DB age with approved limits. On input changes, new advisories or stale data, rescan the exact digest against a current DB and verify the SBOM association. Obtain fresh authenticated results if the decision or its basis changes. Never overwrite prior observations or automatically substitute the latest PASS.
