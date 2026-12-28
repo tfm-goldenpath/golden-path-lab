@@ -202,3 +202,24 @@ test('closed assessment inputs, with independently bound risk surviving unrelate
     assert.equal(review.decision,'DENY');
   }
 });
+
+test('restart has no admission request, even when a future write must stop', () => {
+  for (const reason of ['REVOKED_KEY','CONFIRMED_SEVERE']) {
+    const x = scenario('restart');
+    if (reason === 'REVOKED_KEY') x.facts.key = 'revoked';
+    else observe(x,y => append(y,{findings:[finding('CRITICAL')]}));
+    const review = evaluate(x);
+    assert.equal(review.proposal,'NOT_APPLICABLE');
+    assert.equal(review.action,'STOP');
+    assert.ok(review.reasons.includes('SAME_POD') && review.blockers.includes(reason));
+    assert.equal(review.write,false);
+  }
+  for (const change of [f => f.podUid = 'different', f => f.live.generation++]) {
+    const x = scenario('restart');
+    change(x.facts);
+    assert.ok(!evaluate(x).reasons.includes('SAME_POD'));
+  }
+  const y = scenario('spawn');
+  y.facts.scope.controller = 'other';
+  assert.ok(!evaluate(y).reasons.includes('CURRENT_SPAWN'));
+});

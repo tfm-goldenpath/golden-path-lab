@@ -98,9 +98,14 @@ function operation(g,r,f,checks) {
     else note('PREDECESSOR_UNCHANGED');
     return 'RETRY_AFTER_REVERIFY';
   }
-  if (controller) note('CURRENT_'+op.toUpperCase());
-  if (op === 'restart') note('SAME_POD');
-  return op === 'restart' ? 'NO_ADMISSION' : controller ? 'CHECK_CONTROLLER' : 'REVERIFY';
+  const unchanged = r.operation === op && f.response === 'acknowledged' && f.lineage === 'current'
+    && same(f.live,f.expected) && same(r.intent,g.intent) && same(f.effective,r.intent);
+  if (controller && unchanged && f.scope.controller === g.scope.controller) note('CURRENT_'+op.toUpperCase());
+  if (op === 'restart' && unchanged && f.podUid === f.originalPodUid) {
+    note('SAME_POD');
+    return 'NO_ADMISSION';
+  }
+  return controller ? 'CHECK_CONTROLLER' : 'REVERIFY';
 }
 
 function explain({groups}, ordinary) {
@@ -116,7 +121,10 @@ function explain({groups}, ordinary) {
     : ['REVERIFY',ordinary === 'CHECK_CONTROLLER' ? 'REVERIFY' : ordinary];
   // Row 20 asks for re-verification. Its confirmed blocker still stops
   // progress. Row 26 likewise distinguishes changed rights from lost rights.
-  const proposal = deny.length === 1 && deny[0] === 'CONFIRMED_SEVERE' ? 'REVERIFY'
+  // A process restart creates no admission. The decision and any STOP
+  // still describe the next attempted write against the observed risk.
+  const proposal = ordinary === 'NO_ADMISSION' ? 'NOT_APPLICABLE'
+    : deny.length === 1 && deny[0] === 'CONFIRMED_SEVERE' ? 'REVERIFY'
     : deny.length === 1 && deny[0] === 'RIGHTS_DENIED' ? 'REAUTHORIZE'
     : decision === 'REVERIFY' && renew.includes('POLICY_CHANGED') ? 'REAUTHORIZE' : decision;
   const blockers = [...new Set([...deny,...error,...pending,...refresh,...renew,...verify])];
