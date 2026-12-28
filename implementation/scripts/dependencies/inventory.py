@@ -189,9 +189,8 @@ def inventory(root: Path) -> dict:
     return {'images': images, 'versions': versions, 'families': families, 'sources': sources}
 
 
-def consumer_status(root: Path, consumer_dir: Path) -> dict:
-    """Compare the engine pin and fixed consumer files. Delivery still validates the whole checkout."""
-    config = _json(consumer_dir, 'golden-path.json')
+def consumer_profile(config):
+    """The same exact configuration contract for inventory and upgrade planning."""
     engine = config.get('engine')
     schema = config.get('schema')
     repository = config.get('repository')
@@ -204,7 +203,14 @@ def consumer_status(root: Path, consumer_dir: Path) -> dict:
              and engine.get('repository') == 'https://github.com/tfm-goldenpath/golden-path-lab'
              and isinstance(engine.get('commit'), str) and re.fullmatch('[a-f0-9]{40}', engine['commit']),
              'golden-path.json')
-    profile = schema.split('-')[0]
+    return schema.split('-')[0]
+
+
+def consumer_status(root: Path, consumer_dir: Path) -> dict:
+    """Compare the engine pin and fixed consumer files. Delivery still validates the whole checkout."""
+    config = _json(consumer_dir, 'golden-path.json')
+    profile = consumer_profile(config)
+    engine = config['engine']
     try:
         head = subprocess.check_output(['git', '--no-replace-objects', 'rev-parse', '--verify', 'HEAD^{commit}'],
                                        cwd=root, text=True, timeout=5, stderr=subprocess.DEVNULL).strip()
