@@ -81,6 +81,61 @@ Los 28 casos incluyen tres subcasos adicionales (8a, 18a y 24a). Una revocación
 | 27 | Mutación de plantilla por webhook | Policy | DENY | PARTIAL | Denegar cambios sin aprobar tras valores predeterminados. Reglas parciales sobre campos |
 | 28 | Imagen init o sidecar adicional | Verifier | DENY | PARTIAL | Denegar hasta aprobar su vínculo, pruebas y ejecución. Falta igualdad completa de plantilla |
 
+<a id="redeployment-exercise"></a>
+### Antes de repetir una entrega · ensayo sin red de GP26, GP27 y GP33
+
+Ejecuta este ejemplo sintético desde la raíz con la versión fijada de Node.
+Funciona sin registro, credenciales, clúster ni ficheros de salida.
+
+```bash
+node implementation/tests/integration/redeployment-decisions.mjs
+```
+
+**Lee primero la última línea JSON.** Debe indicar `"modeled":31`,
+`"admissions":0` y `"write":false`. La salida 0 indica que las 28 operaciones y
+los subcasos 8a, 18a y 24a coincidieron con las
+[expectativas propuestas](../../../implementation/tests/unit/support/redeployment-matrix.mjs).
+La salida 1 indica un fallo del ensayo. Ninguna concede permiso.
+
+* **Operaciones** consulta el estado real tras agotar el tiempo en D7/T1.
+  Si sigue intacto el estado anterior, vuelve a verificar antes de considerar
+  T2 sobre D7. Si D7 ya coincide, observa sin repetir la escritura. Reconcilia
+  primero cualquier UID, generación, digest o plantilla inesperados. El reinicio
+  de un proceso en el mismo Pod nunca genera una solicitud de admisión
+  (`NOT_APPLICABLE`). Ante una clave revocada o un hallazgo grave, `STOP`
+  afecta solo a una escritura futura. El riesgo sigue visible y el ensayo
+  no impide que se reinicie el proceso.
+* **Seguridad (D1)** decide en qué contextos se pueden reutilizar los cuatro
+  originales seleccionados. D8 exige permiso explícito en A1 y nuevas
+  verificaciones. Si falta la regla, decide el propietario. D9 cambia la
+  configuración y D10 revierte una versión. Ambas requieren nueva autorización.
+  Una revocación o rechazo confirmado detiene la reutilización incluso ante un
+  fallo independiente. Una consulta incompleta no demuestra ausencia.
+* **Producto (D2)** decide la vigencia y los motivos de revisión anticipada.
+  En [GP28](#gp28), un aviso exige reevaluar. Un HIGH o CRITICAL confirmado
+  detiene la operación. Un análisis favorable posterior no cierra un incidente
+  ni concede autoridad. Comprueba el SBOM original y la BD utilizada.
+* **Plataforma y seguridad (D4)** deciden identidad, derechos efectivos,
+  revocación, disponibilidad y caché. Descarta las entradas caducadas.
+  Investiga cualquier fallo de confianza o verificación antes de escribir.
+
+Para la misma BD, publicación ≤ inicio ≤ fin. En un mismo instante la BD tiene
+al menos la edad del análisis. Con ambos límites propuestos inclusivos de
+86.400 segundos, el análisis nunca vence primero. Aquí la BD caduca el 2 de
+enero a las 08:00:01Z y el análisis a las 09:00:01Z. Si coinciden las fechas,
+caducan juntos. Con una ventana **ilustrativa** de 12 horas para el análisis,
+este vence primero el 1 de enero a las 21:00:01Z. Exigir otra BD más reciente
+mantiene intacta la antigüedad de la utilizada.
+
+El [evaluador](../../../implementation/tests/unit/support/redeployment.mjs)
+separa propuesta, decisión actual, impedimentos, siguiente acción y necesidad
+de renovar la autorización. Incluso `ALLOW` es una comparación sintética.
+Se presuponen observaciones independientes, identificadores opacos para
+declaraciones y bundles y un historial acotado en memoria. Quedan fuera la
+equivalencia con Kubernetes y el control duradero de uso único (GP34).
+El comando vigente sigue preparando una entrega nueva. Persisten los límites
+de M2.6 y la selección exacta en admisión sigue pendiente.
+
 ### Vulnerabilidades posteriores
 
 Para reutilizar, exigir la decisión original, SBOM y revisión de BD bajo custodia aprobada. Sin originales verificables repetir la entrega. El desarrollo sigue siendo efímero. Antes de reutilizar, cotejar la antigüedad del análisis y de la BD con límites aprobados. Si cambian las entradas, surge un aviso o falta vigencia, volver a analizar el digest exacto con BD actual y verificar el vínculo del SBOM. Obtener otro resultado autenticado si cambia la decisión o su fundamento. No sobrescribir informes ni sustituir automáticamente la selección por el último PASS.
