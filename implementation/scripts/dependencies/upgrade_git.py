@@ -69,6 +69,13 @@ class Repository:
             raise Invalid('repository-root')
         self.meta = self.root/'.git'
         self.deadline = time.monotonic() + 8
+        # Select the option once from the system Git release before touching
+        # any repository. No failure triggers a weaker second attempt.
+        version = self.git('--version', config=True)
+        match = re.fullmatch(rb'git version (\d+)\.(\d+)\.\d+(?:\.\d+)*\n', version)
+        if not match or tuple(map(int, match.groups())) < (2, 39):
+            raise Invalid('git-version')
+        self.no_lazy_fetch = tuple(map(int, match.groups())) >= (2, 45)
         self.origin, self.head = self.identity()
 
     def git(self, *args, config=False, reason='git-input'):
@@ -77,8 +84,10 @@ class Repository:
         env = dict(PATH=os.defpath, LC_ALL='C', GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1',
                    GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='', GIT_TERMINAL_PROMPT='0',
                    GIT_OPTIONAL_LOCKS='0', GIT_NO_REPLACE_OBJECTS='1')
-        command = ['git', '--no-lazy-fetch', '--no-replace-objects', '--literal-pathspecs']
+        command = ['git', '--no-replace-objects', '--literal-pathspecs']
         if not config:
+            if self.no_lazy_fetch:
+                command.append('--no-lazy-fetch')
             command.extend(['--git-dir='+str(self.meta), '--work-tree='+str(self.root),
                             '-c', 'core.hooksPath=/dev/null', '-c', 'core.fsmonitor=false',
                             '-c', 'core.commitGraph=false', '-c', 'core.multiPackIndex=false'])
@@ -115,6 +124,12 @@ class Repository:
                     budget -= 1
                     if budget < 0 or depth > 32 or time.monotonic() > self.deadline:
                         raise Invalid('metadata-limit')
+                    # Git can touch a shared index on a read, even with
+                    # optional locks disabled. Refuse it before opening HEAD.
+                    if not depth and entry.name.startswith('sharedindex.'):
+                        raise Invalid('split-index')
+                    if depth and entry.name.endswith('.promisor'):
+                        raise Invalid('partial-clone')
                     if entry.is_dir(follow_symlinks=False):
                         if depth or entry.name in ('objects', 'refs', 'info'):
                             pending.append((entry.path, depth+1))
@@ -140,7 +155,8 @@ class Repository:
         for item in raw.split(b'\0')[:-1]:
             key, _, value = item.partition(b'\n')
             if (key.startswith((b'include.', b'includeif.', b'extensions.')) or
-                    key.endswith(b'.promisor') or key == b'core.worktree' or
+                    key.endswith((b'.promisor', b'.partialclonefilter')) or
+                    key in (b'core.worktree', b'core.splitindex') or
                     (key == b'core.bare' and value != b'false')):
                 raise Invalid('repository-config')
             if key == b'remote.origin.url':

@@ -65,13 +65,14 @@ alone. Stop on divergence or downgrade.
 The planner checks only local Git configuration. If present, the consumer
 origin must match the configured HTTPS URL exactly. A missing consumer origin
 is `unverified`. Neither result authenticates a host. Use ordinary standalone
-clones with a local index, without shared object stores, linked worktrees,
-config includes or partial-clone remotes. Keep both checkouts stable during
+clones with a regular local index. Split indexes, shared object stores,
+linked worktrees, config includes and partial-clone remotes are unsupported. Keep both checkouts stable during
 the read. Files and patch are limited to 64 KiB each. Review the consumer
 HEAD and the old and new engine commits in the output before editing.
 
-From any directory, use Python 3 and system Git supporting `--no-lazy-fetch`
-(check with `/usr/bin/git --no-lazy-fetch --version` on Linux). Planning uses
+From any directory, use Python 3 and Linux system Git 2.39 or newer.
+All transport protocols are disabled. Git 2.45 and newer also receive
+`--no-lazy-fetch` for repository reads. Planning uses
 no network, Docker or Maven. It runs no consumer code and writes nothing.
 
 ```bash
@@ -91,6 +92,9 @@ does not check executable modes or prove ancestry.
 | 1 · `plan` | Review only `update` paths. Leave `unchanged` and `aligned` files alone. |
 | 1 · `review` | Stop for local edits, simultaneous changes or unsafe diff context such as private JSON. Reconcile manually. No partial patch. |
 | 2 · `incomplete` | Check revisions, history, origins, missing files and staged or uncommitted inputs before retrying. |
+
+In `golden-path.json` only the pin value changes. Formatting and mode are
+preserved. Fixed template files are compared by bytes and executable mode.
 
 For Node, change only `engine.commit` in `golden-path.json` and pending
 `service/Dockerfile` or `service/.dockerignore` in one reviewed commit.

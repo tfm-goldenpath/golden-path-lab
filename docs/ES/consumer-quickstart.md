@@ -64,14 +64,14 @@ modificar los remotos existentes. Deténgase ante una divergencia o retroceso.
 Se comprueba solo la configuración Git local. Si el consumidor tiene origen,
 debe coincidir exactamente con la URL HTTPS declarada. Sin origen figura
 `unverified`. Ningún resultado autentica un servidor. Use clones independientes
-con índice local, sin objetos compartidos, worktrees enlazados, inclusiones
-de configuración ni clonación parcial. Mantenga ambos repositorios estables
+con índice local normal. No se admiten índices divididos, objetos compartidos,
+worktrees enlazados, inclusiones de configuración ni clonación parcial. Mantenga ambos repositorios estables
 durante la lectura. Cada archivo y el parche tienen un límite de 64 KiB.
 Revise el HEAD del consumidor y ambos commits del motor antes de editar.
 
-Desde cualquier directorio, use Python 3 y el Git del sistema con soporte para
-`--no-lazy-fetch` (compruébelo con `/usr/bin/git --no-lazy-fetch --version` en
-Linux). El planificador funciona sin red, Docker ni Maven. No ejecuta código
+Desde cualquier directorio, use Python 3 y Git del sistema Linux 2.39 o posterior.
+Se deshabilitan todos los protocolos de transporte. A partir de Git 2.45 se
+añade `--no-lazy-fetch` para leer los repositorios. El planificador funciona sin red, Docker ni Maven. No ejecuta código
 del consumidor ni escribe archivos.
 
 ```bash
@@ -92,6 +92,9 @@ de ejecución ni demuestra la relación entre commits.
 | 1 · `plan` | Revise solo las rutas `update`. Conserve los archivos `unchanged` y `aligned`. |
 | 1 · `review` | Deténgase ante cambios locales, simultáneos o contexto inseguro como datos privados en el JSON. Reconcilie manualmente. No hay parche parcial. |
 | 2 · `incomplete` | Compruebe revisiones, historial, orígenes, archivos ausentes y cambios en el índice o sin confirmar antes de reintentar. |
+
+En `golden-path.json` solo cambia el valor del pin. Se conservan el formato y
+el modo. Los archivos fijos se comparan por bytes y permiso de ejecución.
 
 Para Node, cambie solo `engine.commit` en `golden-path.json` y los fijos
 pendientes, `service/Dockerfile` o `service/.dockerignore`, en un único commit

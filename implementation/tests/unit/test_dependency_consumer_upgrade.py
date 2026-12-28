@@ -413,3 +413,52 @@ class Planner(unittest.TestCase):
         self.commit(self.engine)
         self.assertEqual(self.invoke('--diff').stdout, b'')
         self.assertEqual(self.plan()['blocked'], {POM:'manual-diff'})
+
+    def test_bookworm_option_selection_is_offline_and_never_retries(self):
+        from unittest.mock import patch
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            import consumer_upgrade as planner
+        finally:
+            sys.path.pop(0)
+        # Controlled version response. Run all plumbing against the installed
+        # system Git and inspect every command, including the first config read.
+        launch = subprocess.Popen
+        for minor in (39, 45):
+            calls = []
+            def observed(cmd, **kwargs):
+                self.assertEqual(kwargs['env']['GIT_ALLOW_PROTOCOL'], '')
+                calls.append(cmd)
+                if '--version' in cmd:
+                    return launch(['/usr/bin/printf', f'git version 2.{minor}.5\n'], **kwargs)
+                return launch(cmd, **kwargs)
+            with patch.object(subprocess, 'Popen', side_effect=observed):
+                report = {}
+                planner.capture(self.engine, self.consumer, self.target, report)
+            self.assertEqual(report['status'], 'plan')
+            for cmd in calls:
+                self.assertEqual('--no-lazy-fetch' in cmd, minor >= 45 and
+                                 'config' not in cmd and '--version' not in cmd)
+        with patch.object(subprocess, 'Popen', side_effect=OSError) as failed:
+            with self.assertRaises(OSError):
+                planner.Repository(self.engine)
+            self.assertEqual(failed.call_count, 1)
+
+    def test_refuse_split_index_before_git_can_freshen_it(self):
+        self.git(self.consumer, 'update-index', '--split-index')
+        parts = list((self.consumer/'.git').glob('sharedindex.*'))
+        self.assertTrue(parts)
+        for p in parts:
+            os.utime(p, (1000000000,1000000000))
+        before = [p.stat().st_mtime_ns for p in parts]
+        self.assertEqual(self.plan(code=2)['reason'], 'split-index')
+        self.assertEqual([p.stat().st_mtime_ns for p in parts], before)
+
+    def test_reject_partial_clone_metadata_without_opening_objects(self):
+        marker = self.engine/'.git/objects/pack/fixture.promisor'
+        marker.parent.mkdir(exist_ok=True)
+        marker.touch()
+        self.assertEqual(self.plan(code=2)['reason'], 'partial-clone')
+        marker.unlink()
+        self.git(self.engine, 'config', 'remote.origin.partialclonefilter', 'blob:none')
+        self.assertEqual(self.plan(code=2)['reason'], 'repository-config')

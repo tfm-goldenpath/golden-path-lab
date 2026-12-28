@@ -86,6 +86,10 @@ def guidance(report):
     reason = report.get('reason')
     if reason in ('base-history', 'base-commit', 'indirect-history'):
         return 'Check the prior pin and obtain full ancestor history outside this tool. Stop on divergence or downgrade.'
+    if reason in ('partial-clone', 'split-index', 'repository-config'):
+        return 'Use a separate full clone with a regular local index and no config includes.'
+    if reason == 'git-version':
+        return 'Use system Git 2.39 or newer on Linux.'
     if reason == 'engine-origin':
         return ('Use a separate reviewed clone from https://github.com/tfm-goldenpath/golden-path-lab '
                 'without a .git suffix. Leave existing remotes unchanged.')
