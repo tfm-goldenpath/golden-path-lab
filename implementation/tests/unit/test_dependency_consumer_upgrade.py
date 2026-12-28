@@ -421,28 +421,54 @@ class Planner(unittest.TestCase):
             import consumer_upgrade as planner
         finally:
             sys.path.pop(0)
-        # Controlled version response. Run all plumbing against the installed
-        # system Git and inspect every command, including the first config read.
+        # A command double handles *every* invocation. Even the simulated
+        # modern flag never reaches an older installed Git.
         launch = subprocess.Popen
         for minor in (39, 45):
             calls = []
-            def observed(cmd, **kwargs):
-                self.assertEqual(kwargs['env']['GIT_ALLOW_PROTOCOL'], '')
+
+            def fake_git(cmd, **kwargs):
                 calls.append(cmd)
+                self.assertEqual(kwargs['env']['GIT_ALLOW_PROTOCOL'], '')
+                if minor == 39 and '--no-lazy-fetch' in cmd:
+                    return launch(['/usr/bin/false'], **kwargs)  # unknown option
                 if '--version' in cmd:
-                    return launch(['/usr/bin/printf', f'git version 2.{minor}.5\n'], **kwargs)
-                return launch(cmd, **kwargs)
-            with patch.object(subprocess, 'Popen', side_effect=observed):
-                report = {}
-                planner.capture(self.engine, self.consumer, self.target, report)
-            self.assertEqual(report['status'], 'plan')
-            for cmd in calls:
-                self.assertEqual('--no-lazy-fetch' in cmd, minor >= 45 and
-                                 'config' not in cmd and '--version' not in cmd)
-        with patch.object(subprocess, 'Popen', side_effect=OSError) as failed:
-            with self.assertRaises(OSError):
-                planner.Repository(self.engine)
-            self.assertEqual(failed.call_count, 1)
+                    answer = f'git version 2.{minor}.5\n'
+                elif 'config' in cmd:
+                    answer = ''
+                elif 'rev-parse' in cmd:
+                    answer = self.start+'\n'
+                elif 'cat-file' in cmd:
+                    return launch(['/usr/bin/false'], **kwargs)  # ordinary read error
+                else:
+                    self.fail('unexpected Git command')
+                return launch(['/usr/bin/printf', '%s', answer], **kwargs)
+
+            with patch.object(subprocess, 'Popen', side_effect=fake_git):
+                with self.assertRaises(planner.Invalid) as failed:
+                    planner.Repository(self.consumer)
+            self.assertEqual(failed.exception.reason, 'git-input')
+            self.assertEqual(len(calls), 4)  # no retry with weaker options
+            for cmd, expected in zip(calls, ['--version','config','rev-parse','cat-file']):
+                self.assertIn(expected, cmd)
+                self.assertEqual('--no-lazy-fetch' in cmd, minor >= 45 and expected in ('rev-parse','cat-file'))
+
+    def test_installed_git_capture_stays_offline(self):
+        from unittest.mock import patch
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            import consumer_upgrade as planner
+        finally:
+            sys.path.pop(0)
+        report = {}
+        with patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as executed:
+            planner.capture(self.engine, self.consumer, self.target, report)
+        self.assertEqual(report['status'], 'plan')
+        self.assertTrue(executed.called)
+        for call in executed.call_args_list:
+            self.assertEqual(call.args[0][0], 'git')
+            self.assertEqual(call.kwargs['env']['GIT_ALLOW_PROTOCOL'], '')
+            self.assertEqual(call.kwargs['env']['GIT_NO_LAZY_FETCH'], '1')
 
     def test_refuse_split_index_before_git_can_freshen_it(self):
         self.git(self.consumer, 'update-index', '--split-index')
