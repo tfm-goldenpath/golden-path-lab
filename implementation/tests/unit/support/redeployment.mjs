@@ -2,7 +2,7 @@
 import {isDeepStrictEqual as same} from 'node:util';
 import {checkAnalysis} from './redeployment-assessment.mjs';
 import {hex} from './reassessment-inputs.mjs';
-import {checkSelection, controllers, extras, fields, image, operations, positive, scopeKeys,
+import {checkSelection, controllers, extras, fields, image, operations, positive, samePodRestart, scopeKeys,
   token, unique, validContext, validTime} from './redeployment-inputs.mjs';
 
 function constraints() {
@@ -101,10 +101,6 @@ function operation(g,r,f,checks) {
   const unchanged = r.operation === op && f.response === 'acknowledged' && f.lineage === 'current'
     && same(f.live,f.expected) && same(r.intent,g.intent) && same(f.effective,r.intent);
   if (controller && unchanged && f.scope.controller === g.scope.controller) note('CURRENT_'+op.toUpperCase());
-  if (op === 'restart' && unchanged && f.podUid === f.originalPodUid) {
-    note('SAME_POD');
-    return 'NO_ADMISSION';
-  }
   return controller ? 'CHECK_CONTROLLER' : 'REVERIFY';
 }
 
@@ -139,11 +135,18 @@ export function evaluate(input) {
     const {grant:g, request:r, facts:f} = input;
     trust(g,f,checks);
     violations(g,r,f,checks);
+    if (samePodRestart(g,r,f)) {
+      checks.note('SAME_POD');
+      ordinary = 'NO_ADMISSION';
+    }
     checkSelection(g,f,checks);
     checkAnalysis(input,checks);
     if (!same(Object.keys(input).sort(),['facts','grant','request','review']) || !validContext(g,r,f))
       checks.error('INVALID_CONTEXT');
-    else ordinary = operation(g,r,f,checks);
+    else {
+      const next = operation(g,r,f,checks);
+      ordinary ??= next;
+    }
   } catch {
     checks.error('INVALID_CONTEXT');
   }

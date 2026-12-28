@@ -223,3 +223,47 @@ test('restart has no admission request, even when a future write must stop', () 
   y.facts.scope.controller = 'other';
   assert.ok(!evaluate(y).reasons.includes('CURRENT_SPAWN'));
 });
+
+test('a selected rejection depends on proof bindings, not the workload command', () => {
+  const x = scenario('spawn');
+  x.facts.proofs[0].verdict = 'rejected';
+  delete x.grant.intent.command;
+  const review = evaluate(x);
+  assert.deepEqual([review.decision,review.action],['DENY','STOP']);
+  assert.ok(review.reasons.includes('PROOF_REJECTED') && review.reasons.includes('INVALID_CONTEXT'));
+  for (const change of [
+    y => delete y.grant.intent.image, y => y.grant.intent.image = y.facts.proofs[0].image = 'tag',
+    y => delete y.grant.sbomSha256, y => delete y.grant.contextSha256,
+    y => delete y.grant.authorizationId, y => delete y.grant.original.decision.scanSha256,
+    y => delete y.facts.proofs[0].signature, y => y.facts.proofs[0].type = 'slsa'
+  ]) {
+    const bad = copy(x);
+    change(bad);
+    assert.ok(!evaluate(bad).reasons.includes('PROOF_REJECTED'),String(change));
+  }
+});
+
+test('missing rights block writes without obscuring a proven same-Pod restart', () => {
+  const x = scenario('restart');
+  delete x.facts.rights;
+  assert.equal(evaluate(x).decision,'OPERATIONAL_ERROR');
+  x.facts.key = 'revoked';
+  const review = evaluate(x);
+  assert.deepEqual([review.proposal,review.decision,review.action],['NOT_APPLICABLE','DENY','STOP']);
+  for (const cause of ['REVOKED_KEY','INVALID_CONTEXT','SAME_POD']) assert.ok(review.reasons.includes(cause));
+  for (const change of [
+    y => y.facts.podUid = 'another', y => delete y.facts.originalPodUid,
+    y => y.facts.originalPodUid = y.facts.podUid = null,
+    y => y.facts.live.generation++, y => delete y.facts.expected,
+    y => y.facts.live.intent.workloadUid = 'new', y => y.facts.lineage = 'unknown',
+    y => y.request.operation = 'deploy', y => y.facts.effective.image = 'tag',
+    y => y.facts.response = 'lost', y => y.request.deliveryId = id('D8')
+  ]) {
+    const bad = copy(x);
+    change(bad);
+    const result = evaluate(bad);
+    assert.ok(!result.reasons.includes('SAME_POD'),String(change));
+    assert.notEqual(result.proposal,'NOT_APPLICABLE');
+    assert.equal(result.action,'STOP');
+  }
+});

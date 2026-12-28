@@ -29,6 +29,17 @@ const state = s => exact(s,['deliveryId','generation','intent']) && hex(s.delive
   && positive(s.generation) && intent(s.intent);
 const scope = s => exact(s,scopeKeys) && scopeKeys.every(k => token(s[k]));
 
+// Independent of write rights. Both identities and both states must be
+// present and valid. Two absent values comparing equal prove nothing.
+export function samePodRestart(g,r,f) {
+  return r?.operation === 'restart' && f?.operation === 'restart'
+    && token(f.podUid) && f.originalPodUid === f.podUid
+    && f.lineage === 'current' && f.response === 'acknowledged'
+    && state(f.expected) && same(f.live,f.expected)
+    && f.expected.deliveryId === g?.deliveryId && r.deliveryId === g.deliveryId
+    && same(f.expected.intent,g.intent) && same(r.intent,g.intent) && same(f.effective,r.intent);
+}
+
 export function validContext(g,r,f) {
   return exact(g,['original','authorizationId','deliveryId','scope','intent','selection','contextSha256','sbomSha256',
     'maxReplicas','operations','from','until',...('reuse' in g ? ['reuse'] : [])])
@@ -73,7 +84,7 @@ export function checkSelection(g,f,result) {
   if (f.registry !== 'complete') error('REGISTRY_UNAVAILABLE');
   if (!Array.isArray(f.proofs)) return error('INVALID_INVENTORY');
   if (![g.authorizationId,g.sbomSha256,g.contextSha256,g.original?.decision?.scanSha256].every(hex)
-      || !intent(g.intent)) return error('UNKNOWN_BINDING');
+      || !image(g.intent?.image)) return error('UNKNOWN_BINDING');
   const bound = p => p.image === g.intent.image && p.contextSha256 === g.contextSha256
     && p.sbomSha256 === g.sbomSha256 && p.authorizationId === g.authorizationId
     && hex(p.scanSha256) && p.scanSha256 === g.original?.decision?.scanSha256;
