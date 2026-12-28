@@ -151,3 +151,45 @@ test('known violations take priority even with unrelated missing data', () => {
     assert.ok(evaluate(x).reasons.includes('INVALID_CONTEXT'));
   }
 });
+
+test('only the fields proving a violation are needed to retain it beside a separate error', () => {
+  for (const [op,code,change,breakProof] of [
+    ['deploy','DELIVERY_CONFLICT',x => x.request.deliveryId = id('D7'),x => delete x.facts.deliveries],
+    ['spawn','FOREIGN_CONTROLLER',x => x.facts.scope.controller = 'other',x => x.grant.scope.controller = ''],
+    ['deploy','REQUEST_BINDING',x => x.request.operation = 'retry',x => x.facts.operation = 'unknown'],
+    ['deploy','REQUEST_BINDING',x => x.request.authorizationId = id('A2'),x => delete x.grant.authorizationId],
+    ['retry','ATTEMPT_REPLAY',x => x.request.attemptId = id('T1'),x => x.facts.attempts.push(null)],
+    ['deploy','REPLICA_LIMIT',x => x.request.intent.replicas = x.facts.effective.replicas = 9,
+      x => delete x.grant.maxReplicas]
+  ]) {
+    const x = scenario(op);
+    change(x);
+    delete x.facts.podUid;
+    const review = evaluate(x);
+    assert.equal(review.decision,'DENY',code);
+    assert.ok(review.reasons.includes(code) && review.reasons.includes('INVALID_CONTEXT'),code);
+    breakProof(x);
+    const uncertain = evaluate(x);
+    assert.ok(!uncertain.reasons.includes(code),code);
+    assert.equal(uncertain.decision,'OPERATIONAL_ERROR',code);
+  }
+});
+
+test('unrelated omissions neither mask template violations nor attribute foreign revocation', () => {
+  for (const [field,value,reason] of [['extraImages',['extra'],'ADDITIONAL_IMAGE'],['command','other','MUTATED_TEMPLATE']]) {
+    const x = scenario('spawn');
+    x.facts.effective[field] = value;
+    delete x.facts.effective.config;
+    assert.ok(evaluate(x).reasons.includes(reason));
+  }
+  for (const observed of [undefined,id('A2')]) {
+    const x = scenario();
+    x.facts.authorizationId = observed;
+    x.facts.authorization = 'revoked';
+    assert.ok(!evaluate(x).reasons.includes('REVOKED_GRANT'));
+    assert.equal(evaluate(x).decision,observed ? 'DENY' : 'OPERATIONAL_ERROR');
+  }
+  const x = scenario();
+  delete x.request;
+  assert.ok(!evaluate(x).reasons.includes('OWN_SCAN_REQUIRED'));
+});
