@@ -167,6 +167,7 @@ The [first scheduled scan after #151](https://github.com/tfm-goldenpath/golden-p
 | [Stack #187](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/187) · [single-job reader](immutable-envelope-authorization.md#admission-observations) | Integrated at `884c2926bc07`, tree `25c44727cef8` matching #186. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52388290694/job/162046045443) passed 22/22 steps on attempt 1 with zero artifacts. | Keep unsent requests separate from observed denials. |
 | [Stack #191](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/191) · [Node](../consumer-quickstart.md#plan-consumer) and [Java](../java-consumer-quickstart.md) upgrade planning | #188–190 integrated at `151b9082a3ae` with the #190 tree `a995194371b3`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52501784494/job/162425257877) passed 22/22 steps on attempt 1 with zero artifacts. | Review changes and conflicts manually. No automatic application or reuse grant. |
 | [Stack #195](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/195) · [D5 review](#d5-review) | #192–194 integrated at `845f31b4d83b` with the #194 tree `64bd55960a2c`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52569206689/job/162656523691) passed 22/22 steps on attempt 1 with zero artifacts. | Rights and support unverified. Private channel test NOT_EXECUTED. |
+| [Stack #199](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/199) · [product criteria](#owner-decisions) | #196–198 merged in order at `69720615ed52` with the #198 tree `657e6559e073`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52616238315/job/162818892190) passed all 22 shared steps on attempt 1 with zero artifacts. | Shared CI gives no distribution rights or admission approval. |
 
 The M2.6, M2.5 and earlier recommendations and estimates below are historical. See the [subsequent vote](#owner-decisions) for current criteria.
 
@@ -380,7 +381,7 @@ Keep source, engine and configuration identities, policy and contract revisions,
 
 **What can happen now?** Inspect the public design, use Issues only for non-sensitive questions and keep findings private. Retain historical evidence within its verified scope. The Linux package workflow stays in simulation. Service teams still need to review optional quality thresholds and exclusions.
 
-**Next separate assignment (O5).** Maintainers should reconcile a proposed distribution list against a pinned Git tree and the [maintenance inventory](../../EN/maintainers/repository-inventory.json). For each file record its path, content identity, origin, rights evidence, applicable notices, responsible reviewer and unresolved conditions. Include template boundaries and third-party material. Identify omissions and exclusions for owner review. This step neither builds a candidate nor grants rights. Keep #81 separate.
+**O5 · [Review the proposed source files](#distribution-rights).** Reconcile pending rights and notices before requesting any grant. Keep #81 separate.
 
 [P00 custody and detailed review](../../../implementation/TODO.md#p00--laboratory-release-custody-before-product-restructuring) remain open, as does [P01 human acceptance](../../../implementation/TODO.md#p01--product-foundation-choreproduct-foundation). No change to M2.8, M3, hosted trust or GP-RC1.
 
@@ -389,7 +390,7 @@ Keep source, engine and configuration identities, policy and contract revisions,
 
 **Observed on 29 December 2026.** The [repository](https://api.github.com/repos/tfm-goldenpath/golden-path-lab) was public with `license: null`. At [151b9082](https://github.com/tfm-goldenpath/golden-path-lab/tree/151b9082a3ae7c6fa473d2cdc35990c0becc9770) there was no root license. You can inspect the published design and recorded results. [GitHub visibility and forking](https://github.com/github/docs/blob/main/content/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/licensing-a-repository.md) confer no general reuse grant. Establish permission for your intended copying, modification or distribution first.
 
-This sample follows tracked files at that revision. The [inventory](../../EN/maintainers/repository-inventory.json) assigns maintenance duties. Copyright holders and authority to license contributions still need verification. A full legal review remains outstanding.
+This historical sample follows tracked files at that revision. For exact coverage use the [O5 review](#distribution-rights). The [inventory](../../EN/maintainers/repository-inventory.json) assigns maintenance duties. Copyright holders and authority to license contributions still need verification. A full legal review remains outstanding.
 
 | Material and source | What the maintainer would need to check before sharing |
 | --- | --- |
@@ -398,10 +399,58 @@ This sample follows tracked files at that revision. The [inventory](../../EN/mai
 | [CycloneDX 1.7](../../../implementation/schemas/cyclonedx-1.7/README.md), [lock](../../../implementation/schemas/cyclonedx-1.7/lock.json) at `4b3f5945` | Keep its [Apache-2.0 text](../../../implementation/schemas/cyclonedx-1.7/LICENSE) with the schemas and preserve credits. The [BOM](../../../implementation/schemas/cyclonedx-1.7/bom-1.7.schema.json) credits TensorFlow Model Card Toolkit 0.0.2 and VerifyML 0.0.4 under Apache-2.0. [JSF 0.82](../../../implementation/schemas/cyclonedx-1.7/jsf-0.82.schema.json) credits Anders Rundgren under Apache-2.0. Check upstream notices and the separate provenance and terms of the [SPDX enumeration](../../../implementation/schemas/cyclonedx-1.7/spdx.schema.json) through 3.27.0. |
 | Lab [L03](../../../implementation/tests/fixtures/l03/Dockerfile) copies [is-number 7.0.0](../../../implementation/tests/fixtures/l03/component-lock.json) into the image | Retain Jon Schlinkert's copyright and [MIT permission text](../../../implementation/tests/fixtures/l03/is-number/LICENSE). The [vulnerability fixtures](../../../implementation/tests/fixtures/vulnerabilities/) pin packages such as minimist 1.2.5 by reference. Inspect the resolved contents if bundled. Each license covers its respective material only. |
 | Downloaded [tools](../../../implementation/tools.lock.json), [Node 24.22.1 / Alpine](../../../templates/node-http/service/Dockerfile) and [Maven 3.10.0 / Temurin 25.0.5+8](../../../templates/java-http/service/Dockerfile) | Separate build tools from shipped layers. Check each binary, base digest and installed OS package for terms, notices and source obligations. Redistribution requires its own review. |
-| [npm lock](../../../implementation/tooling/package-lock.json), [Java POM](../../../templates/java-http/service/pom.xml) and [JaCoCo 0.8.16](../../../src/java-quality-toolchain.json) | Compare actual transitive and embedded dependencies with upstream texts. Examples include Ajv 8.20.0 (MIT), fast-uri 3.1.9 (BSD-3-Clause) and JaCoCo's EPL-2.0 notice. Resolve JUnit 6.1.3 and plugin dependencies separately. The POM pins only part of the graph. |
+| [npm lock](../../../implementation/tooling/package-lock.json), [Java POM](../../../templates/java-http/service/pom.xml) and [JaCoCo 0.8.16](../../../src/java-quality-toolchain.json) | Compare actual transitive and embedded dependencies with upstream texts. Check Ajv 8.20.0, fast-uri 3.1.9, the JaCoCo agent and CLI, JUnit Jupiter 6.1.3 and Maven plugins (including Surefire 3.7.0) against actual releases. The POM pins only part of the graph. External terms remain unverified. A name, lock, POM or SBOM alone cannot establish them. |
 | [Trivy 0.74.0](../../../implementation/tests/fixtures/sbom/trivy-1.7.json) ([source](../../../implementation/tests/fixtures/sbom/README.md)), [frozen demo assets](../../../implementation/demo/pages-source.lock.json) and graphics in the [admission](../../../implementation/tests/integration/admission-observations/index.html) and [redeployment](../../../implementation/tests/integration/redeployment-view/index.html) viewers | Preserve originals separately. Check provenance, consent, marks and privacy for graphics, recordings and records. Exclude anything uncertain. Review generated JARs, images, SBOMs and reports against actual contents and recipients. Remove sensitive data from any permitted copy. |
 
 **Chosen for future cleared material.** [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) gives an explicit contributor patent grant limited to necessary claims, which can terminate for specified patent litigation. Redistribution requires the license, marking changes, retaining applicable notices and carrying relevant NOTICE attributions when supplied. **Historical alternatives.** [MIT](https://opensource.org/license/mit) is shorter and requires the copyright and permission notice in copies or substantial portions. It has no express patent grant. **Deferral** avoids a premature grant and leaves general reuse unresolved. None clears third-party rights or authorizes a release.
+
+<a id="distribution-rights"></a>
+##### O5 · Review the proposed source files
+
+**Internal review only. Distribution is BLOCKED.** The [rules](distribution-rights.json) cover commit [69720615](https://github.com/tfm-goldenpath/golden-path-lab/tree/69720615ed527444c590f96aaef868a89ed31a76), tree `657e6559e073b91f9f13b3f7f22b5cd080bbcbd2`. The 995 paths match that revision's [maintenance inventory](https://github.com/tfm-goldenpath/golden-path-lab/blob/69720615ed527444c590f96aaef868a89ed31a76/docs/EN/maintainers/repository-inventory.json). No author, maintenance role, commit, public visibility or choice of Apache-2.0 establishes permission. Any unresolved required file blocks the product.
+
+Use the [reader](check_distribution_rights.py) from a trusted checkout root on Linux with Python 3.11+ and system Git. It reads local Git objects without executing inspected files or following links. The examples query the fixed profile, Node, Java, an excluded third party and a notice group. The final comparison normally exits **1** on this stack.
+
+```bash
+review=docs/EN/maintainers/check_distribution_rights.py
+python3 -B -I -S "$review"
+python3 -B -I -S "$review" --path implementation/services/quotes-node/Dockerfile
+python3 -B -I -S "$review" --path templates/node-http/.github/workflows/ci.yml
+python3 -B -I -S "$review" --path templates/java-http/service/pom.xml
+python3 -B -I -S "$review" --path implementation/tests/fixtures/l03/is-number/LICENSE
+python3 -B -I -S "$review" --group cyclonedx
+python3 -B -I -S "$review" --compare "$(git rev-parse --verify HEAD)"
+```
+
+- **0** means the pinned inventory is consistent, a query succeeded or the compared tree is identical. Every row still has `authorization=PENDING`. Inspect the Git mode and blob, snapshot profiles, group, proposed treatment, origin and basis, notice references, external pointers, responsible role and action.
+- **1** means the other tree is `UNREVIEWED`. Check the compared ID and every addition, removal, mode and content change. A rename appears as removal and addition. New paths inherit nothing, including new review files and edits to the maintenance inventory itself. Uncommitted files are outside both trees.
+- **2** means stop and investigate. Check the exact path or group and full lowercase commit or tree ID. Supply missing objects in a complete trusted clone separately. Shallow history works if all required objects are local. The reader has no checkout fallback and accepts up to 10,000 paths and 32 MiB of distinct blobs per tree. No exit code grants rights.
+
+| Treatment | Files | Review boundary |
+| --- | ---: | --- |
+| PROPOSE | 84 | 53 engine, policy and declaration files, 19 starter files, 11 fixed service files and the canonical delivery wrapper. Clear each before inclusion. |
+| ESCALATE | 58 | 7 experimental or hosted inputs, 5 vendored schema or license files, 7 root workflows, 10 reader guides and 29 setup or planning files. Resolve terms and scope, or remove safely and revalidate. |
+| EXCLUDE | 853 | 243 compatibility links, one generated cache, 28 fixtures including L03, 84 demo or viewer files, 64 historical files, 269 lab or test files, 154 internal documents and 10 administration files. Preserve originals. |
+
+**Snapshot versus copying.** [Engine selection](../../../src/consumer.mjs) examines 85 paths and skips the tracked Kyverno `__pycache__` bytecode. The effective 84 include both starters and escalated material. They differ from the 84 proposals. [Fixed capture](../../../src/delivery-source.mjs) adds 11 quotes-node files, 7 workflow policy inputs and `implementation/scripts/deliver.sh` for **103**. Capturing workflows does not authorize running them. The 39 support files sit outside capture. The guides, `doctor`, `setup-validation` and upgrade planner assume a full checkout. This review establishes no standalone build. For example, `doctor` runs [environment tests](../../../implementation/tests/environment/config.test.mjs) that read excluded `implementation/.dockerignore` and `.devcontainer/defense/` inputs. Review or replace these dependencies and retest before proposing a standalone install.
+
+`init` copies 10 Node or 9 Java files, including hidden CI and ignore files. It generates `golden-path.json` separately. The consumer snapshot covers the service, workflows and generated configuration, leaving the copied README and root `.gitignore` outside it. Keep Dockerfile and `.dockerignore` fixed, plus the Java POM. Review edits to service sources, tests, resources, examples, workflows and optional quality configuration as new material. Respect the dependency-free Node lock and bounded Java source layout. Preserve original notices and document modifications.
+
+**Third-party checks at this pin.** Five schema and license hashes match the CycloneDX lock. Keep the OWASP Foundation credit and the embedded credits [above](#d5-rights). Resolve the SPDX enumeration (778 identifiers) separately. All three L03 hashes match its local lock. The MIT copy stays excluded. No comparison downloaded upstream material.
+
+The two Node service locks contain only their roots. The tooling lock includes 20 packages beyond its root. Review direct, transitive and embedded components before any bundling. Separate Maven 3.10.0 build tools from the Temurin 25.0.5+8 runtime and the eventual JAR. Verify Noble APT, glibc and Shadow inputs and Alpine BusyBox and OpenSSL packages per image digest. The review does not resolve dependencies, inspect installed layers or infer external terms.
+
+**What to resolve next.** Engine, service, starter and documentation reviewers must trace contributions and adaptations, including employer and third-party rights. Security and tooling reviewers must separate source from downloads, build inputs, installed layers and generated outputs. Rights reviewers must reconcile applicable texts, credits, modifications and source obligations with exact originals. Keep legal records and identities private. Lab reviewers and the custodian must preserve excluded evidence and media. Only then ask the owner separately about the exact files, permitted changes, recipients, purpose and destination for any future local Linux AMD64 evaluation.
+
+Repeat review for any change of tree, use, recipients or dependencies. Update rules and pins together in a separate review. The reader verifies both Git identities and a separate SHA-256 of the parsed rules (sorted keys, compact JSON). The rules do not hash themselves. The [tests](test_distribution_rights.py) cover drift and substitutions. Structural checks cannot verify authorship, legal adequacy, upstream correspondence or actual generated contents.
+
+Run these tests explicitly. The existing maintenance check in CI does not run them.
+
+```bash
+python3 -B -I -S -m unittest discover -s docs/EN/maintainers -p 'test_distribution_rights.py' -v
+```
+
+**Require `Ran 16 tests` and `OK` with no skips for full coverage.** In a shallow clone without the pinned commit, `setUpClass` skips the entire `PinnedReviewTests` class (13 tests). Only three synthetic tests run. `OK (skipped=1)` counts one skipped class and gives no validation of the real inventory. Use `-v` to see the reason. The reader exits 2. Rerun both commands in a trusted clone with the pinned commit, trees and blobs available locally. Neither tool fetches objects.
 
 <a id="d5-reporting"></a>
 #### D5 · Private reporting and support
