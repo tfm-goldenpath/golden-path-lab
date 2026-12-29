@@ -5,6 +5,9 @@
 
 [English](README.md) · [Español](README.es.md)
 
+**Security concern?** Keep details private. There is no verified reporting channel.
+[How to handle a sensitive finding](docs/EN/getting-started.md#sensitive-findings).
+
 Golden Path checks whether a container delivery has the required configuration,
 image evidence and authorized source before admitting it to Kubernetes. It addresses
 a common delivery problem: a successful build alone does not show what was shipped,
@@ -75,11 +78,10 @@ and [current TODO](implementation/TODO.md). English is primary; affected Spanish
 entry guidance is maintained alongside it. People own requirements and review;
 deterministic tools make delivery decisions.
 
-No repository-wide reuse license is declared. Third-party notices retain their
-own terms. License selection and a private security-reporting route need owner
-decisions; see [reuse and support](docs/EN/getting-started.md#reuse-and-support).
-Use [repository issues](https://github.com/tfm-goldenpath/golden-path-lab/issues)
-for non-sensitive questions and reproducible defects; no support SLA is declared.
+No repository-wide license or support SLA is declared. Review
+[reuse and support](docs/EN/getting-started.md#reuse-and-support) before copying.
+Reserve [public issues](https://github.com/tfm-goldenpath/golden-path-lab/issues)
+for non-sensitive questions and non-sensitive defects.
 
 <details>
 <summary>Links from the previous introduction</summary>

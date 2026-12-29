@@ -42,25 +42,33 @@ del archivo.
 
 <a id="plantilla-de-consumidor-prevista"></a>
 
-## Siguiente implementación
+<a id="siguiente-implementación"></a>
+## Consumidores independientes
 
-La [guía del consumidor Node independiente](consumer-quickstart.md) utiliza el
-motor compartido desde otro repositorio. El siguiente [incremento acotado](../../implementation/TODO.md#next-implementation-increment)
-es la prueba de consumidor Java; el soporte general sigue separado.
+La [plantilla Node](consumer-quickstart.md) y la [prueba acotada Java](java-consumer-quickstart.md)
+usan el mismo motor fijado desde repositorios separados. Consulta los [límites actuales](../../implementation/TODO.md#blocked)
+antes de planificar una evaluación.
 
 ## Reutilización y soporte
 
-En el checkout revisado no hay `LICENSE` raíz, `SECURITY.md`, `SUPPORT.md` ni SLA declarado.
-La visibilidad pública no concede reutilización sin restricciones. El propietario
-debe decidir los términos. Se mantienen las licencias de
-[CycloneDX](../../implementation/schemas/cyclonedx-1.7/LICENSE) e
-[is-number](../../implementation/tests/fixtures/l03/is-number/LICENSE);
-los locks no sustituyen los términos de las dependencias.
+No se ha declarado licencia global ni compromiso de soporte. Revisa el
+[alcance de reutilización y los avisos de terceros](maintainers/cloud-execution-plan.md#d5-rights)
+antes de copiar código, documentación o ejemplos. Usa las [incidencias públicas](https://github.com/tfm-goldenpath/golden-path-lab/issues)
+solo para preguntas y defectos sin información sensible.
 
-Usa [incidencias](https://github.com/tfm-goldenpath/golden-path-lab/issues) para
-preguntas no sensibles y defectos reproducibles, con revisión y diagnósticos
-sin secretos. No hay contacto privado de seguridad verificado declarado; queda
-pendiente su elección. Esta rama no inventa direcciones ni cambia licencias o
-ajustes. La contribución y revisión humana siguen [CONTRIBUTING](../../CONTRIBUTING.md).
+<a id="sensitive-findings"></a>
+### Si sospechas de un problema de seguridad
 
-¿Tienes una mejora en mente? [Propón un caso de uso](use-case-intake.md).
+**Mantén los detalles en privado.** El proyecto carece de recepción privada verificada.
+No publiques hallazgos, datos de usuarios, secretos, registros, pasos sensibles,
+ejemplos ni pruebas en incidencias, pull requests, discusiones o formularios
+públicos. Esto incluye adjuntos y enlaces. Ante la duda, trata el hallazgo como sensible.
+
+Como máximo, solicita un canal privado verificado sin revelar nada sobre el
+hallazgo. Si no hay ninguno verificado y accesible para ti, detente. Restringe
+el acceso a la información imprescindible y sigue el procedimiento interno
+aprobado por tu organización cuando corresponda. No envíes detalles a contactos sin verificar.
+
+La [propuesta de recepción y soporte](maintainers/cloud-execution-plan.md#d5-reporting)
+está pendiente de revisión. Para cambios ordinarios consulta [CONTRIBUTING](../../CONTRIBUTING.md)
+o [propón un caso de uso](use-case-intake.md).
