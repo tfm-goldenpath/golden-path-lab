@@ -8,6 +8,10 @@ CI y `golden-path.json`. El propietario mantiene esos archivos. El motor fijado
 en otro checkout mantiene herramientas, políticas, esquemas, verificación e
 infraestructura temporal. El consumidor no contiene laboratorio ni copias del motor.
 
+«You own» en el README de la plantilla describe la responsabilidad de mantenimiento.
+No implica cesión de derechos. [Revise las condiciones de reutilización](maintainers/cloud-execution-plan.md#d5-rights)
+antes de copiar o adaptar la plantilla, incluidos su workflow y ejemplos.
+
 ## Crear y fijar
 
 Utilice las herramientas fijadas del devcontainer/Codespaces Linux AMD64 y las

@@ -11,6 +11,10 @@ La entrega real Java/Node y admisión dirigida pasaron en la revisión exacta de
 recibo mantenedor; la aceptación humana permanece pendiente.
 No constituye soporte general Java/frameworks.
 
+«are yours» en el README de la plantilla describe la responsabilidad de mantenimiento.
+No implica cesión de derechos. [Revise las condiciones de reutilización](maintainers/cloud-execution-plan.md#d5-rights)
+antes de copiar o adaptar la plantilla, incluidos su workflow y ejemplos.
+
 ## Requisitos y creación
 
 Utilice las herramientas Linux AMD64 del motor. Java local y reconstruir el
