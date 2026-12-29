@@ -53,7 +53,8 @@ before planning an evaluation.
 
 ## Reuse and support
 
-There is no repository-wide license or support commitment. Check the
+There is no repository-wide license or support commitment. The choice of
+Apache-2.0 for future cleared product files grants no rights today. Check the
 [scope of reuse and third-party notices](maintainers/cloud-execution-plan.md#d5-rights)
 before copying code, documentation or examples. Use [public issues](https://github.com/tfm-goldenpath/golden-path-lab/issues)
 only for non-sensitive questions and non-sensitive defects.
@@ -71,6 +72,6 @@ the finding. If none is verified and accessible to you, stop. Keep any necessary
 information under restricted access and follow your organization's approved
 internal process where applicable. Do not send details to an unverified contact.
 
-The [proposed reporting and support process](maintainers/cloud-execution-plan.md#d5-reporting)
-is awaiting review. For ordinary changes see [CONTRIBUTING](../../CONTRIBUTING.md)
+The selected [GitHub private reporting route](maintainers/cloud-execution-plan.md#d5-reporting)
+remains disabled and untested. For ordinary changes see [CONTRIBUTING](../../CONTRIBUTING.md)
 or [propose a use case](use-case-intake.md).

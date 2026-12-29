@@ -171,7 +171,8 @@ not an executed test, and a scanner/network error is not policy detection. Fix
 inputs in a new committed attempt.
 
 Hosted OIDC, public image publication, production and full catalogue execution
-remain **NOT_EXECUTED**. License, custody and human review decisions stay separate.
+remain **NOT_EXECUTED**. There is no repository-wide license or verified private intake.
+[Keep findings private](getting-started.md#sensitive-findings). Custody and human review remain open.
 
 ## Java runtime updates and consumer migration
 
@@ -228,6 +229,8 @@ unrelated changes. Revert the migration commit only if its parent is still safe.
 Repeat the checks at the restored SHA. Never redeploy the vulnerable revision.
 
 ## Optional Java test and coverage gate
+
+Under [O2](maintainers/cloud-execution-plan.md#owner-decisions), the service team decides whether to enable this check and reviews its exclusions and thresholds. It stays outside the seven required checks in the signed result.
 
 The validated Java profile now supports `quality`. Without a committed
 `service/quality-gate.json`, it returns **NOT_EXECUTED / 0**, not coverage acceptance
