@@ -138,11 +138,13 @@ Both commands verify the expected identities, outer hash, internal inventory and
 
 ## Synthetic custody exercise
 
-**[D3](maintainers/cloud-execution-plan.md#owner-decisions) · PROPOSED / PENDING_OWNER_APPROVAL.** M1 already verifies and restores a local candidate package. Its seven-day eligibility window concerns creation. D3 proposes private, versioned storage protected against modification for **12 calendar months**, under the repository owner or a designated maintainer (the custodian). The exercise uses only fictitious bytes in memory.
+**[Approved targets](maintainers/cloud-execution-plan.md#owner-decisions).** `D3a=B` selects **level 2**. `D3b=A` targets **12 months** of private, protected, versioned custody with content deduplication for explicitly finalized candidates only. Approval grants no operational permissions and leaves retention unchanged. Never archive or transfer development runs.
+
+M1 verifies and restores local packages. Its seven-day eligibility window applies only to package creation. This exercise uses fictitious bytes in memory. Recovery from real custody remains unproven.
 
 **Level 1** audits integrity and recorded decisions. **Level 2**, the sole target of this simulation, adds restoration and independent verification against expectations kept outside the destination. **Level 3** reproduces the run and may require full sources, image layers, toolchains, dependency inputs and scanner databases. Hashes alone establish neither origin nor future availability.
 
-| Category and minimum retained | What an auditor can check | Proposed owner and term | Exclude and why |
+| Category and minimum retained | What an auditor can check | Role and target term | Exclude and why |
 |---|---|---|---|
 | Candidate, source and engine revisions, configuration digest, policies and thresholds | Which inputs and rules applied | Custodian, 12 months | Private configuration and secrets expose access |
 | Artifact digest and target platform (`linux/amd64`), tool and database identities | Exact subjects and analysis context | Custodian, 12 months | Full build inputs and caches add reproduction cost |
@@ -191,11 +193,11 @@ Without the source, the test copies the entire destination to fresh memory, rech
 
 **Trust assumptions.** The exercise trusts the independent expectations, UTC clock, confirmation time, retention holds and custodian identity. Before real custody, decide who may change these controls, protect them separately against tampering and audit every change.
 
-The first confirmation starts the clock. Use the same UTC instant 12 calendar months later, clamping the day to month end. 29 February 2024 at 13:30 UTC becomes 28 February 2025 at 13:30 UTC. Expiry alone estimates eligibility. Require an explicit decision for that subject after clearing any hold. Only A's exclusive 5,921 B or 9,844 B qualify while B is held. The exercise restores B again before releasing the hold and simulating its retirement. No real data is removed.
+**Proposed schedule.** In the simulation, the first confirmation starts the clock. Use the same UTC instant 12 calendar months later, clamping the day to month end. 29 February 2024 at 13:30 UTC becomes 28 February 2025 at 13:30 UTC. Expiry alone estimates eligibility. Require an explicit decision for that subject after clearing any hold. Only A's exclusive 5,921 B or 9,844 B qualify while B is held. The exercise restores B again before releasing the hold and simulating its retirement. No real data is removed.
 
-**Owner decision pending.** Prefer level 2 in a private versioned store outside the runner, with restricted custodian access, independent recovery review, audited writes and modification protection. Review holds and organizational exceptions before expiry. Require a real size and provider budget including retries, copies and recovery space. Rehearse recovery quarterly and after verifier or storage changes to catch missing inputs. Level 1 costs less but cannot establish recovery. This test sets no legal or operational retention period.
+**Before real custody.** The owner must resolve legal and organizational obligations, name a custodian, choose a location, budget for retries, copies and recovery space, and agree on a restore drill. The proposal calls for storage outside the runner, restricted access, audited writes and independent recovery review quarterly and after verifier or storage changes.
 
-Before real use require D3 approval, separate authority to validate and finalize an identified candidate, a trusted destination, original authentication checks and a separately authorized transfer. On failure report incomplete custody and protect only the necessary temporary copy as described above. To withdraw this test, remove its two Python files, inventory entries and guide references together. M1 remains unchanged.
+Obtain separate authorization to validate and finalize an identified candidate. Verify the destination and authenticate the originals. Transfer requires explicit authorization. On failure report incomplete custody and protect only the necessary temporary copy as described above. To withdraw this test, remove its two Python files, inventory entries and guide references together. M1 remains unchanged.
 
 ## Current scope
 

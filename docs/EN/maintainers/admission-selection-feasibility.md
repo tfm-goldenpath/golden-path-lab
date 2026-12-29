@@ -1,5 +1,7 @@
 # Official admission selection feasibility — 1 November 2026
 
+**Historical assessment.** The [29 December 2026 decision](cloud-execution-plan.md#owner-decisions) settles statement identity, freshness and the wait for maintained official support (D1a, D2b, D4). The recommendations below reflect the review date. The technical NO_GO still stands.
+
 **NO_GO for the four exact statement hashes in the proposed [ADR](attestation-selection-contract.md).**
 Kyverno **1.19.2** lacks the selector/collection; Sigstore policy-controller
 **0.15.1** does not expose the authenticated statement bytes or their hash to

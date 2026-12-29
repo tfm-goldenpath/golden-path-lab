@@ -1,20 +1,24 @@
 # ADR: select an explicit delivery authorization
 
-Status: **proposed for human approval; implementation and CEL adoption blocked**.
-Decision date/reference: **30 October 2026**. Branch:
+**Product criteria approved on [29 December 2026](cloud-execution-plan.md#owner-decisions).** Under R=B and D4=A, wait for maintained official admission that can enforce exact selection. Implementation and CEL adoption remain blocked. The vote grants no deployment rights or acceptance of any implementation.
+
+**D1a=A.** For each image digest, independently select the SHA-256 of the original authenticated statement bytes for sign/v1, CycloneDX SBOM, SLSA provenance and verification results. Bind each to its original signed representation, signature, bundle and approved context. Neither reserialized JSON nor an envelope digest can replace that identity. Registry order, recency and an unrelated PASS cannot override the selected verdict. Reject a selected FAIL, proven absence or mismatch. Unavailable inputs or conflicting trusted bindings block verification as errors. Changing the selection requires new authorization.
+
+Original ADR · **30 October 2026** ·
 `design/attestation-selection-contract`. [Spanish explanation](../../ES/maintainers/attestation-selection-contract.md).
 
 Follow-up **1 November 2026**: the [official-engine feasibility spike](admission-selection-feasibility.md)
 closes Kyverno 1.19.2 and policy-controller 0.15.1 as **NO_GO for this four-hash
 contract**. The latter's envelope-digest alternative was executed with real local
-signatures and fails statement-identity equivalence. No new admission or hosted
-execution; design/adoption approval and the implementation gate remain pending.
+signatures and fails statement-identity equivalence. That study included no new
+admission or hosted execution. Approval and implementation were pending then.
 The dated observations below retain their original provenance.
 
 <a id="redeployment"></a>
-## M2.7 · Proposed redeployment semantics
+<a id="m27--proposed-redeployment-semantics"></a>
+## M2.7 · Context-bound redeployment
 
-**Recommend context-bound reuse, pending D1 and D4.** Permit repeat installation while the exact selection is still authentic and sufficient and the context remains authorized. Selecting the proofs, authorizing who can use them where, and limiting installation count are independent properties. Legitimate reuse leaves the selection problem and supported admission gate open. Accepting repeat writes within the current scope would expose teams to disruptive restarts or resource consumption by a compromised actor. Limit privileges and replicas, audit operations and require renewed authority on change.
+**D1b=B.** Reuse requires an explicitly reusable, current, unrevoked grant. Independently recheck the exact proofs and full context on each request. Deny revoked grants and block if status is unknown. A compromised actor could still trigger repeated restarts or consume resources within scope. Limit privileges and replicas, audit every attempt and require a new grant on any context change. Single installation remains deferred.
 
 All three models require the immutable digest, four authenticated originals, current policy, allowed caller and destination and a safe template. See [GP01–35](../../../implementation/docs/EN/delivery-contracts.md#product-baseline). Retain direct verification and separate the producer, verifier and deployer. No evaluated combination has established all guarantees on supported admission.
 
@@ -38,7 +42,7 @@ For example, after a timeout reconcile delivery D7 under grant A1 before retryin
 
 ### Decisions by operation
 
-`bin/deliver local` prepares a fresh delivery. The table proposes future behavior. Status describes current coverage of the property, including partial checks on other paths. API means API server and coordinator, K8s means controllers and admission, Policy means policy administrator, Verifier means independent verifier, Trust means trust administrator and Security means security operations.
+`bin/deliver local` prepares a fresh delivery. The table preserves the M2.7 model and coverage at the time of the exercise, including partial checks on other paths. Its `PROPOSED` label for case 21 still describes the modeled control. The vote approved the age limits without demonstrating enforcement. API means API server and coordinator, K8s means controllers and admission, Policy means policy administrator, Verifier means independent verifier, Trust means trust administrator and Security means security operations.
 
 Without trustworthy inputs, OPERATIONAL_ERROR blocks the write. A confirmed violation requires DENY. OWNER_DECISION_REQUIRED blocks where a rule is missing. REAUTHORIZE includes REVERIFY and a fresh context decision. REVERIFY requires fresh checks of the exact proofs, policy, trust, scan freshness and effective rights. ALLOW only after every applicable check passes. NOT_APPLICABLE means the restart triggers no new admission. A timeout never proves denial.
 
@@ -105,7 +109,7 @@ Reload and Back preserve the cases and language.
   a running container.
 
 The 31 cases are synthetic and separate from the 20 Fxx/Lxx scenarios.
-Even `ALLOW` grants no permission. D2's 24 h limits are proposed and the 12 h
+Even `ALLOW` grants no permission. D2b approves both 24 h limits. The 12 h
 example is illustrative. The viewer reads no live reports, performs zero
 admissions and keeps its snapshot in memory. Stop it with **Ctrl+C**. After
 restarting, reuse the fragment with the newly printed address.
@@ -122,7 +126,7 @@ node implementation/tests/integration/redeployment-decisions.mjs
 
 **Read the last JSON line first.** Expect `"modeled":31`, `"admissions":0`
 and `"write":false`. Exit 0 means the 28 operations and subcases 8a, 18a and
-24a matched the [proposed expectations](../../../implementation/tests/unit/support/redeployment-matrix.mjs).
+24a matched the [model expectations](../../../implementation/tests/unit/support/redeployment-matrix.mjs).
 Exit 1 signals an exercise failure. Neither outcome grants permission.
 
 * **Operations** reads live state after D7/T1 times out. If the exact previous
@@ -132,21 +136,21 @@ Exit 1 signals an exercise failure. Neither outcome grants permission.
   never creates an admission request (`NOT_APPLICABLE`). For a revoked key or
   confirmed severe finding, `STOP` applies only to a future write. The risk
   stays visible and the exercise cannot prevent a process restart.
-* **Security (D1)** decides which contexts may reuse the four selected originals.
+* **Security (D1)** checks the authorized context for the four selected originals.
   D8 needs explicit reuse under A1 and fresh checks. An unspecified rule
   stops for owner review. D9 changes configuration and D10 rolls back.
   Both require a new grant. A verified rejection or revocation stops reuse,
   even during an unrelated outage. An incomplete lookup cannot prove absence.
-* **Product (D2)** decides age limits and early triggers. In [GP28](#gp28),
+* **Product (D2)** checks both age limits and early triggers. In [GP28](#gp28),
   an advisory calls for a rescan. A confirmed HIGH or CRITICAL stops the
   operation. A new clean analysis cannot clear a prior incident or grant
   authority. Check the original SBOM and the DB actually used.
-* **Platform and security (D4)** decide current identity, effective rights,
+* **Platform and security (D4)** must verify current identity, effective rights,
   revocation, availability and cache rules. Bypass stale entries. Investigate
   unavailable trust or verification before considering a write.
 
 For the same DB, publication ≤ start ≤ finish. At one verification instant
-the DB is therefore at least as old as the analysis. With both proposed limits
+the DB is therefore at least as old as the analysis. With both approved limits
 inclusive at 86,400 seconds, the scan cannot expire first. Here the DB first
 expires on January 2 at 08:00:01Z and the scan at 09:00:01Z. Equal timestamps
 tie. A shorter **illustrative** 12-hour scan window expires first on January 1
@@ -164,7 +168,7 @@ fresh delivery. Exact admission selection and the M2.6 limits remain open.
 
 For reuse require the build decision, SBOM and DB revision under approved custody. Repeat delivery if verifiable originals are unavailable. Development stays ephemeral. Before reuse, compare both scan age and DB age with approved limits. On input changes, new advisories or stale data, rescan the exact digest against a current DB and verify the SBOM association. Obtain fresh authenticated results if the decision or its basis changes. Never overwrite prior observations or automatically substitute the latest PASS.
 
-For live workloads, [Trivy Operator](https://github.com/aquasecurity/trivy-operator) could provide continuous detection with in-cluster privileges, reports and resource costs. Scheduled external rescans reduce in-cluster privileges but need a reliable inventory of deployed digests. Check support and report exposure before choosing. Both are post-RC1 and NOT_EXECUTED here. Operations would triage impact, notify and prepare a fixed image. The trust owner would decide revocation and containment. No automatic workload deletion. D2 and D4 must define severity, freshness, availability, operators and review of scoped expiring exceptions. None granted.
+For live workloads, [Trivy Operator](https://github.com/aquasecurity/trivy-operator) could provide continuous detection with in-cluster privileges, reports and resource costs. Scheduled external rescans reduce in-cluster privileges but need a reliable inventory of deployed digests. Check support and report exposure before choosing. Both are post-RC1 and NOT_EXECUTED here. Operations would triage impact, notify and prepare a fixed image. The trust owner would decide revocation and containment. No automatic workload deletion. HIGH and CRITICAL still block reuse. No exceptions are granted. Availability targets and operating responsibilities remain open.
 
 <a id="gp28"></a>
 #### GP28 offline exercise · a new finding on yesterday's image
@@ -190,14 +194,14 @@ has no authority to deploy, revoke or remove anything.
 | Jan 2 · 06:55 | Applicable advisory, then a 07:00 DB. Both original ages still within bounds. | `REFRESH_AND_RESCAN` |
 | Jan 2 · 07:02 | Same manifest and SBOM. New DB reveals `SYNTHETIC-001` on `demo@1.0.0`, HIGH with no fix listed. | `TRIAGE` and `HOLD_RISK` |
 
-**When does the old scan stop serving?** At verification time, compare each
-age independently with the [D2 hypothesis](cloud-execution-plan.md#owner-decisions).
+**When does the old scan stop serving?** At trusted verification time, compare each
+age independently with the [D2b limit](cloud-execution-plan.md#owner-decisions).
 Exactly 86,400 seconds is within scope. The first stale instants here are
 08:00:01Z for the original DB and 09:00:01Z for the scan on Jan 2.
 Use primary DB v2 upstream `UpdatedAt` and digest-specific scan completion.
-Cache, download and grant times reset neither clock. The Java identification
+Cache, download, report publication and grant times reset neither clock. The Java identification
 DB is separate and excluded. Only whole-second `YYYY-MM-DDTHH:mm:ssZ` is
-supported. Invalid, future or out-of-order times block use. Changes to
+supported. Unknown, invalid, future or out-of-order times block use. Changes to
 security inputs, policy or DB require current assessment even earlier.
 For an applicable advisory this exercise requires a later DB and scan start.
 
@@ -230,7 +234,7 @@ remain open. Production monitoring stays POST_RC1. Never delete Pods automatical
 <a id="delivery-authorization-v1"></a>
 ## M2.6 proposal · delivery-authorization/v1 · 16 December 2026
 
-**Design for review only.** [Gate A](immutable-envelope-authorization.md#m26) found no qualifying deployment path. This section defines the obligations of a future candidate. It changes neither the dated ADR below nor the active verifier. The key D1 decision is whether Kubernetes may trust another principal's finding about the originals. Direct verification requires admission to authenticate the selected objects itself. Delegation makes a compromised issuer capable of authorizing a false result even with perfect signature verification in Kubernetes.
+**Historical single-installation design.** [Gate A](immutable-envelope-authorization.md#m26) found no qualifying deployment path. The proposal explored delegating verification of the originals. A compromised issuer could authorize a false result even with perfect signature verification in Kubernetes. The [later vote](cloud-execution-plan.md#owner-decisions) defers single installation and retains direct verification of the selected objects at admission.
 
 ```mermaid
 flowchart LR
@@ -313,7 +317,10 @@ Use the same pinned Kubernetes schema and conversion/defaulting rules in trusted
 
 For F13 distinguish complete inventory and missing results in CI, refusal to issue, Kubernetes denial for a missing grant, and direct denial for a missing original. The last requires a direct checker. [Historical F13](immutable-envelope-authorization.md#local-envelope) made no pre-issuance admission request. Preserve NOT_EXECUTED. Count a negative only with the expected input, reached control, precise reason and intact positive counterpart. Network, permissions, dependencies, transport, verifier or storage errors block progress as operational failures. A nonzero exit proves no rejection by itself.
 
-## Decision and scope
+<a id="decision-and-scope"></a>
+## Historical decision and scope
+
+The following ADR and validation notes retain their dated scope. Pending approvals, proposed next steps and implementation gates below describe the original study. See the [product decisions](cloud-execution-plan.md#owner-decisions) for current criteria.
 
 ### Separate experimental proposal — 1 November 2026
 

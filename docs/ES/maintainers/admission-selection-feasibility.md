@@ -1,5 +1,7 @@
 # Viabilidad de selección en motores oficiales — 1 de noviembre de 2026
 
+**Evaluación histórica.** La [decisión del 29 de diciembre de 2026](cloud-execution-plan.md#owner-decisions) fija la identidad de la declaración, la vigencia y la espera de soporte oficial mantenido (D1a, D2b, D4). Las recomendaciones siguientes corresponden a su fecha. Se mantiene el NO_GO técnico.
+
 **NO_GO para los cuatro hashes de declaraciones exactas del [ADR](attestation-selection-contract.md).**
 El [informe canónico EN](../../EN/maintainers/admission-selection-feasibility.md)
 conserva fuentes fijadas, matriz completa, comandos de reproducción, hashes y

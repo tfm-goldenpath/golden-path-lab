@@ -3,6 +3,8 @@
 <a id="m2-1"></a>
 ## Decisión de M2.1 — 9 de diciembre de 2026
 
+**Evaluación histórica.** La [decisión del 29 de diciembre de 2026](cloud-execution-plan.md#owner-decisions) fija la identidad de la declaración, la vigencia y la espera de soporte oficial mantenido (D1a, D2b, D4). Las recomendaciones siguientes corresponden a su fecha. Se mantiene el NO_GO técnico.
+
 **NO_GO para seleccionar por los bytes exactos de la declaración firmada en la vía de admisión Cosign de Kyverno 1.20.0.** Una entrega puede autorizar una declaración anterior que sigue siendo conforme. Kyverno elige su propio candidato antes de que CEL evalúe la preparación y la política pierde los bytes originales. La puerta A permite decidir este requisito. La revisión humana sigue pendiente. [English](../../EN/maintainers/kyverno-cel-migration.md#m2-1) · [ADR de selección](attestation-selection-contract.md)
 
 La preparación confiable fija repositorio y digest de imagen, autoridad y condiciones de confianza, fuente y revisión, versión de política, configuración y ámbito de admisión. Por **cada imagen** fija cuatro SHA-256 de los bytes exactos firmados (el payload DSSE decodificado). Admisión debe autenticar cada declaración seleccionada y evaluar los campos de esa misma declaración. El contrato reserva la escritura de estas expectativas a la preparación confiable. La firma de imagen `sign/v1`, el SBOM CycloneDX, la procedencia y los resultados son independientes. Resultados exige `unitTests`, `manifestPolicy`, `workflowPolicy`, `vulnerabilityPolicy`, `signature`, `sbom` y `provenance`. La calidad optativa de Node/Java sigue separada. [Productor](../../../src/lib/attestations.sh) · [Validaciones](../../../src/contracts.mjs)
