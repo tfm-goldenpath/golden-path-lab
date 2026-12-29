@@ -51,7 +51,8 @@ antes de planificar una evaluación.
 
 ## Reutilización y soporte
 
-No se ha declarado licencia global ni compromiso de soporte. Revisa el
+No se ha declarado licencia global ni compromiso de soporte. Elegir Apache-2.0
+para futuros archivos de producto con derechos verificados no concede derechos hoy. Revisa el
 [alcance de reutilización y los avisos de terceros](maintainers/cloud-execution-plan.md#d5-rights)
 antes de copiar código, documentación o ejemplos. Usa las [incidencias públicas](https://github.com/tfm-goldenpath/golden-path-lab/issues)
 solo para preguntas y defectos sin información sensible.
@@ -69,6 +70,6 @@ hallazgo. Si no hay ninguno verificado y accesible para ti, detente. Restringe
 el acceso a la información imprescindible y sigue el procedimiento interno
 aprobado por tu organización cuando corresponda. No envíes detalles a contactos sin verificar.
 
-La [propuesta de recepción y soporte](maintainers/cloud-execution-plan.md#d5-reporting)
-está pendiente de revisión. Para cambios ordinarios consulta [CONTRIBUTING](../../CONTRIBUTING.md)
+La [vía privada de GitHub elegida](maintainers/cloud-execution-plan.md#d5-reporting)
+sigue desactivada y sin probar. Para cambios ordinarios consulta [CONTRIBUTING](../../CONTRIBUTING.md)
 o [propón un caso de uso](use-case-intake.md).

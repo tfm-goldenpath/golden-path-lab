@@ -157,7 +157,8 @@ Diagnóstico: fuentes (`consumer-inputs.json`, `run.log`); pruebas/descargas Mav
 realizadas; errores de red/escáner no demuestran detección.
 
 OIDC alojado, publicación pública, producción y catálogo completo: **NOT_EXECUTED**.
-Licencia, custodia y revisión humana permanecen como decisiones separadas.
+No hay licencia global ni recepción privada verificada. [Mantenga los hallazgos en privado](getting-started.md#sensitive-findings).
+Siguen pendientes la custodia y la revisión humana.
 
 ## Actualizaciones del entorno Java y migración del consumidor
 
@@ -220,6 +221,8 @@ siendo seguro. Repita los controles en el SHA recuperado. Nunca vuelva a despleg
 la revisión vulnerable.
 
 ## Puerta optativa de calidad Java
+
+Según [O2](maintainers/cloud-execution-plan.md#owner-decisions), el equipo del servicio decide si activa esta comprobación y revisa sus exclusiones y umbrales. Queda fuera de los siete controles obligatorios del resultado firmado.
 
 El perfil Java validado admite ahora `quality`. Sin
 `service/quality-gate.json` comprometido devuelve **NOT_EXECUTED / 0** (antes

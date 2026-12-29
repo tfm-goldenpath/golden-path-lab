@@ -1,6 +1,6 @@
 # Actualizaciones y responsables de dependencias
 
-[English](../../EN/maintainers/dependabot-tooling.md) · [Plan](cloud-execution-plan.md#m271) · [TODO](../../../implementation/TODO.md) · [Análisis y recuperación](cloud-execution-plan.md#proposal-review) · [Decisión sobre el piloto](cloud-execution-plan.md#update-pilot)
+[English](../../EN/maintainers/dependabot-tooling.md) · [Plan](cloud-execution-plan.md#m271) · [TODO](../../../implementation/TODO.md) · [Análisis y recuperación](cloud-execution-plan.md#proposal-review) · [Límites del piloto](cloud-execution-plan.md#update-pilot)
 
 ## Quién propone cada cambio
 
@@ -33,7 +33,9 @@ Las [reglas de Renovate](https://docs.renovatebot.com/configuration-options/) pe
 
 **Hoy.** El [workflow](../../../.github/workflows/dependency-maintenance.yml) descarga el código en modo de lectura sin persistir credenciales. El descubrimiento consulta las PR públicas de forma anónima. El adaptador verifica índices firmados y simula un parche. Un mantenedor debe reproducir y presentar cualquier cambio de forma independiente. Conserva un solo proponente por declaración según la tabla. Actualiza los locks derivados y las copias de las plantillas junto con su fuente. Coordínate con la PR existente antes de tocar archivos compartidos. El proponente de versiones nunca debe adaptar checksums independientes, políticas ni lógica de pruebas para que pase un candidato.
 
-**Recomendación al propietario.** Mantener la presentación manual. Consume tiempo de revisión y puede retrasar correcciones, pero evita delegar escritura sobre el repositorio. Una GitHub App dedicada podría reducir tareas repetitivas solo para esas cinco familias Linux. Requiere custodiar claves, controlar carreras y responder a incidentes. Integrar el diseño no otorga autorización. Un piloto exige aprobación explícita y separada del propietario, con un responsable de revocación identificado.
+**[O1](cloud-execution-plan.md#owner-decisions) · Solo detección y simulación.** Mantener la presentación manual para paquetes Linux. Dependabot funciona por separado. Sin autorización para un piloto de escritura automática. La revisión manual puede retrasar correcciones, pero evita delegar escritura sobre el repositorio.
+
+**Alternativa histórica.** Una GitHub App dedicada podría reducir tareas repetitivas solo para esas cinco familias Linux. Requiere custodiar claves, controlar carreras y responder a incidentes. Integrar el diseño no otorga autorización. Un piloto exige aprobación explícita y separada del propietario, con un responsable de revocación identificado.
 
 ### Acceso mínimo para un posible piloto
 

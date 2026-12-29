@@ -166,6 +166,8 @@ admission does not rerun them. See [controls](how-it-works.md) and
 
 ## Optional test and coverage gate
 
+Under [O2](maintainers/cloud-execution-plan.md#owner-decisions), the service team decides whether to enable this check and reviews its exclusions and thresholds. It stays outside the seven required checks in the signed result.
+
 `quality` runs the existing `node --test test/*.test.js` profile once with native
 Node **24.22.1** coverage. It needs Linux, Python 3 and Git, but no Docker, npm
 install, coverage dependency or external service. It checks executed production
@@ -273,8 +275,8 @@ Run the development delivery from committed consumer inputs. Use `--evidence-mod
 
 Local development keys do not establish GitHub OIDC, production readiness, SBOM
 completeness or full DORA compliance. Hosted signing, public image publication
-and production clusters are **NOT_EXECUTED** for this increment. Repository reuse
-terms and private reporting remain owner decisions. Exact integration revisions,
+and production clusters are **NOT_EXECUTED** for this increment. There is no repository-wide
+license or verified private intake. [Keep findings private](getting-started.md#sensitive-findings). Exact integration revisions,
 failed attempts and limitations live in the [maintainer receipt](maintainers/independent-consumer-validation.md).
 
 [Java quality configuration and limits](java-consumer-quickstart.md#optional-java-test-and-coverage-gate). Java without opt-in now returns NOT_EXECUTED; historical Node evidence remains verifiable.

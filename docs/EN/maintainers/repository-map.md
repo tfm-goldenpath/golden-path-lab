@@ -153,10 +153,11 @@ for this increment only; the dated P01 validation record retains its original
 conclusion. Custody, physical restructuring and broader acceptance remain separate.
 That bounded implementation sequence is now merged through PR #78; Node and Java
 opt-in quality followed in #79–80. It is not a new backlog. The
-[cloud execution plan](cloud-execution-plan.md) defines proposed M0–M3 continuity,
-ephemeral development and final-candidate archival. Human acceptance and historical
-custody remain separate; admission still requires a semantic decision, demonstrated
-official capability and exact-source validation.
+[cloud execution plan](cloud-execution-plan.md) covers M0–M3, ephemeral development
+and explicit finalization. Human acceptance and historical custody remain separate.
+The [product decisions](cloud-execution-plan.md#owner-decisions) fix selection and
+reuse criteria. Admission still needs maintained official support and validation
+on the exact candidate.
 
 M2.5 keeps tool acquisition and trial probes in `implementation/`. Shared
 authorization remains in `src/`. See the [security matrix](security-toolchain-refresh-validation.md#m25)
@@ -198,10 +199,12 @@ its manual compatibility use must be investigated before deprecation. A tracked
 Kyverno `__pycache__` artifact is generated material to investigate, not a source
 module and not deleted here. Detailed unknowns are in the inventory rows.
 
-Repository license selection and a verified private security-reporting route remain
-owner decisions. Non-sensitive support can use the enabled repository Issues page;
-no maintainer team, address, response SLA or broad reuse grant is declared. Existing
-vendored licenses remain unchanged. See [reuse/support](../getting-started.md#reuse-and-support).
+The [D5 execution conditions](cloud-execution-plan.md#d5-review) require per-file
+rights review, authorization for a grant and a staffed, tested private channel.
+The ownership inventory establishes maintenance responsibility only. Existing
+vendored licenses remain unchanged. No general reuse grant, verified private
+intake or support commitment is in place. Use Issues only for non-sensitive
+questions. See [reuse and support](../getting-started.md#reuse-and-support).
 
 ## P00 baseline
 

@@ -169,6 +169,8 @@ admisión no vuelve a ejecutarlos. Consulte [controles](how-it-works.md) y
 
 ## Puerta optativa de pruebas y cobertura
 
+Según [O2](maintainers/cloud-execution-plan.md#owner-decisions), el equipo del servicio decide si activa esta comprobación y revisa sus exclusiones y umbrales. Queda fuera de los siete controles obligatorios del resultado firmado.
+
 `quality` ejecuta una vez el perfil existente `node --test test/*.test.js` con
 cobertura nativa de Node **24.22.1**. Requiere Linux, Python 3 y Git, sin Docker,
 instalación npm, dependencias de cobertura ni servicios externos. Compara líneas,
@@ -275,8 +277,8 @@ Para desarrollar, ejecute la entrega desde el consumidor confirmado. Use `--evid
 
 Claves locales no demuestran OIDC GitHub, preparación para producción, inventario
 SBOM completo ni conformidad DORA plena. Firma alojada, publicación pública de
-imágenes y clústeres de producción: **NOT_EXECUTED**. Licencia y canal privado de
-seguridad siguen pendientes del propietario. Revisiones exactas, intentos fallidos
+imágenes y clústeres de producción: **NOT_EXECUTED**. No hay licencia global ni recepción privada
+verificada. [Mantenga los hallazgos en privado](getting-started.md#sensitive-findings). Revisiones exactas, intentos fallidos
 y límites: [recibo mantenedor en inglés](../EN/maintainers/independent-consumer-validation.md).
 
 [Configuración y límites Java](java-consumer-quickstart.md#puerta-optativa-de-calidad-java). Java sin activación devuelve NOT_EXECUTED; se conserva la verificación Node anterior.

@@ -1,6 +1,6 @@
 # Dependency updates and ownership
 
-[Español](../../ES/maintainers/dependabot-tooling.md) · [Roadmap](cloud-execution-plan.md#m271) · [TODO](../../../implementation/TODO.md) · [Scan and recovery](cloud-execution-plan.md#proposal-review) · [Pilot decision](cloud-execution-plan.md#update-pilot)
+[Español](../../ES/maintainers/dependabot-tooling.md) · [Roadmap](cloud-execution-plan.md#m271) · [TODO](../../../implementation/TODO.md) · [Scan and recovery](cloud-execution-plan.md#proposal-review) · [Pilot limits](cloud-execution-plan.md#update-pilot)
 
 ## Who proposes each change?
 
@@ -33,7 +33,9 @@ Read versions from the declarations below and use the [container inventory](clou
 
 **Today.** The [workflow](../../../.github/workflows/dependency-maintenance.yml) has read-only checkout without persisted credentials. Discovery reads public PRs anonymously. The adapter verifies signed indexes and simulates a patch. A maintainer must independently reproduce and submit any change. Keep the table's single proposer per declaration. Update derived locks and starter copies with their source. Coordinate with an existing PR before touching shared files. Never let a version proposer change independent checksums, policy or test logic to make a candidate pass.
 
-**Recommendation for owner review.** Retain human submission. It costs review time and can delay repairs, but avoids delegating repository-wide write access. A dedicated GitHub App could reduce repetitive work for those five Linux families only. It adds key custody, race handling and incident response. Merging this design grants no authority. A pilot needs separate explicit owner approval, including a named revocation owner.
+**[O1](cloud-execution-plan.md#owner-decisions) · Detection and simulation only.** Keep human submission for Linux packages. Dependabot operates separately. No automatic writing pilot is authorized. Manual review can delay repairs but avoids delegating repository-wide write access.
+
+**Historical alternative.** A dedicated GitHub App could reduce repetitive work for those five Linux families only. It adds key custody, race handling and incident response. Merging this design grants no authority. A pilot needs separate explicit owner approval, including a named revocation owner.
 
 ### Minimum access for a possible pilot
 

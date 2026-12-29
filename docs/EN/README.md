@@ -2,7 +2,7 @@
 
 [Repository](../../README.md) · [Español](../ES/README.md)
 
-[Before reusing files](getting-started.md#reuse-and-support) · [Sensitive findings](getting-started.md#sensitive-findings) · [Pending D5 review](maintainers/cloud-execution-plan.md#d5-review)
+[Before reusing files](getting-started.md#reuse-and-support) · [Sensitive findings](getting-started.md#sensitive-findings) · [D5 execution conditions](maintainers/cloud-execution-plan.md#d5-review)
 
 1. [Understand the delivery stages and controls](how-it-works.md).
 2. [Run one legitimate local delivery](legitimate-delivery.md): `bash bin/deliver local`; Linux AMD64, pinned tools, Docker and committed source, with the fixed local quotes-node profile.
@@ -14,8 +14,8 @@ For orientation without execution, use [getting started](getting-started.md).
 Maintainers can follow the [module contract](../../implementation/docs/EN/architecture.md#implemented-modules-and-dependencies),
 [repository map](maintainers/repository-map.md) and [current decisions](../../implementation/TODO.md#current-decisions-and-actions).
 [Cloud execution and release plan](maintainers/cloud-execution-plan.md) defines M0–M3,
-the proposed version boundary and continuation from a new task.
-[Propose a use case](use-case-intake.md) or consult the proposed
+the [approved product criteria](maintainers/cloud-execution-plan.md#owner-decisions) and how to resume work. GP-RC1 remains blocked.
+[Propose a use case](use-case-intake.md) or review the limits of the
 [attestation-selection ADR](maintainers/attestation-selection-contract.md).
 [Reassess a running image offline](maintainers/attestation-selection-contract.md#gp28) with a synthetic advisory.
 [Explore when to retry or request a new grant](maintainers/attestation-selection-contract.md#redeployment-exercise) with the synthetic matrix.
