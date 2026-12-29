@@ -2,6 +2,8 @@
 
 [Repository](../../README.md) · [Español](../ES/README.md)
 
+[Before reusing files](getting-started.md#reuse-and-support) · [Sensitive findings](getting-started.md#sensitive-findings) · [Pending D5 review](maintainers/cloud-execution-plan.md#d5-review)
+
 1. [Understand the delivery stages and controls](how-it-works.md).
 2. [Run one legitimate local delivery](legitimate-delivery.md): `bash bin/deliver local`; Linux AMD64, pinned tools, Docker and committed source, with the fixed local quotes-node profile.
 3. [Create an independent Node consumer](consumer-quickstart.md).

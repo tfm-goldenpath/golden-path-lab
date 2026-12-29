@@ -2,6 +2,8 @@
 
 [Repositorio](../../README.es.md) · [English](../EN/README.md)
 
+[Antes de reutilizar archivos](getting-started.md#reutilización-y-soporte) · [Hallazgos sensibles](getting-started.md#sensitive-findings) · [Revisión D5 pendiente](maintainers/cloud-execution-plan.md#d5-review)
+
 1. [Entender las etapas y controles de entrega](how-it-works.md).
 2. [Ejecutar una entrega legítima local](legitimate-delivery.md): `bash bin/deliver local`; Linux AMD64, herramientas fijadas, Docker y fuente confirmada en Git, con el perfil local fijo de quotes-node.
 3. [Crear un consumidor Node independiente](consumer-quickstart.md).
