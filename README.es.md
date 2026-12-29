@@ -5,6 +5,9 @@
 
 [English](README.md) · [Español](README.es.md)
 
+**¿Posible problema de seguridad?** Mantén los detalles en privado. No hay canal verificado.
+[Cómo actuar ante un hallazgo sensible](docs/ES/getting-started.md#sensitive-findings).
+
 Golden Path comprueba que una entrega de contenedor tenga la configuración,
 las evidencias de imagen y el origen autorizado requeridos antes de admitirla
 en Kubernetes. Resuelve un problema de entrega: compilar correctamente no demuestra
@@ -74,11 +77,10 @@ Consulta [CONTRIBUTING.md](CONTRIBUTING.md), el [índice](docs/ES/README.md),
 entrada española. Las personas asumen requisitos y revisión; las herramientas
 deterministas deciden la autorización de entrega.
 
-No hay licencia global de reutilización declarada. Los avisos de terceros conservan
-sus términos. La licencia y el canal privado de seguridad requieren decisión del
-propietario; véase [reutilización y soporte](docs/ES/getting-started.md#reutilización-y-soporte).
-Las [incidencias](https://github.com/tfm-goldenpath/golden-path-lab/issues) sirven
-para preguntas no sensibles y defectos reproducibles; no se declara un SLA.
+No hay licencia global ni SLA de soporte. Consulta
+[reutilización y soporte](docs/ES/getting-started.md#reutilización-y-soporte) antes de copiar.
+Reserva las [incidencias públicas](https://github.com/tfm-goldenpath/golden-path-lab/issues)
+para preguntas y defectos sin información sensible.
 
 <details>
 <summary>Enlaces de la introducción anterior</summary>

@@ -44,26 +44,33 @@ not code recovered from the archive.
 
 <a id="consumer-template-planned"></a>
 
-## Next implementation step
+<a id="next-implementation-step"></a>
+## Independent consumers
 
-The [independent Node quickstart](consumer-quickstart.md) uses the shared engine
-from a separate service repository. The next dependent [bounded increment](../../implementation/TODO.md#next-implementation-increment)
-is the Java consumer trial; general workload support remains separate.
+The [Node starter](consumer-quickstart.md) and [bounded Java trial](java-consumer-quickstart.md)
+use the same pinned engine from separate repositories. Check [current limits](../../implementation/TODO.md#blocked)
+before planning an evaluation.
 
 ## Reuse and support
 
-No root `LICENSE`, repository `SECURITY.md`, `SUPPORT.md` or declared support SLA
-is present in the reviewed checkout. Public visibility is not a grant of unrestricted reuse.
-Owner selection of repository reuse terms remains pending. The vendored
-[CycloneDX notices](../../implementation/schemas/cyclonedx-1.7/LICENSE) and
-[is-number license](../../implementation/tests/fixtures/l03/is-number/LICENSE)
-apply to those materials; dependency locks do not replace dependency terms.
+There is no repository-wide license or support commitment. Check the
+[scope of reuse and third-party notices](maintainers/cloud-execution-plan.md#d5-rights)
+before copying code, documentation or examples. Use [public issues](https://github.com/tfm-goldenpath/golden-path-lab/issues)
+only for non-sensitive questions and non-sensitive defects.
 
-Use [repository issues](https://github.com/tfm-goldenpath/golden-path-lab/issues)
-for non-sensitive questions and reproducible defects, with source revision and
-sanitized diagnostics. Do not put secrets or private evidence there. No verified
-private security-reporting contact is declared; an owner must choose that route.
-This branch does not invent an address or change licenses/settings. Contribution
-and human review follow [CONTRIBUTING](../../CONTRIBUTING.md).
+<a id="sensitive-findings"></a>
+### If you suspect a security problem
 
-Have an improvement in mind? [Propose a use case](use-case-intake.md).
+**Keep the details private.** This project has no verified private intake.
+Do not post findings, user data, secrets, logs, sensitive steps, examples or
+proofs in issues, pull requests, discussions or public forms. This includes
+attachments and links. If unsure, treat the finding as sensitive.
+
+At most, ask for a verified private channel without revealing anything about
+the finding. If none is verified and accessible to you, stop. Keep any necessary
+information under restricted access and follow your organization's approved
+internal process where applicable. Do not send details to an unverified contact.
+
+The [proposed reporting and support process](maintainers/cloud-execution-plan.md#d5-reporting)
+is awaiting review. For ordinary changes see [CONTRIBUTING](../../CONTRIBUTING.md)
+or [propose a use case](use-case-intake.md).

@@ -2,14 +2,15 @@
 
 [Índice](README.md) · [English](../EN/use-case-intake.md)
 
+**El formulario es público.** Omite secretos, datos personales o de clientes y
+evidencias privadas. Si sospechas de una vulnerabilidad, [mantén los detalles
+en privado](getting-started.md#sensitive-findings) y no uses este formulario.
+
 **[Abrir el formulario de casos de uso](https://github.com/tfm-goldenpath/golden-path-lab/issues/new?template=use-case.yml)**
 para proponer un servicio, integración de entrega, control de seguridad o calidad,
 escenario de prueba o mejora de documentación. Puedes responder en español o inglés sin conocer el repositorio. Busca primero en
 las [solicitudes existentes](https://github.com/tfm-goldenpath/golden-path-lab/issues);
 quizá ya exista una similar.
-
-Las solicitudes son públicas. Omite secretos, datos personales/de clientes y
-evidencia privada; este formulario no admite informes confidenciales de vulnerabilidades.
 
 ## Qué incluir
 
@@ -35,12 +36,10 @@ comprobación no disponible; esta última es un error, no una detección satisfa
 
 Son **capacidades propuestas, no funcionalidades implementadas**.
 
-**Ensayo de un servicio Java.** Un desarrollador quiere probar la entrega de un
-servicio Maven pequeño, pero no encuentra un ejemplo inicial. El resultado deseado
-es seguir una guía para compilarlo, desplegarlo y confirmar la imagen esperada.
-Depende del futuro soporte de una plantilla de consumidor: un punto de partida
-para proyectos que usen las herramientas de entrega. ¿Qué herramientas de build
-Java debería cubrir?
+**Ensayo de un servicio Java.** Un equipo usa un framework fuera de la
+[plantilla Java acotada](java-consumer-quickstart.md). Quiere probar un
+servicio Maven pequeño con ese framework y confirmar qué imagen se ejecuta.
+¿Qué dependencias de construcción y controles adicionales requeriría la prueba?
 
 **Reevaluación de vulnerabilidades antes de redesplegar.** Un operador quiere
 revisar una imagen existente porque la información sobre vulnerabilidades puede

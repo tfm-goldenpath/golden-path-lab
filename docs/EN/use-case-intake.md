@@ -2,14 +2,15 @@
 
 [Guide index](README.md) · [Español](../ES/use-case-intake.md)
 
+**This form is public.** Omit secrets, personal or customer data and private
+evidence. For a suspected vulnerability, [keep details private](getting-started.md#sensitive-findings)
+and leave this form unused.
+
 **[Open the use-case form](https://github.com/tfm-goldenpath/golden-path-lab/issues/new?template=use-case.yml)**
 to suggest a service, delivery integration, security or quality check, test scenario or
 documentation improvement. You do not need to understand the repository's internals.
 English or Spanish answers are welcome. Search [existing requests](https://github.com/tfm-goldenpath/golden-path-lab/issues)
 first; a related issue may already describe your need.
-
-Requests are public. Omit secrets, personal/customer data and private evidence;
-confidential vulnerability reports do not belong in this form.
 
 ## What to include
 
@@ -34,11 +35,10 @@ unavailable check; an unavailable check is an error, not successful detection.
 
 These are **proposed capabilities, not implemented features**.
 
-**Java service trial.** A Java developer wants to try delivery with a small Maven
-service but has no suitable starter. Success would mean following a short guide
-to build it, deploy it and confirm the expected image is running. This depends on
-future consumer-template support: a starter for projects using the delivery tools.
-Which Java build tools should the trial cover?
+**Java service trial.** A team uses a framework outside the [bounded Java
+starter](java-consumer-quickstart.md). They want to try a small Maven service
+with that framework and confirm which image runs. Which additional build
+dependencies and checks would the trial require?
 
 **Vulnerability reassessment before redeployment.** An operator wants to check an
 existing image again because vulnerability information may have changed. Success
