@@ -1,8 +1,10 @@
 # ADR: selección explícita de la autorización de entrega
 
-Estado: **propuesta pendiente de aprobación humana; implementación y adopción CEL
-bloqueadas**. Fecha de referencia y consulta: **30 de octubre de 2026**.
-Rama: `design/attestation-selection-contract`.
+**Criterios de producto aprobados el [29 de diciembre de 2026](cloud-execution-plan.md#owner-decisions).** R=B y D4=A exigen esperar una solución oficial de admisión con mantenimiento que pueda hacer cumplir la selección exacta. La implementación y la adopción de CEL siguen bloqueadas. El voto no concede permisos de despliegue ni acepta ninguna implementación.
+
+**D1a=A.** Para cada digest de imagen, seleccionar por separado el SHA-256 de los bytes originales de cada declaración autenticada de sign/v1, SBOM CycloneDX, procedencia SLSA y resultados de verificación. Vincular cada una a su representación firmada original, firma, bundle y contexto aprobado. Ni el JSON serializado de nuevo ni el digest del envoltorio sustituyen esa identidad. El orden del registro, la fecha y un PASS ajeno no invalidan el veredicto seleccionado. Rechazar un FAIL seleccionado, una ausencia demostrada o una discrepancia. Las entradas inaccesibles o los vínculos de confianza contradictorios bloquean la verificación por error. Cambiar la selección exige otra autorización.
+
+ADR original · **30 de octubre de 2026** · `design/attestation-selection-contract`.
 El [ADR canónico en inglés](../../EN/maintainers/attestation-selection-contract.md)
 contiene la tabla completa de decisiones, funciones oficiales, hashes, pruebas y
 plan. Esta explicación mantiene el mismo alcance; no modifica el contrato activo.
@@ -10,14 +12,15 @@ plan. Esta explicación mantiene el mismo alcance; no modifica el contrato activ
 Seguimiento del **1 de noviembre de 2026**: la [prueba de viabilidad oficial](admission-selection-feasibility.md)
 cierra Kyverno 1.19.2 y policy-controller 0.15.1 como **NO_GO para los cuatro hashes**.
 La alternativa por digest de sobre se ejecutó con firmas reales y no conserva la
-identidad de declaración. No hubo nueva admisión ni ejecución alojada; siguen
-pendientes aprobación humana, adopción y desbloqueo de implementación. Las
+identidad de declaración. No hubo nueva admisión ni ejecución alojada. En aquel
+momento seguían pendientes la aprobación y la implementación. Las
 observaciones fechadas siguientes conservan su procedencia original.
 
 <a id="redeployment"></a>
-## M2.7 · Redespliegue propuesto
+<a id="m27--redespliegue-propuesto"></a>
+## M2.7 · Redespliegue vinculado al contexto
 
-**Recomendamos context-bound, pendiente de D1 y D4.** Permitir repetir una instalación si la selección exacta sigue siendo auténtica y suficiente y la autorización del contexto sigue vigente. Elegir qué pruebas cuentan, decidir dónde y quién puede usarlas y limitar el número de instalaciones son tres propiedades distintas. Permitir el reuso legítimo mantiene el problema de selección y el bloqueo de admisión con soporte. Se aceptaría el riesgo de repeticiones dentro del ámbito vigente. Un actor comprometido podría provocar reinicios o consumo de recursos. Limitar permisos y réplicas, auditar operaciones y exigir nueva autorización tras cambios.
+**D1b=B.** La reutilización exige un permiso explícitamente reutilizable, vigente y sin revocar. Volver a verificar de forma independiente las pruebas exactas y todo el contexto en cada solicitud. Denegar los permisos revocados y bloquear si se desconoce su estado. Un actor comprometido aún podría provocar reinicios repetidos o consumir recursos dentro del ámbito autorizado. Limitar privilegios y réplicas, auditar cada intento y exigir un permiso nuevo ante cualquier cambio de contexto. La instalación única queda aplazada.
 
 Los tres modelos requieren digest, cuatro originales autenticados, política vigente, actor y destino permitidos y plantilla segura. El mínimo está en [GP01–35](../../../implementation/docs/ES/delivery-contracts.md#product-baseline). Mantener verificación directa y separación entre productor, verificador y desplegador. Ninguna combinación evaluada acredita todas las garantías en admisión soportada.
 
@@ -41,7 +44,7 @@ Por ejemplo, tras un timeout reconciliar la entrega D7 con permiso A1 antes de r
 
 ### Decisiones por operación
 
-`bin/deliver local` prepara una entrega nueva. La tabla propone comportamiento futuro. El estado mide la cobertura actual de la propiedad, incluso cuando hay comprobaciones parciales en otras vías. API = API server y coordinador, K8s = controladores y admisión, Policy = administrador de política, Verifier = verificador independiente, Trust = responsable de confianza y Security = operaciones de seguridad.
+`bin/deliver local` prepara una entrega nueva. La tabla conserva el modelo de M2.7 y la cobertura durante el ensayo, incluidas las comprobaciones parciales en otras vías. La etiqueta `PROPOSED` del caso 21 sigue describiendo el control modelado. El voto aprobó los límites de antigüedad sin demostrar su aplicación. API = API server y coordinador, K8s = controladores y admisión, Policy = administrador de política, Verifier = verificador independiente, Trust = responsable de confianza y Security = operaciones de seguridad.
 
 Sin datos fiables, OPERATIONAL_ERROR bloquea la escritura. Un incumplimiento confirmado exige DENY. OWNER_DECISION_REQUIRED bloquea cuando falta una regla aprobada. REAUTHORIZE incluye REVERIFY y una nueva decisión de contexto. REVERIFY exige releer las pruebas exactas, política, confianza, vigencia de análisis y permisos efectivos. Solo ALLOW tras superar todos los controles aplicables. NOT_APPLICABLE indica que el reinicio no genera otra admisión. Un timeout nunca demuestra denegación.
 
@@ -109,8 +112,8 @@ local. Al recargar o volver atrás se conservan los casos y el idioma.
   Ninguna acción detiene un contenedor en ejecución.
 
 Los 31 casos son sintéticos e independientes de los 20 escenarios Fxx/Lxx.
-Ni siquiera `ALLOW` concede permiso. Los límites de 24 h de D2 son propuestas
-y el de 12 h es ilustrativo. La vista funciona en memoria, sin leer informes
+Ni siquiera `ALLOW` concede permiso. D2b aprueba ambos límites de 24 h.
+El de 12 h es ilustrativo. La vista funciona en memoria, sin leer informes
 reales ni realizar admisiones. Ciérrala con **Ctrl+C**. Al reiniciarla, usa
 el fragmento con la nueva dirección que imprima.
 
@@ -127,7 +130,7 @@ node implementation/tests/integration/redeployment-decisions.mjs
 **Lee primero la última línea JSON.** Debe indicar `"modeled":31`,
 `"admissions":0` y `"write":false`. La salida 0 indica que las 28 operaciones y
 los subcasos 8a, 18a y 24a coincidieron con las
-[expectativas propuestas](../../../implementation/tests/unit/support/redeployment-matrix.mjs).
+[expectativas del modelo](../../../implementation/tests/unit/support/redeployment-matrix.mjs).
 La salida 1 indica un fallo del ensayo. Ninguna concede permiso.
 
 * **Operaciones** consulta el estado real tras agotar el tiempo en D7/T1.
@@ -138,22 +141,22 @@ La salida 1 indica un fallo del ensayo. Ninguna concede permiso.
   (`NOT_APPLICABLE`). Ante una clave revocada o un hallazgo grave, `STOP`
   afecta solo a una escritura futura. El riesgo sigue visible y el ensayo
   no impide que se reinicie el proceso.
-* **Seguridad (D1)** decide en qué contextos se pueden reutilizar los cuatro
+* **Seguridad (D1)** comprueba el contexto autorizado para los cuatro
   originales seleccionados. D8 exige permiso explícito en A1 y nuevas
   verificaciones. Si falta la regla, decide el propietario. D9 cambia la
   configuración y D10 revierte una versión. Ambas requieren nueva autorización.
   Una revocación o rechazo confirmado detiene la reutilización incluso ante un
   fallo independiente. Una consulta incompleta no demuestra ausencia.
-* **Producto (D2)** decide la vigencia y los motivos de revisión anticipada.
+* **Producto (D2)** comprueba ambos límites y los motivos de revisión anticipada.
   En [GP28](#gp28), un aviso exige reevaluar. Un HIGH o CRITICAL confirmado
   detiene la operación. Un análisis favorable posterior no cierra un incidente
   ni concede autoridad. Comprueba el SBOM original y la BD utilizada.
-* **Plataforma y seguridad (D4)** deciden identidad, derechos efectivos,
+* **Plataforma y seguridad (D4)** deben verificar identidad, derechos efectivos,
   revocación, disponibilidad y caché. Descarta las entradas caducadas.
   Investiga cualquier fallo de confianza o verificación antes de escribir.
 
 Para la misma BD, publicación ≤ inicio ≤ fin. En un mismo instante la BD tiene
-al menos la edad del análisis. Con ambos límites propuestos inclusivos de
+al menos la edad del análisis. Con ambos límites aprobados e inclusivos de
 86.400 segundos, el análisis nunca vence primero. Aquí la BD caduca el 2 de
 enero a las 08:00:01Z y el análisis a las 09:00:01Z. Si coinciden las fechas,
 caducan juntos. Con una ventana **ilustrativa** de 12 horas para el análisis,
@@ -173,7 +176,7 @@ de M2.6 y la selección exacta en admisión sigue pendiente.
 
 Para reutilizar, exigir la decisión original, SBOM y revisión de BD bajo custodia aprobada. Sin originales verificables repetir la entrega. El desarrollo sigue siendo efímero. Antes de reutilizar, cotejar la antigüedad del análisis y de la BD con límites aprobados. Si cambian las entradas, surge un aviso o falta vigencia, volver a analizar el digest exacto con BD actual y verificar el vínculo del SBOM. Obtener otro resultado autenticado si cambia la decisión o su fundamento. No sobrescribir informes ni sustituir automáticamente la selección por el último PASS.
 
-Para cargas vivas, [Trivy Operator](https://github.com/aquasecurity/trivy-operator) permitiría detección continua con permisos, informes y coste en el clúster. Un análisis programado externo reduciría privilegios internos a cambio de mantener un inventario fiable de digests desplegados. Evaluar soporte y exposición de informes antes de elegir. Ambas vías quedan fuera de GP-RC1 y sin ejecutar. Operaciones validaría alcance, notificaría y prepararía una imagen corregida. El responsable de confianza decidiría revocación y contención. No borrar cargas automáticamente. D2 y D4 deben fijar severidad, vigencia, disponibilidad, responsable y revisión de excepciones con alcance y caducidad. Ninguna excepción concedida.
+Para cargas vivas, [Trivy Operator](https://github.com/aquasecurity/trivy-operator) permitiría detección continua con permisos, informes y coste en el clúster. Un análisis programado externo reduciría privilegios internos a cambio de mantener un inventario fiable de digests desplegados. Evaluar soporte y exposición de informes antes de elegir. Ambas vías quedan fuera de GP-RC1 y sin ejecutar. Operaciones validaría alcance, notificaría y prepararía una imagen corregida. El responsable de confianza decidiría revocación y contención. No borrar cargas automáticamente. HIGH y CRITICAL siguen bloqueando la reutilización. No se conceden excepciones. Quedan por fijar los objetivos de disponibilidad y las responsabilidades operativas.
 
 <a id="gp28"></a>
 #### Ensayo offline GP28 · un hallazgo nuevo en la imagen de ayer
@@ -199,14 +202,15 @@ Salir con código cero significa que se observó la respuesta esperada. La
 | 2 de enero · 06:55 | Aviso aplicable, seguido de una BD a las 07:00. Ambos plazos originales siguen vigentes. | `REFRESH_AND_RESCAN` |
 | 2 de enero · 07:02 | Mismo manifiesto y SBOM. La nueva BD revela `SYNTHETIC-001` en `demo@1.0.0`, HIGH sin corrección indicada. | `TRIAGE` y `HOLD_RISK` |
 
-**¿Cuándo deja de servir el análisis anterior?** En el instante de verificación
-compara cada edad por separado con la [hipótesis D2](cloud-execution-plan.md#owner-decisions).
+**¿Cuándo deja de servir el análisis anterior?** Usa un reloj fiable al verificar
+y compara cada edad por separado con el [límite D2b](cloud-execution-plan.md#owner-decisions).
 El límite incluye exactamente 86.400 segundos. El 2 de enero la BD original
 caduca a las 08:00:01Z y el análisis a las 09:00:01Z. Usa `UpdatedAt` del
 publicador de la BD principal v2 y el fin del análisis de ese digest.
-Caché, descarga y emisión del permiso conservan ambos relojes. La BD de
-identificación Java es independiente y queda fuera. Solo se admiten segundos
-enteros en `YYYY-MM-DDTHH:mm:ssZ`. Fechas inválidas, futuras o desordenadas
+La caché, la descarga, la publicación del informe y la emisión del permiso
+no reinician los relojes. La BD de identificación Java es independiente y
+queda fuera. Solo se admiten segundos enteros en `YYYY-MM-DDTHH:mm:ssZ`.
+Las fechas desconocidas, inválidas, futuras o desordenadas
 bloquean el uso. Una revisión de seguridad, política o BD exige reevaluar
 incluso antes. Ante un aviso aplicable el ensayo exige una BD y un inicio
 del análisis posteriores al aviso.
@@ -243,7 +247,7 @@ automáticamente.
 <a id="delivery-authorization-v1"></a>
 ## Propuesta M2.6 · delivery-authorization/v1 · 16 de diciembre de 2026
 
-**Diseño para revisión.** La [puerta A](immutable-envelope-authorization.md#m26) detiene la experimentación. Esta propuesta deja intactos el ADR histórico y la confianza activa. D1 exige decidir si Kubernetes puede delegar la verificación de los cuatro originales. Con comprobación directa, admisión autentica cada objeto seleccionado. Con delegación, un emisor comprometido podría firmar una decisión falsa aunque Kubernetes comprobara perfectamente la firma.
+**Diseño histórico de instalación única.** La [puerta A](immutable-envelope-authorization.md#m26) no encontró una vía de despliegue válida. La propuesta estudió delegar la verificación de los originales. Un emisor comprometido podría autorizar un resultado falso aunque Kubernetes comprobara perfectamente la firma. La [votación posterior](cloud-execution-plan.md#owner-decisions) aplaza la instalación única y mantiene la verificación directa de los objetos seleccionados en admisión.
 
 ```mermaid
 flowchart LR
@@ -327,6 +331,8 @@ Usar el mismo esquema, conversión y valores por defecto de Kubernetes en prepar
 En F13 distinguir inventario completo sin resultados en CI, imposibilidad de emitir, rechazo de admisión sin permiso y rechazo directo por falta del original. El último exige verificación directa. En el [F13 anterior](immutable-envelope-authorization.md#local-envelope) no hubo solicitud de admisión antes de emitir los resultados. Conservar NOT_EXECUTED en esa frontera. Un negativo exige entrada prevista, control alcanzado, motivo preciso y contraparte positiva íntegra. Errores de red, permisos, dependencias, transporte, verificador o almacenamiento bloquean como fallos operativos. Un código no nulo es insuficiente.
 
 ## Decisión y alcance históricos
+
+El ADR y las notas de validación siguientes conservan su alcance original. Las aprobaciones pendientes, los pasos propuestos y las condiciones de implementación corresponden al estudio de entonces. Consulta los criterios vigentes en las [decisiones de producto](cloud-execution-plan.md#owner-decisions).
 
 Propuesta experimental separada, **1 de noviembre de 2026**:
 `spike/inmutable-envelope-authorization` investiga identificar el blob OCI del

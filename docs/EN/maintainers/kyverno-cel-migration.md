@@ -3,6 +3,8 @@
 <a id="m2-1"></a>
 ## M2.1 decision — 9 December 2026
 
+**Historical assessment.** The [29 December 2026 decision](cloud-execution-plan.md#owner-decisions) settles statement identity, freshness and the wait for maintained official support (D1a, D2b, D4). The recommendations below reflect the review date. The technical NO_GO still stands.
+
 **NO_GO for explicit selection by signed statement bytes on the released Kyverno 1.20.0 Cosign admission path.** A delivery may authorize an older statement that still conforms. Kyverno chooses its own candidate before CEL can evaluate the preparation, and the original signed bytes do not reach the policy. Gate A settles that requirement. Human review is pending. [Español](../../ES/maintainers/kyverno-cel-migration.md#m2-1) · [Selection ADR](attestation-selection-contract.md)
 
 Trusted preparation binds repository and image digest, authority and trust conditions, source revision, policy version/configuration and admission scope. For **each image**, it fixes four SHA-256 values over the exact signed statement bytes (decoded DSSE payload). Admission must authenticate each selected statement and evaluate its own fields. The contract reserves write access to these expectations to trusted preparation. Image signature `sign/v1`, CycloneDX SBOM, provenance and verification results are independent. Results require `unitTests`, `manifestPolicy`, `workflowPolicy`, `vulnerabilityPolicy`, `signature`, `sbom` and `provenance`. Opt-in Node/Java quality remains separate. [Producer](../../../src/lib/attestations.sh) · [Content checks](../../../src/contracts.mjs)

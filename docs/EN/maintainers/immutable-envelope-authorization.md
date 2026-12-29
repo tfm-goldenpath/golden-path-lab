@@ -3,7 +3,7 @@
 <a id="platform-review"></a>
 ### M2.7 · Platform review · 17 December 2026
 
-**D4 remains blocked.** No newly published verifier satisfies D1 on a supported combination. The dated observations below retain their original scope.
+**[D4=A approved on 29 December 2026](cloud-execution-plan.md#owner-decisions). Adoption remains blocked.** Wait for a maintained official verifier that enforces [D1](attestation-selection-contract.md) on a supported Kubernetes combination. The 17 December review found none. The experimental envelope digest E cannot replace the original authenticated statement identities. Keep the experiment and the legacy path isolated. No controller or version was adopted.
 
 | Published component | Maintenance, compatibility and decision |
 | --- | --- |
@@ -74,6 +74,8 @@ Read the scope summary for the comparison, revisions and selected jobs. The shar
 
 <a id="admission-observations"></a>
 ### Read one completed admission job
+
+**[O4=A](cloud-execution-plan.md#owner-decisions) · Diagnostics only.** The fixed matrix remains `PARTIAL`. F13 pre-issuance admission remains `NOT_EXECUTED` because no request was sent. Neither the later recovery nor the L01 denials establish that missing denial.
 
 From the repository root on Linux, use Bash, the pinned Node and an existing
 `gh` session. Start with **check annotations** for this [#182 admission job](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52260393588/job/161630290728)
@@ -192,7 +194,10 @@ Both monotonic times start immediately before CREATE. `clientElapsedMs` ends at 
 On [Kubernetes 1.35.8](https://github.com/kubernetes/kubernetes/blob/v1.35.8/staging/src/k8s.io/apiserver/pkg/admission/plugin/webhook/validating/dispatcher.go#L172-L193), a cancelled context records a failed webhook duration but skips the [rejection counter](https://github.com/kubernetes/kubernetes/blob/v1.35.8/staging/src/k8s.io/apiserver/pkg/admission/metrics/metrics.go#L191-L203). First require established policy and transport series and one new calling error at the server deadline. Then require one slow failed call with no change in any rejection cause or code across two scrapes. Reject restarts, missing observations and inconsistent totals. Revalidate this alpha counter with every server change.
 
 <a id="admission-readiness"></a>
-### Admission decision for owner review · 14 December 2026
+<a id="admission-decision-for-owner-review--14-december-2026"></a>
+### Historical admission review · 14 December 2026
+
+The dated recommendations below predate the [product vote](cloud-execution-plan.md#owner-decisions). D2a limits GP-RC1 to local Linux AMD64 for fixed quotes-node, independent Node and bounded Java. Each profile still needs validation with supported admission.
 
 **D1.** Keep four independent selections per image, one for each of signature, SBOM, provenance and results. The image digest identifies the subject. The OCI descriptor identifies the bundle. SHA-256 of the decoded, signed payload identifies the statement. **E** hashes the complete classic DSSE layer including its final newline. Re-serializing JSON proves neither original byte sequence.
 
@@ -221,7 +226,7 @@ For E, identical duplicates and ordering cannot change the decision. A different
 <a id="supported-strategy"></a>
 ### M2.5 · Supported admission strategy · 15 December 2026
 
-**Decision for review.** Defer adoption. Use the [version and support table](#admission-readiness) above with the [updated security assessment](security-toolchain-refresh-validation.md#m25). The common test for all options is one owner-approved selection per delivery, four independent authenticated requirements per digest, and equivalent protections on CREATE and UPDATE. Keep hosted identity separate. Evidence of deploying a workload establishes only that particular case.
+**Recommendation at the time.** Defer adoption. Use the [version and support table](#admission-readiness) above with the [updated security assessment](security-toolchain-refresh-validation.md#m25). The common test for all options is one owner-approved selection per delivery, four independent authenticated requirements per digest, and equivalent protections on CREATE and UPDATE. Keep hosted identity separate. Evidence of deploying a workload establishes only that particular case.
 
 | Route | Selection, contradictions and cache | Operation, maintenance and residual risk | Decision |
 | --- | --- | --- | --- |

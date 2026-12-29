@@ -3,7 +3,7 @@
 <a id="platform-review"></a>
 ### M2.7 · Revisión de plataformas · 17 de diciembre de 2026
 
-**D4 sigue bloqueada.** Ningún verificador nuevo publicado satisface D1 en una combinación soportada. Las observaciones fechadas conservan su alcance original.
+**[D4=A aprobada el 29 de diciembre de 2026](cloud-execution-plan.md#owner-decisions). La adopción sigue bloqueada.** Esperar un verificador oficial con mantenimiento que haga cumplir [D1](attestation-selection-contract.md) en una combinación de Kubernetes con soporte. La revisión del 17 de diciembre no encontró ninguno. El digest experimental del envoltorio E no sustituye las identidades de las declaraciones originales autenticadas. Mantener aislados el experimento y la vía histórica. No se adoptó ningún controlador ni versión.
 
 | Componente publicado | Mantenimiento, compatibilidad y decisión |
 | --- | --- |
@@ -74,6 +74,8 @@ El resumen de scope identifica la comparación, revisiones y trabajos selecciona
 
 <a id="admission-observations"></a>
 ### Leer un job de admisión finalizado
+
+**[O4=A](cloud-execution-plan.md#owner-decisions) · Solo diagnóstico.** La matriz fija sigue en `PARTIAL`. La admisión de F13 antes de emitir resultados sigue en `NOT_EXECUTED` porque no se envió ninguna solicitud. Ni la recuperación posterior ni los rechazos de L01 demuestran ese rechazo pendiente.
 
 Desde la raíz del repositorio en Linux, usa Bash, la versión fijada de Node y
 una sesión de `gh`. Empieza con las **anotaciones** de este [job de admisión de #182](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52260393588/job/161630290728)
@@ -196,7 +198,10 @@ Ambos tiempos monotónicos empiezan justo antes de CREATE. `clientElapsedMs` ter
 En [Kubernetes 1.35.8](https://github.com/kubernetes/kubernetes/blob/v1.35.8/staging/src/k8s.io/apiserver/pkg/admission/plugin/webhook/validating/dispatcher.go#L172-L193), cancelar el contexto registra la duración del fallo y omite el [contador de rechazos](https://github.com/kubernetes/kubernetes/blob/v1.35.8/staging/src/k8s.io/apiserver/pkg/admission/metrics/metrics.go#L191-L203). Exigir primero series de política y transporte ya establecidas y un error de llamada adicional al vencer el plazo del servidor. Después exigir un único fallo lento sin cambios de causa ni código de rechazo en dos lecturas. Rechazar reinicios, observaciones ausentes y totales incoherentes. Revalidar este contador alfa con cada cambio de servidor.
 
 <a id="admission-readiness"></a>
-### Decisión de admisión para el propietario · 14 de diciembre de 2026
+<a id="decisión-de-admisión-para-el-propietario--14-de-diciembre-de-2026"></a>
+### Revisión histórica de admisión · 14 de diciembre de 2026
+
+Las recomendaciones fechadas a continuación son anteriores a la [votación de producto](cloud-execution-plan.md#owner-decisions). D2a limita GP-RC1 a Linux AMD64 local con quotes-node fijo, Node independiente y Java acotado. Cada perfil sigue pendiente de validación con admisión soportada.
 
 **D1.** Mantener cuatro selecciones independientes por imagen para firma, SBOM, procedencia y resultados. El digest de imagen identifica el sujeto. El descriptor OCI identifica el bundle. SHA-256 del payload firmado y decodificado identifica la declaración. **E** cubre la capa DSSE clásica completa con su salto de línea final. Volver a serializar JSON no demuestra ninguna de las dos secuencias originales.
 
@@ -225,7 +230,7 @@ Con E los duplicados idénticos y el orden no cambian la decisión. Otro objeto 
 <a id="supported-strategy"></a>
 ### M2.5 · Estrategia de admisión soportada · 15 de diciembre de 2026
 
-**Decisión para revisión.** Aplazar la adopción. Consultar la [tabla de versiones y soporte](#admission-readiness) junto con la [evaluación actualizada de seguridad](../../EN/maintainers/security-toolchain-refresh-validation.md#m25). Todas las opciones requieren selección por entrega aprobada por el propietario, cuatro evidencias autenticadas independientes por digest y protección equivalente en CREATE y UPDATE. Separar la identidad alojada. Desplegar una carga solo demuestra el caso observado.
+**Recomendación de entonces.** Aplazar la adopción. Consultar la [tabla de versiones y soporte](#admission-readiness) junto con la [evaluación actualizada de seguridad](../../EN/maintainers/security-toolchain-refresh-validation.md#m25). Todas las opciones requieren selección por entrega aprobada por el propietario, cuatro evidencias autenticadas independientes por digest y protección equivalente en CREATE y UPDATE. Separar la identidad alojada. Desplegar una carga solo demuestra el caso observado.
 
 | Vía | Selección, contradicciones y caché | Operación, mantenimiento y riesgo residual | Decisión |
 | --- | --- | --- | --- |

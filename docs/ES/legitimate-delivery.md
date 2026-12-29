@@ -137,11 +137,13 @@ Ambos comandos comprueban identidades esperadas, hash exterior, inventario inter
 
 ## Ensayo de custodia sintética
 
-**[D3](maintainers/cloud-execution-plan.md#owner-decisions) · PROPOSED / PENDING_OWNER_APPROVAL.** M1 ya verifica y restaura un paquete de candidato local. El plazo de siete días regula su creación. D3 propone un almacén privado, versionado y protegido contra modificaciones durante **12 meses naturales**, a cargo del propietario del repositorio o del mantenedor designado (el custodio). El ensayo utiliza solo bytes ficticios en memoria.
+**[Objetivos aprobados](maintainers/cloud-execution-plan.md#owner-decisions).** `D3a=B` elige el **nivel 2**. `D3b=A` fija un objetivo de **12 meses** de custodia privada, protegida, versionada y deduplicada por contenido solo para candidatos finalizados expresamente. La aprobación no concede permisos operativos ni cambia la conservación. Nunca archives ni transfieras ejecuciones de desarrollo.
+
+M1 verifica y restaura paquetes locales. El plazo de siete días solo limita la creación del paquete. El ensayo utiliza bytes ficticios en memoria. Queda por demostrar la recuperación desde una custodia real.
 
 El **nivel 1** audita integridad y decisiones registradas. El **nivel 2**, único objetivo de la simulación, añade restauración y verificación independiente frente a valores esperados guardados fuera del destino. El **nivel 3** reproduce la ejecución y puede requerir fuentes completas, capas de imagen, herramientas, dependencias y bases del escáner. Los hashes por sí solos no acreditan el origen ni la disponibilidad futura.
 
-| Categoría y mínimo que conservar | Qué se puede comprobar | Responsable y plazo propuestos | Qué excluir y por qué |
+| Categoría y mínimo que conservar | Qué se puede comprobar | Función y plazo objetivo | Qué excluir y por qué |
 |---|---|---|---|
 | Candidato, revisiones de fuente y motor, digest de configuración, políticas y umbrales | Qué entradas y reglas se aplicaron | Custodio, 12 meses | La configuración privada y los secretos exponen accesos |
 | Digest del artefacto y plataforma de destino (`linux/amd64`), identidades de herramientas y bases de datos | Objetos exactos y contexto del análisis | Custodio, 12 meses | Las entradas completas de compilación y las cachés añaden coste de reproducción |
@@ -190,11 +192,11 @@ Sin el origen, el ensayo copia el destino completo en memoria nueva, vuelve a ve
 
 **Supuestos de confianza.** El ensayo presupone que son fiables las expectativas independientes, el reloj UTC, la fecha de confirmación, los bloqueos de conservación y la identidad del custodio. Antes de una custodia real hay que decidir quién podrá modificar estos controles, protegerlos por separado frente a alteraciones y auditar cada cambio.
 
-El plazo empieza en la primera confirmación. Se mantienen la hora UTC y el día 12 meses naturales después, ajustando al último día del mes si hace falta. El 29 de febrero de 2024 a las 13:30 UTC pasa al 28 de febrero de 2025 a las 13:30 UTC. El vencimiento solo permite estimar qué podría retirarse. Se exige una decisión explícita para ese sujeto tras levantar cualquier bloqueo de conservación. Mientras B está retenido, solo se considerarían retirables los 5.921 B o 9.844 B exclusivos de A. El ensayo vuelve a restaurar B antes de levantar el bloqueo y simular su retirada. No se elimina ningún dato real.
+**Calendario propuesto.** En la simulación, el plazo empieza en la primera confirmación. Se mantienen la hora UTC y el día 12 meses naturales después, ajustando al último día del mes si hace falta. El 29 de febrero de 2024 a las 13:30 UTC pasa al 28 de febrero de 2025 a las 13:30 UTC. El vencimiento solo permite estimar qué podría retirarse. Se exige una decisión explícita para ese sujeto tras levantar cualquier bloqueo de conservación. Mientras B está retenido, solo se considerarían retirables los 5.921 B o 9.844 B exclusivos de A. El ensayo vuelve a restaurar B antes de levantar el bloqueo y simular su retirada. No se elimina ningún dato real.
 
-**Decisión pendiente del propietario.** Se recomienda el nivel 2 en un almacén privado y versionado fuera del runner, con acceso limitado a custodios designados, revisión independiente de recuperación, escrituras auditadas y protección frente a cambios. Revisar bloqueos y excepciones organizativas antes del vencimiento. Presupuestar con tamaños y tarifas reales, incluidos reintentos, copias y espacio de recuperación. Ensayar trimestralmente y tras cambios de verificador o almacén para detectar entradas ausentes. El nivel 1 cuesta menos y no acredita recuperación. El ensayo no fija plazos legales ni operativos.
+**Antes de la custodia real.** El propietario debe resolver las obligaciones legales y organizativas, designar un custodio, elegir ubicación, presupuestar reintentos, copias y espacio de recuperación y acordar un ensayo de restauración. Se propone un almacén fuera del runner con acceso restringido, escrituras auditadas y revisión independiente de la recuperación cada trimestre y tras cambios de verificador o almacén.
 
-El uso real exige aprobar D3, identificar al candidato y autorizar por separado su validación y finalización, verificar el destino y la autenticidad de los originales y autorizar expresamente la transferencia. Si falla, comunicar la custodia incompleta y proteger solo la copia temporal imprescindible según lo indicado arriba. Para retirar el ensayo, quitar juntos sus dos archivos Python, entradas de inventario y referencias en las guías. M1 permanece intacto.
+Obtén autorización separada para validar y finalizar un candidato identificado. Verifica el destino y la autenticidad de los originales. La transferencia requiere autorización expresa. Si falla, comunica la custodia incompleta y protege solo la copia temporal imprescindible según lo indicado arriba. Para retirar el ensayo, quita juntos sus dos archivos Python, entradas de inventario y referencias en las guías. M1 permanece intacto.
 
 ## Alcance actual
 
