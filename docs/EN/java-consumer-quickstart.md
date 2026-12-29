@@ -3,8 +3,8 @@
 [Guide](README.md) · [Español](../ES/java-consumer-quickstart.md) · [Validation and limits](maintainers/java-consumer-validation.md)
 
 `java-http-consumer/v1` is one dependency-free JDK HttpServer service using Temurin
-25.0.5+8 and Maven 3.10.0. The separately pinned engine owns delivery, policies,
-verification and infrastructure. The consumer owns its Java sources, tests and
+25.0.5+8 and Maven 3.10.0. The separately pinned engine manages delivery, policies,
+verification and infrastructure. The consumer maintains its Java sources, tests and
 resources. The supplied POM, Dockerfile and `.dockerignore` are fixed inputs for
 this trial. Unknown profiles, mutable engine pins and altered build configuration
 reject. Omitting `--profile` continues to select the existing Node starter.
@@ -14,6 +14,10 @@ exact revision in the maintainer receipt; human acceptance remains pending. It i
 `tfm-golden`, Deployment/container `quotes-node`, actor `deployer`, port 3000 and
 Linux AMD64 remain compatibility constraints. No production dependencies,
 frameworks, database or hosted delivery are supported by this profile.
+
+“are yours” in the starter README describes maintenance responsibility. It transfers
+no rights. [Check reuse terms](maintainers/cloud-execution-plan.md#d5-rights)
+before copying or adapting the starter, including its workflow and examples.
 
 ## Prerequisites and initialization
 

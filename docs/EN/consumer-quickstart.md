@@ -4,9 +4,13 @@
 
 The starter is a separate Git repository containing a small HTTP service, tests,
 locked dependency-free package, Dockerfile, build exclusions, one CI workflow and
-`golden-path.json`. You own those files. The separately pinned engine owns tools,
+`golden-path.json`. You maintain those files. The separately pinned engine manages tools,
 policies, schemas, verification and temporary infrastructure. No laboratory files
 or copied engine implementation belong in the consumer.
+
+“You own” in the starter README describes maintenance responsibility. It transfers
+no rights. [Check reuse terms](maintainers/cloud-execution-plan.md#d5-rights)
+before copying or adapting the starter, including its workflow and examples.
 
 ## Create and pin
 
