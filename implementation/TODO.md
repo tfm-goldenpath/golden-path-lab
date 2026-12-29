@@ -33,13 +33,15 @@
 
 [Stack #187](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/187) integrated the [single-job reader](../docs/EN/maintainers/immutable-envelope-authorization.md#admission-observations) at `884c2926bc07` with the #186 tree `25c44727cef8`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52388290694/job/162046045443) passed 22/22 steps on attempt 1 with zero artifacts.
 
+[Stack #191](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/191) integrated #188–190 at `151b9082a3ae` with the reviewed #190 tree `a995194371b3`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52501784494/job/162425257877) passed 22/22 steps on attempt 1 with zero artifacts. The offline upgrade planner for [Node](../docs/EN/consumer-quickstart.md#plan-consumer) and [Java](../docs/EN/java-consumer-quickstart.md) leaves application, workflow changes and conflict resolution to the reviewer.
+
 ### BLOCKED
 
 Technical M2, M3 and GP-RC1 need supported independent admission and exact selection. Keep Kyverno isolated. M2.6 rejected the reviewed single-installation paths. Permitting contextual reuse would leave the selection requirement intact. No implementation or adoption approval.
 
 ### NEXT
 
-Review the offline consumer upgrade planner for [Node](../docs/EN/consumer-quickstart.md#plan-consumer) and [Java](../docs/EN/java-consumer-quickstart.md#java-runtime-updates-and-consumer-migration). Check the three committed inputs, complete diff, conflict stops and safe recovery. Workflow changes remain manual.
+Review [D5](../docs/EN/maintainers/cloud-execution-plan.md#d5-review) together with the other owner proposals. Decide whether to pursue, narrow or defer reuse and private reporting. No implementation, channel activation, support or distribution is authorized. [P00 custody and review](#p00--laboratory-release-custody-before-product-restructuring) and [P01 acceptance](#p01--product-foundation-choreproduct-foundation) remain pending.
 
 [D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) remain PROPOSED / PENDING_OWNER_APPROVAL. The fixed matrix remains PARTIAL. F13 pre-issuance admission remains NOT_EXECUTED. Option 2 for GP-RC1 and option 4 while support is missing remain proposals. M2.8 stays gated on a maintained release, supported patched Kubernetes and credible exact selection under the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27).
 
