@@ -11,7 +11,7 @@
 
 [Stack #139](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/139) integrated the [Actions refresh](../docs/EN/maintainers/github-actions-refresh.md) at `79df2b271685` with the reviewed #138 tree. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51447162297/job/158979112243) passed. #126 and #127 are closed without merging. Pages packaging was checked offline. Upload and deployment remain NOT_EXECUTED.
 
-[Package governance #143](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/143) at `bca2c99462b6` ([CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51745971122)) and the [glibc stack #147](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/147) at `3d079cc48ace` ([CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51840671194)) are integrated. Linux package publication stays disabled. A [future pilot](../docs/EN/maintainers/cloud-execution-plan.md#update-pilot) requires separate owner approval.
+[Package governance #143](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/143) at `bca2c99462b6` ([CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51745971122)) and the [glibc stack #147](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/147) at `3d079cc48ace` ([CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51840671194)) are integrated. O1 keeps Linux packages in detection and simulation only. The [hypothetical writing pilot](../docs/EN/maintainers/cloud-execution-plan.md#update-pilot) is outside scope. Dependabot is separate.
 
 [Stack #151](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/151) integrated [Noble history coverage](../docs/EN/maintainers/dependabot-tooling.md#notice-coverage) at `e3d496f9bcf2` with the reviewed #150 tree `2707e38247bd`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51856918680) passed. The [first scheduled scan after #151](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51953424707/job/160630196393) passed at `cde1d51ec0fc`. Five families current, no writer, 2,062 notices and 13 matches including 11 beyond the latest 100. Probes retired.
 
@@ -19,7 +19,7 @@
 
 [Stack #159](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/159) integrated the [Trivy CLI 0.76.2 assessment](../docs/EN/maintainers/security-toolchain-refresh-validation.md#trivy-patch) at `f92991ca066a`, tree `24386ccc39d2` matching #158. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51963071693) passed on attempt 1. Adoption remains INCONCLUSIVE. Keep 0.76.1.
 
-[Stack #163](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/163) integrated [synthetic custody](../docs/EN/legitimate-delivery.md#synthetic-custody) at `e1b8733428db`, tree `126c1ac3ed74` matching #162. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518) stopped on a Maven 429 after the shared tests and passed on attempt 2. In memory, one pair saved 2,654 B and the other cost 3,060 B extra. Both recovered after an interrupted transfer and preserved the held subject. D3 remains proposed without real custody or finalization authority.
+[Stack #163](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/163) integrated [synthetic custody](../docs/EN/legitimate-delivery.md#synthetic-custody) at `e1b8733428db`, tree `126c1ac3ed74` matching #162. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518) stopped on a Maven 429 after the shared tests and passed on attempt 2. In memory, one pair saved 2,654 B and the other cost 3,060 B extra. Both recovered after an interrupted transfer and preserved the held subject. D3 was then a proposal. This simulation conferred no real custody or finalization authority.
 
 [Stack #167](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/167) integrated the [Maven study](../docs/EN/maintainers/java-consumer-validation.md#maven-efficiency) at `a60d9a457486`, tree `8a73f0adeeca` matching #166. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52082879068/job/161043526118) passed 22 steps on attempt 1 with zero artifacts. The two terminal 429s in nine original pushes belong to the earlier #135–163 window.
 
@@ -35,15 +35,20 @@
 
 [Stack #191](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/191) integrated #188–190 at `151b9082a3ae` with the reviewed #190 tree `a995194371b3`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52501784494/job/162425257877) passed 22/22 steps on attempt 1 with zero artifacts. The offline upgrade planner for [Node](../docs/EN/consumer-quickstart.md#plan-consumer) and [Java](../docs/EN/java-consumer-quickstart.md) leaves application, workflow changes and conflict resolution to the reviewer.
 
+[Stack #195](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/195) reviewed distribution rights and private reporting. #192–194 integrated at `845f31b4d83b` with the #194 tree `64bd55960a2c`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52569206689/job/162656523691) passed 22/22 steps on attempt 1 with zero artifacts. The private channel test remains NOT_EXECUTED.
+
 ### BLOCKED
 
-Technical M2, M3 and GP-RC1 need supported independent admission and exact selection. Keep Kyverno isolated. M2.6 rejected the reviewed single-installation paths. Permitting contextual reuse would leave the selection requirement intact. No implementation or adoption approval.
+Technical M2, M3 and GP-RC1 still need supported independent admission and exact selection. Keep the legacy lab and experimental paths isolated. Context-bound reuse preserves exact selection. M2.6 rejected the reviewed single-installation paths. Platform and security can reopen M2.8 only with a maintained release, compatible patched Kubernetes and credible exact selection. Prove CREATE/UPDATE, trust, permissions, cache, failure handling and rollback across all three profiles under the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27).
 
+<a id="next-implementation-increment"></a>
 ### NEXT
 
-Review [D5](../docs/EN/maintainers/cloud-execution-plan.md#d5-review) together with the other owner proposals. Decide whether to pursue, narrow or defer reuse and private reporting. No implementation, channel activation, support or distribution is authorized. [P00 custody and review](#p00--laboratory-release-custody-before-product-restructuring) and [P01 acceptance](#p01--product-foundation-choreproduct-foundation) remain pending.
+On 29 December 2026 the repository owner approved [all 15 product choices](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) ([ES](../docs/ES/maintainers/cloud-execution-plan.md#owner-decisions)). The direction and criteria are settled. The documentation still needs human review. The vote grants no implementation, administration, custody, support or publication authority.
 
-[D1–D5](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) remain PROPOSED / PENDING_OWNER_APPROVAL. The fixed matrix remains PARTIAL. F13 pre-issuance admission remains NOT_EXECUTED. Option 2 for GP-RC1 and option 4 while support is missing remain proposals. M2.8 stays gated on a maintained release, supported patched Kubernetes and credible exact selection under the [exit conditions](../docs/EN/maintainers/cloud-execution-plan.md#m27).
+1. **Governance first (O5).** Propose a separate maintainer inventory of potential distribution files, verified against a specific tree. Record provenance, applicable notices, responsible parties and unresolved conditions per file. No build, license grant or work on #81.
+2. **Before execution**, the owner must clear [D5](../docs/EN/maintainers/cloud-execution-plan.md#d5-review) rights and authorize licensing separately. Assign primary and backup coverage, agree rollback and authorize channel activation and a private receipt test separately. No root license, active private intake or promised fixes. Keep sensitive details private.
+3. **Keep the evidence boundaries.** The owner and custodian still need a funded location and a verified level 2 restore for an authorized final candidate. Development remains ephemeral. [P00 custody and detailed review](#p00--laboratory-release-custody-before-product-restructuring) and [P01 human acceptance](#p01--product-foundation-choreproduct-foundation) remain open. The fixed matrix stays PARTIAL. F13 pre-issuance admission stays NOT_EXECUTED. The F13/L01 reader is diagnostic only.
 
 ### POST_RC1
 
@@ -51,7 +56,7 @@ Independent extensions include SBOM/image consistency, runtime vulnerability rea
 
 ### HISTORICAL
 
-The table and dated records below preserve earlier decisions, dependencies and unfinished reviews. Use the current links above for priorities.
+The table and dated records below preserve earlier decisions, dependencies and unfinished reviews. The [29 December vote](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions) supersedes pending product choices in these snapshots without changing their results or accepting earlier work.
 
 M1 merged through [#84](https://github.com/tfm-goldenpath/golden-path-lab/pull/84), [#85](https://github.com/tfm-goldenpath/golden-path-lab/pull/85) and [#86](https://github.com/tfm-goldenpath/golden-path-lab/pull/86). M2.1 reached **NO_GO** at the official-capability gate on 9 December 2026. Stack #91 integrated #87–90 at `46a4527`. Adoption is pending. See the [M2.1 decision and gates](../docs/EN/maintainers/kyverno-cel-migration.md#m2-1) and the [operating modes](../docs/EN/legitimate-delivery.md#evidence-and-retirement).
 
@@ -81,7 +86,7 @@ confirms Kyverno 1.20.0 includes #18049 and removes legacy enforcement.
 The active pins remain unchanged. The [accepted reduced evaluation](registros/evaluation_acceptance_20261004_ES.md)
 and deferred manual measurement/calibration scope are not reopened.
 
-### Next implementation increment
+### Earlier implementation sequence
 
 Keep GP-RC1 blocked. Wait for a qualifying release before `spike/supported-admission-revalidation` or obtain separate owner scope for a lifecycle design study. [Plan and dependencies](../docs/EN/maintainers/cloud-execution-plan.md#m26).
 
@@ -198,7 +203,8 @@ owner and are not P00/P01 blockers. Historical entries below retain their dates.
 - [x] Whole tracked-repository [ownership inventory](../docs/EN/maintainers/repository-inventory.json), including each script/helper/test, docs/configuration and explicit generated/custody patterns; unresolved migration questions remain explicit.
 - [x] [Target modular/dependency contract and compatibility sequence](../docs/EN/maintainers/repository-map.md): P01 → P03 → P01b → P03b → P04. Current runtime paths and signing workflow identities unchanged.
 - [x] Inspect actual reuse/support situation: no repository license or declared private security route; enabled Issues for non-sensitive questions; third-party terms preserved.
-- [ ] Owner selects repository reuse terms and verified private security-reporting route; no license/settings changes made here.
+- [x] Owner selected the future licensing and private reporting direction under [D5](../docs/EN/maintainers/cloud-execution-plan.md#d5-review) on 29 December 2026.
+- [ ] Verify rights, obtain separate permission for a license grant and demonstrate authorized private intake and rollback. No license or setting changed.
 - [x] Complete documentation/inventory validation: exact 500-path coverage, 10 focused validator tests, relative links/anchors, EN/ES navigation, command dry-run and protected-path comparison. See the [validation record](../docs/EN/maintainers/validation.md).
 - [ ] Human review and acceptance of P01. AI assistance: OpenAI Codex / GPT-6; no human review inferred.
 - [x] P03 `refactor/delivery-core`: bounded functional implementation and both Linux integrations on `e3850a4`; human PR review remains pending below.
@@ -334,15 +340,16 @@ After #65 merged on 30 October at 20:19:06 UTC, this branch incorporates main
 original commit-pinned observations remain unchanged. Research integration is not
 active CEL migration or approval of this design.
 
-- [x] Prepare `design/attestation-selection-contract`: canonical [EN ADR](../docs/EN/maintainers/attestation-selection-contract.md) / [ES explanation](../docs/ES/maintainers/attestation-selection-contract.md). Recommend exact authenticated statement contents selected by existing trusted preparation for a concrete delivery; defer continuous revocation/supersession. Human approval remains pending.
+- [x] Prepare `design/attestation-selection-contract`: canonical [EN ADR](../docs/EN/maintainers/attestation-selection-contract.md) / [ES explanation](../docs/ES/maintainers/attestation-selection-contract.md). Recommend exact authenticated statement contents selected by existing trusted preparation for a concrete delivery; defer continuous revocation/supersession. At the time, human approval was pending.
 - [x] Refresh official release/history/artifact inspection on 30 October 2026 UTC: latest stable 1.19.2, chart 3.9.2, Kubernetes 1.35.8 supported; embedded controller Cosign 3.1.2 differs from CLI 3.1.4. #18049 is on main, not the inspected release/branch, and its newest selector is insufficient for the proposed contract. No pins changed.
 - [x] Bounded new CLI feasibility: signed-subject ID filtering isolates different IDs, but same-ID contradictions remain order-dependent. Nine synthetic observations; test COMPLETED, ID-only contract FAIL, adoption BLOCKED. No new Kubernetes/hosted/full delivery execution or production changes.
-- [ ] Approve the ADR's semantic scope/version, four exact-content bindings and explicit freshness limits; do not reinterpret `golden-path-v1` or historical evidence.
+- [x] The owner selected four authenticated original statement identities, contextual reuse and independent freshness limits under [D1 and D2](../docs/EN/maintainers/cloud-execution-plan.md#owner-decisions).
+- [ ] Review the concrete versioned contract and demonstrate enforcement. Preserve `golden-path-v1` and historical evidence.
 - [ ] **Review 2 November 2026, or earlier on the 1.20 announcement.** Upcoming as of 30 October. [Official support](https://kyverno.io/docs/installation/releases/#community-patch-support) keeps 1.19 supported until 1.20 release (November estimated); [API schedule](https://kyverno.io/docs/policy-types/overview/#deprecation-schedule-for-legacy-types) announces ClusterPolicy removal in 1.20. No confirmed retirement day, automatic upgrade or policy removal.
 - [ ] Exit 1: identify and prove an official release with exact authenticated-content selection/collection and same-byte binding. Publication of #18049 alone is not sufficient.
 - [ ] Exit 2: after design approval and capability proof, implement `feat/delivery-authorization-selection` with versioned preparations, renderer/CI consumers, readiness/RBAC/snapshots/diagnostics, complete decision matrix, sequential local integrations and a newly authorized exact-SHA hosted run. No custom verifier, fork or authority service.
 - [x] Exit 3 capability investigation, 1 November 2026: [EN feasibility report](../docs/EN/maintainers/admission-selection-feasibility.md) / [ES](../docs/ES/maintainers/admission-selection-feasibility.md). Kyverno 1.19.2 fails the source/API gate; official policy-controller 0.15.1's indirect envelope binding fails the exact-statement-identity gate in five real CLI evaluations. Both are **NO_GO for the four-hash contract**; no admission/hosted execution or adoption is inferred. Original failed fixture attempt is retained.
-- [ ] Human review of the feasibility result and selection mechanism: either approve a distinct immutable-envelope artifact contract with explicit statement association/re-preparation semantics, or require official authenticated raw-byte/hash selection. `feat/delivery-authorization-selection` remains blocked; no additional engine, custom verifier or authorization service is introduced.
+- [ ] Human review of technical feasibility remains separate. D1a and D4 require official authenticated statement-byte selection. Keep the immutable-envelope experiment isolated and `feat/delivery-authorization-selection` blocked.
 - [ ] CEL migration remains **not implemented**. Consider runtime-only ValidatingPolicy separately only if its maintenance benefit justifies mixed APIs; retaining legacy image verification does not solve ClusterPolicy retirement.
 - [x] Keep general Actions maintenance separate; implementation is recorded above in `chore/github-actions-refresh`. Preserve the existing 30 November 2026 09:00 Europe/Madrid reminder unchanged; it is not a retirement date or update authorization.
 
