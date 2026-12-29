@@ -52,12 +52,68 @@ local test data, never a real hosted repository.
 
 ## Update an existing consumer
 
-Check out the reviewed engine SHA and update `engine.commit` in the consumer's
-`golden-path.json`. Compare `service/Dockerfile` and `service/.dockerignore` with
-`$ENGINE/templates/node-http/service/`. Copy any changed template files exactly,
-including Alpine security pins. The engine rejects even a committed older
-Dockerfile. Keep your application sources, review and commit the configuration
-and template changes together, then run the checks below.
+<a id="plan-consumer"></a>
+
+**Plan before changing the pin.** For Node and Java, use separate, clean Git
+roots with the absolute paths above. Record the consumer commit and original
+pin. Set `ENGINE_SHA` to the reviewed 40-character target at engine HEAD.
+The engine needs both revisions locally and the exact origin
+`https://github.com/tfm-goldenpath/golden-path-lab` without `.git`. If needed,
+prepare a separate full clone outside the planner, leaving existing remotes
+alone. Stop on divergence or downgrade.
+
+The planner checks only local Git configuration. If present, the consumer
+origin must match the configured HTTPS URL exactly. A missing consumer origin
+is `unverified`. Neither result authenticates a host. Use ordinary standalone
+clones with a regular local index. Split indexes, shared object stores,
+linked worktrees, config includes and partial-clone remotes are unsupported. Keep both checkouts stable during
+the read. Files and patch are limited to 64 KiB each. Review the consumer
+HEAD and the old and new engine commits in the output before editing.
+
+From any directory, use Python 3 and Linux system Git 2.39 or newer.
+All transport protocols are disabled. Git 2.45 and newer also receive
+`--no-lazy-fetch` for repository reads. Planning uses
+no network, Docker or Maven. It runs no consumer code and writes nothing.
+
+```bash
+python3 -B -E -S "$ENGINE/implementation/scripts/dependencies/maintenance.py" plan-consumer --consumer "$CONSUMER" --target "$ENGINE_SHA"
+```
+
+Compare the pinned starter, committed consumer and target. Append `--json` for
+`consumer-upgrade/v1` or `--diff` to review the unified patch on stdout with
+the summary on stderr. Never pipe it into Git. For each proposed edit,
+`changes` lists the old and new Git mode and blob ID. Replan if any commit
+or file changes. Inventory checks working bytes and the pin separately. It
+does not check executable modes or prove ancestry.
+
+| Exit | Decision |
+| --- | --- |
+| 0 · `current` | Managed paths match. Review the workflow separately. |
+| 1 · `plan` | Review only `update` paths. Leave `unchanged` and `aligned` files alone. |
+| 1 · `review` | Stop for local edits, simultaneous changes or unsafe diff context such as private JSON. Reconcile manually. No partial patch. |
+| 2 · `incomplete` | Check revisions, history, origins, missing files and staged or uncommitted inputs before retrying. |
+
+In `golden-path.json` only the pin value changes. Formatting and mode are
+preserved. Fixed template files are compared by bytes and executable mode.
+
+For Node, change only `engine.commit` in `golden-path.json` and pending
+`service/Dockerfile` or `service/.dockerignore` in one reviewed commit.
+Match bytes and executable modes in `$ENGINE/templates/node-http/service/`,
+including Alpine pins. Preserve identity, sources, tests, `package.json`,
+`package-lock.json` and any `quality-gate.json`. Review differences in
+`.github/workflows/ci.yml` separately. The planner never patches workflows.
+
+Run inventory before and after the edit. Exit 1 lists stale paths.
+
+```bash
+python3 -B -E -S "$ENGINE/implementation/scripts/dependencies/maintenance.py" inventory --consumer "$CONSUMER"
+```
+
+After committing, require `current` and inventory `compatible` (both exit 0).
+Run `check` and tests below before considering delivery. Alignment cannot
+establish security or authorize deployment. To recover, restore the pin and
+fixed files together from a previously approved revision still verified safe,
+preserve unrelated changes and repeat checks with that engine.
 
 The experimental producer first simulates APK resolution on the pinned Node
 image using fresh signed indexes. In a full lab checkout with Docker, run

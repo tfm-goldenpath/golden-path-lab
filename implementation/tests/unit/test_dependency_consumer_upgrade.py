@@ -53,17 +53,18 @@ class Planner(unittest.TestCase):
         (self.consumer/PIN).write_text(json.dumps(self.config, indent=2)+'\n')
 
     def git(self, repo, *args, data=None):
-        return subprocess.run(['git', *args], cwd=repo, env=self.env, input=data, capture_output=True,
-                              timeout=10, check=True).stdout.decode().strip()
+        # Disposable fixture commits must not detach workers that outlive the test.
+        return subprocess.run(['git', '-c', 'maintenance.auto=false', *args], cwd=repo, env=self.env,
+                              input=data, capture_output=True, timeout=10, check=True).stdout.decode().strip()
 
     def commit(self, repo):
         self.git(repo, 'add', '-A')
         self.git(repo, 'commit', '-qm', 'synthetic input')
         return self.git(repo, 'rev-parse', 'HEAD')
 
-    def invoke(self, *args, code=1):
+    def invoke(self, *args, code=1, cwd=None):
         p = subprocess.run([sys.executable, '-B', '-E', '-S', self.script, 'plan-consumer',
-                            '--consumer', self.consumer, *args], cwd=self.root, env=self.env,
+                            '--consumer', self.consumer, *args], cwd=cwd or self.root, env=self.env,
                            capture_output=True, timeout=15)
         self.assertEqual(p.returncode, code, p.stderr[:200])
         for private in [SERVICE, self.root.name, 'PRIVATE', 'Traceback', '\x1b', '::error']:
@@ -72,6 +73,13 @@ class Planner(unittest.TestCase):
 
     def plan(self, *, code=1):
         return json.loads(self.invoke('--json', code=code).stdout)
+
+    def test_fixture_git_disables_background_maintenance(self):
+        for repo in (self.engine, self.consumer):
+            self.assertEqual(self.git(repo, 'config', '--type=bool', '--default=true',
+                                      '--get', 'maintenance.auto'), 'false')
+            self.assertEqual(self.git(repo, 'config', '--local', '--type=bool', '--default=true',
+                                      '--get', 'maintenance.auto'), 'true')
 
     def test_java_three_commits_and_workflow_review(self):
         plan = self.plan()
@@ -229,3 +237,262 @@ class Planner(unittest.TestCase):
             finally:
                 entry.unlink()
                 external.rename(entry)
+
+    def test_real_git_commit_and_rollback_on_disposable_copies_for_both_profiles(self):
+        for profile in ('java','node'):
+            with self.subTest(profile=profile):
+                self.config['schema'] = profile+'-http-consumer/v1'
+                self.write_config()
+                if profile == 'node':
+                    (self.consumer/POM).unlink()
+                    for name in ('package.json','package-lock.json'):
+                        (self.consumer/'service'/name).write_text('{"name":"consumer"}\n')
+                    (self.engine/'templates/node-http'/DOCKER).write_text('node target\n')
+                    self.target = self.commit(self.engine)
+                for name in (CI,'service/quality-gate.json','service/src/local','service/test/local'):
+                    file = self.consumer/name
+                    file.parent.mkdir(parents=True, exist_ok=True)
+                    file.write_text('PRIVATE\n')
+                self.commit(self.consumer)
+                initial = self.git(self.consumer, 'rev-parse', 'HEAD^{tree}')
+                original = self.consumer
+                self.consumer = self.root/(profile+' scratch')
+                shutil.copytree(original, self.consumer)
+                patch = self.invoke('--diff').stdout
+                self.git(self.consumer, 'apply', '--check', '-', data=patch)
+                self.git(self.consumer, 'apply', '-', data=patch)
+                names = {PIN, DOCKER} | ({POM} if profile == 'java' else set())
+                self.assertEqual(set(self.git(self.consumer, 'diff', '--name-only').splitlines()), names)
+                for name in names-{PIN}:
+                    template = self.engine/'templates'/(profile+'-http')/name
+                    self.assertEqual((self.consumer/name).read_bytes(), template.read_bytes())
+                self.commit(self.consumer)
+                self.assertEqual(self.plan(code=0)['status'], 'current')
+                self.assertEqual(self.invoke('--diff', code=0).stdout, b'')
+                self.git(self.consumer, 'revert', '--no-edit', 'HEAD')
+                self.assertEqual(self.git(self.consumer, 'rev-parse', 'HEAD^{tree}'), initial)
+                self.consumer = original
+                self.assertEqual(self.git(original, 'status', '--porcelain'), '')
+
+    def test_canonical_origins_required_and_duplicate_urls_refused(self):
+        self.git(self.engine, 'remote', 'set-url', 'origin', ENGINE+'.git')
+        report = self.plan(code=2)
+        self.assertIn('without a .git suffix', report['next'])
+        self.assertEqual(self.git(self.engine, 'remote', 'get-url', 'origin'), ENGINE+'.git')
+        self.git(self.engine, 'remote', 'set-url', 'origin', ENGINE)
+        self.git(self.consumer, 'remote', 'add', 'origin', 'https://example.invalid/PRIVATE')
+        self.assertEqual(self.plan(code=2)['reason'], 'consumer-origin')
+        self.git(self.consumer, 'config', '--add', 'remote.origin.url', SERVICE)
+        self.assertEqual(self.plan(code=2)['reason'], 'ambiguous-origin')
+
+    def test_unrelated_newer_shallow_and_non_commit_pins(self):
+        self.git(self.engine, 'tag', '-a', 'review', '-m', 'test tag', self.base)
+        tag = self.git(self.engine, 'rev-parse', 'review')
+        blob = self.git(self.engine, 'rev-parse', 'HEAD:templates/java-http/'+POM)
+        unrelated = self.git(self.engine, 'commit-tree', 'HEAD^{tree}', '-m', 'other root')
+        newer = self.git(self.engine, 'commit-tree', 'HEAD^{tree}', '-p', self.target, '-m', 'future')
+        for pin in (tag, blob, unrelated, newer):
+            self.config['engine']['commit'] = pin
+            self.write_config()
+            self.commit(self.consumer)
+            self.assertEqual(self.plan(code=2)['status'], 'incomplete')
+        self.config['engine']['commit'] = self.base
+        self.write_config()
+        self.commit(self.consumer)
+        (self.engine/'.git/shallow').write_text(self.target+'\n')
+        self.assertEqual(self.plan(code=2)['reason'], 'base-history')
+
+    def test_duplicate_keys_and_invalid_values(self):
+        raw = json.dumps(self.config)
+        for bad in [raw.replace('"commit":', '"\\u0063ommit":null,"commit":'), raw+'{}',
+                    raw.replace('"service": "service"', '"service": "../service"'),
+                    raw.replace(self.config['schema'],'node-http-consumer/v2'),
+                    raw.replace('"'+self.base+'"','[]'), raw.replace(ENGINE, ENGINE+'.git'),
+                    raw.replace(SERVICE, 'https://PRIVATE@host/secret'), '['*1500, 'x'*65537]:
+            (self.consumer/PIN).write_text(bad)
+            self.commit(self.consumer)
+            self.assertFalse(self.plan(code=2)['patchAvailable'])
+
+    def test_symlinks_nonregular_and_unreadable_inputs(self):
+        entry = self.consumer/POM
+        entry.unlink()
+        os.mkfifo(entry)
+        self.assertEqual(self.plan(code=2)['reason'], 'unsafe-file')
+        entry.unlink()
+        entry.symlink_to(self.starter/POM)
+        self.assertEqual(self.plan(code=2)['reason'], 'unsafe-file')
+        self.commit(self.consumer)
+        self.assertEqual(self.plan(code=2)['reason'], 'unsafe-file')
+        entry.unlink()
+        entry.write_text('before\n')
+        self.commit(self.consumer)
+        if os.geteuid() != 0:
+            entry.chmod(0)
+            self.assertEqual(self.plan(code=2)['reason'], 'unsafe-file')
+            entry.chmod(0o644)
+        folder = self.consumer/'service'
+        folder.rename(self.root/'outside')
+        folder.symlink_to(self.root/'outside')
+        self.assertEqual(self.plan(code=2)['reason'], 'unsafe-file')
+
+    def test_wrong_roots_and_submodule_entries(self):
+        original = self.consumer
+        nested = self.engine/'nested'
+        shutil.copytree(original, nested)
+        alias = self.root/'alias'
+        alias.symlink_to(original)
+        for self.consumer in (self.engine, nested, alias, original/'service', self.root):
+            self.assertEqual(self.invoke('--diff', code=2).stdout, b'')
+        self.consumer = original
+        self.git(original, 'update-index', '--add', '--cacheinfo', '160000,'+self.start+','+POM)
+        self.git(original, 'commit', '-qm', 'nonregular')
+        self.assertEqual(self.plan(code=2)['reason'], 'unsafe-file')
+
+    def test_no_checkout_filters_hooks_consumer_imports_or_writes(self):
+        # Even a caller standing in a consumer with injected Git variables
+        # and a custom attribute driver gets the actual committed objects.
+        c = self.consumer
+        marker = self.root/'unexpected'
+        probe = self.root/'probe'
+        probe.write_text('#!/bin/sh\n: > "$MARKER"\nexit 1\n')
+        probe.chmod(0o755)
+        (c/'.gitattributes').write_text('* filter=fixture diff=fixture\n')
+        (c/'sitecustomize.py').write_text('raise RuntimeError("PRIVATE")\n')
+        for key in ('filter.fixture.clean', 'filter.fixture.smudge', 'diff.fixture.textconv',
+                    'core.fsmonitor', 'diff.external'):
+            self.git(c, 'config', key, str(probe))
+        shutil.copyfile(probe, c/'.git/hooks/post-index-change')
+        (c/'.git/hooks/post-index-change').chmod(0o755)
+        self.env.update(GIT_DIR=str(self.engine/'.git'), GIT_INDEX_FILE=str(self.root/'absent'),
+                        MARKER=str(marker), PYTHONPATH=str(c), GIT_WORK_TREE=str(self.engine))
+        def snapshot():
+            return {p:(p.stat().st_mtime_ns,p.read_bytes()) for p in self.root.rglob('*') if p.is_file()}
+        before = snapshot()
+        self.assertEqual(self.plan()['status'], 'plan')
+        self.env['PATH'] = str(self.root/'no-service-tools')
+        self.assertTrue(self.invoke('--diff', cwd=c).stdout)
+        self.assertEqual(before, snapshot())
+        self.assertFalse(marker.exists())
+
+    def test_replacements_cannot_mask_an_actual_conflict(self):
+        (self.consumer/POM).write_text('PRIVATE\n')
+        custom = self.commit(self.consumer)
+        self.git(self.consumer, 'replace', custom, self.start)
+        self.assertEqual(self.plan()['files'][POM], 'conflict')
+        self.assertEqual(self.invoke('--diff').stdout,b'')
+        self.git(self.engine, 'config', 'remote.origin.promisor', 'true')
+        self.assertEqual(self.plan(code=2)['reason'], 'repository-config')
+
+    def test_interruption_timeout_and_moved_head_stop_before_any_diff(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            import consumer_upgrade as planner
+        finally:
+            sys.path.pop(0)
+        args = ['--consumer', str(self.consumer), '--diff']
+        with patch.object(planner.Repository, 'files', side_effect=KeyboardInterrupt), \
+                contextlib.redirect_stdout(io.TextIOWrapper(io.BytesIO())) as output, \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(planner.command(self.engine, args), 2)
+            self.assertEqual(output.buffer.getvalue(), b'')
+            self.assertIn('interrupted', err.getvalue())
+        repo = planner.Repository(self.consumer)
+        repo.deadline = 0
+        with self.assertRaises(planner.Invalid) as stopped:
+            repo.git('rev-parse', 'HEAD')
+        self.assertEqual(stopped.exception.reason, 'time-limit')
+        repo = planner.Repository(self.consumer)
+        files = repo.files(repo.head, [PIN])
+        (self.consumer/'README').write_text('new commit\n')
+        self.commit(self.consumer)
+        with self.assertRaises(planner.Invalid) as moved:
+            repo.verify(files, [PIN])
+        self.assertEqual(moved.exception.reason, 'changed-input')
+
+    def test_size_errors_identify_the_file_and_bound_the_combined_patch(self):
+        (self.starter/DOCKER).write_bytes(b'x'*65537)
+        self.commit(self.engine)
+        self.assertEqual(self.plan(code=2)['files'].get(DOCKER), 'size-limit')
+        for name in (DOCKER, POM):
+            (self.starter/name).write_text(('x'*100+'\n')*400)
+        self.commit(self.engine)
+        self.assertEqual(self.invoke('--diff').stdout, b'')
+        self.assertEqual(self.plan()['blocked'], {POM:'manual-diff'})
+
+    def test_bookworm_option_selection_is_offline_and_never_retries(self):
+        from unittest.mock import patch
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            import consumer_upgrade as planner
+        finally:
+            sys.path.pop(0)
+        # A command double handles *every* invocation. Even the simulated
+        # modern flag never reaches an older installed Git.
+        launch = subprocess.Popen
+        for minor in (39, 45):
+            calls = []
+
+            def fake_git(cmd, **kwargs):
+                calls.append(cmd)
+                self.assertEqual(kwargs['env']['GIT_ALLOW_PROTOCOL'], '')
+                if minor == 39 and '--no-lazy-fetch' in cmd:
+                    return launch(['/usr/bin/false'], **kwargs)  # unknown option
+                if '--version' in cmd:
+                    answer = f'git version 2.{minor}.5\n'
+                elif 'config' in cmd:
+                    answer = ''
+                elif 'rev-parse' in cmd:
+                    answer = self.start+'\n'
+                elif 'cat-file' in cmd:
+                    return launch(['/usr/bin/false'], **kwargs)  # ordinary read error
+                else:
+                    self.fail('unexpected Git command')
+                return launch(['/usr/bin/printf', '%s', answer], **kwargs)
+
+            with patch.object(subprocess, 'Popen', side_effect=fake_git):
+                with self.assertRaises(planner.Invalid) as failed:
+                    planner.Repository(self.consumer)
+            self.assertEqual(failed.exception.reason, 'git-input')
+            self.assertEqual(len(calls), 4)  # no retry with weaker options
+            for cmd, expected in zip(calls, ['--version','config','rev-parse','cat-file']):
+                self.assertIn(expected, cmd)
+                self.assertEqual('--no-lazy-fetch' in cmd, minor >= 45 and expected in ('rev-parse','cat-file'))
+
+    def test_installed_git_capture_stays_offline(self):
+        from unittest.mock import patch
+        sys.path.insert(0, str(SCRIPTS))
+        try:
+            import consumer_upgrade as planner
+        finally:
+            sys.path.pop(0)
+        report = {}
+        with patch.object(subprocess, 'Popen', wraps=subprocess.Popen) as executed:
+            planner.capture(self.engine, self.consumer, self.target, report)
+        self.assertEqual(report['status'], 'plan')
+        self.assertTrue(executed.called)
+        for call in executed.call_args_list:
+            self.assertEqual(call.args[0][0], 'git')
+            self.assertEqual(call.kwargs['env']['GIT_ALLOW_PROTOCOL'], '')
+            self.assertEqual(call.kwargs['env']['GIT_NO_LAZY_FETCH'], '1')
+
+    def test_refuse_split_index_before_git_can_freshen_it(self):
+        self.git(self.consumer, 'update-index', '--split-index')
+        parts = list((self.consumer/'.git').glob('sharedindex.*'))
+        self.assertTrue(parts)
+        for p in parts:
+            os.utime(p, (1000000000,1000000000))
+        before = [p.stat().st_mtime_ns for p in parts]
+        self.assertEqual(self.plan(code=2)['reason'], 'split-index')
+        self.assertEqual([p.stat().st_mtime_ns for p in parts], before)
+
+    def test_reject_partial_clone_metadata_without_opening_objects(self):
+        marker = self.engine/'.git/objects/pack/fixture.promisor'
+        marker.parent.mkdir(exist_ok=True)
+        marker.touch()
+        self.assertEqual(self.plan(code=2)['reason'], 'partial-clone')
+        marker.unlink()
+        self.git(self.engine, 'config', 'remote.origin.partialclonefilter', 'blob:none')
+        self.assertEqual(self.plan(code=2)['reason'], 'repository-config')
