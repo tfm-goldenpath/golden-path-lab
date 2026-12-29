@@ -1,6 +1,6 @@
 # Cloud execution and bounded release plan
 
-[Español](../../ES/maintainers/cloud-execution-plan.md) · [Current decisions](../../../implementation/TODO.md#current-decisions-and-actions) · [Repository map](repository-map.md) · [D5 review](#d5-review)
+[Español](../../ES/maintainers/cloud-execution-plan.md) · [Current decisions](../../../implementation/TODO.md#current-decisions-and-actions) · [Repository map](repository-map.md) · [Product decisions](#owner-decisions) · [D5 execution](#d5-review)
 
 M1 merged through PRs #84–86 at `1c76f81`. The owner authorized M2 to begin. On 9 December 2026, M2.1 found that Kyverno 1.20.0 cannot select the original signed statement fixed by trusted preparation. Gate A closed this statement-byte route. [M2.1 decision and gate matrix](kyverno-cel-migration.md#m2-1) · [Retention modes and cleanup](../legitimate-delivery.md#evidence-and-retirement). The owner subsequently authorized an isolated [envelope implementation and maintained-Kubernetes trial](immutable-envelope-authorization.md#local-envelope). The default backend and adoption are separately gated.
 
@@ -19,11 +19,14 @@ Merged M1 changes in dependency order · [M1.1 #84](https://github.com/tfm-golde
 <a id="m27"></a>
 ## M2.7 · Product proposal · 16 December 2026
 
-[Stack #110](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/110) merged #108 and #109 at `9fbeca3`. It matches tree `dc41b72c3a937e11328a1bf4767522c75364986c` of `2494471`. [Post-merge CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49832957659) passed on attempt 1 with zero artifacts. Review the [proposed security baseline](../../../implementation/docs/EN/delivery-contracts.md#product-baseline). Historical M2.6 findings retain their original scope.
+[Stack #110](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/110) merged #108 and #109 at `9fbeca3`. It matches tree `dc41b72c3a937e11328a1bf4767522c75364986c` of `2494471`. [Post-merge CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/49832957659) passed on attempt 1 with zero artifacts. Review the [original security baseline](../../../implementation/docs/EN/delivery-contracts.md#product-baseline). Historical M2.6 findings retain their original scope.
 
-### Which release path should we fund?
+<a id="which-release-path-should-we-fund"></a>
+### Release path
 
-**Recommend option 2 subject to [D1–D5](#owner-decisions), with option 4 while support is missing.** Keep Linux AMD64 quotes-node, independent Node and bounded Java, seven checks, four proofs, verifiable delivery, supported admission, runtime restrictions, safe cleanup and explicit evidence finalization. [Context-bound reuse](attestation-selection-contract.md#redeployment) could avoid operating a single-use ledger. It cannot solve exact selection. M2.6 assessed that advanced guarantee under a separate contract.
+**[R=B](#owner-decisions) selects paths 2 + 4.** Design for controlled reuse by context while waiting for maintained official support for exact selection. Keep the seven checks, four proofs, verifiable delivery, runtime restrictions, safe cleanup and explicit evidence finalization. Reuse does not resolve selection. Private evaluation, single installation and a custom controller are outside this path.
+
+The alternatives and estimates below reflect 16 December. The **6–10 PRs** were conditional on suitable support and resources, with no guaranteed date.
 
 | Path | Benefit and cost | Remaining work after M2.7 (planning estimates) |
 | --- | --- | --- |
@@ -36,12 +39,12 @@ Estimates exclude waiting and independent maintenance. No reliable schedule befo
 
 ### Exit conditions in order
 
-1. **Close M2.7** after consolidated owner review of GP01–35, 28 cases plus three subcases, D1–D5, scope, selector regressions, restored green CI on the exact stack including all four E jobs on the top layer, and cleanup. Record deferred or rejected choices. Integration grants no implementation authority.
-2. Prioritize the [M2.7.1 maintenance stack](#m271) before governance and upstream revalidation.
+1. The owner accepted M2.7 within its [recorded limits](#m271). The later [product vote](#owner-decisions) leaves the experimental results intact.
+2. M2.7.1 and the D5 review have merged. Prepare governance next under a separate assignment. A maintained alternative verifier would require a separate study.
 3. **Reopen M2.8** on `spike/supported-admission-revalidation` only with a published, maintained solution, a compatible patched Kubernetes combination and a credible way to enforce the approved selection contract. Reproduce the counterexample on the released API and review embedded libraries and privileges.
-4. **Select a candidate** only after the owner fixes identity, reuse and scope and the official verifier authenticates the selected bytes under conflicting, missing and reordered inputs. **Start implementation** only with an approved isolated plan, recovery target, budget and acceptance matrix.
+4. **Select a candidate** only when the official verifier enforces the approved identity, reuse and scope rules and authenticates the selected bytes under conflicting, missing and reordered inputs. **Start implementation** only with an approved isolated plan, recovery target, budget and acceptance matrix.
 5. **Close technical M2** after independent enforcement for all scoped profiles, real CREATE/UPDATE, runtime negatives, authorized reconciliation, fresh and stale inputs, error attribution, effective RBAC, cache, outage recovery, interruption, cleanup and protected reversal. Require supported maintenance and owner review. Keep legacy enforcement until replacement and rollback are proven. Freeze writes if no safe target exists.
-6. **Authorize M3** separately after M2, owner disposition of D1–D5, one identified candidate, an approved custody and recovery design and separate authority to finalize evidence. **Prepare GP-RC1** only after the full candidate matrix, independent restoration and tamper checks, explicit finalization and review of limitations. **Publish** only after owner acceptance, licensing, private reporting, authorized distribution and verified destination bytes.
+6. **Authorize M3** separately after technical M2 closure, one identified candidate, an approved custody and recovery design and separate authority to finalize evidence. **Prepare GP-RC1** only after the full candidate matrix, independent restoration and tamper checks, explicit finalization and review of limitations. **Publish** only after owner acceptance, licensing, private reporting, authorized distribution and verified destination bytes.
 
 <a id="independent-maintenance"></a>
 ### Independent work while admission is blocked
@@ -55,7 +58,7 @@ These branches can proceed independently of M2.8 after assignment. These proposa
 
 This milestone precedes governance and conditional M2.8 revalidation. A base digest fixes the image contents. Later installs still depend on the package repository. On 17 December 2026 at 16:37 UTC, [the #112 producer](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50091579865/job/154478641475) stopped before producing a digest. Alpine 3.23 offered [BusyBox r34](https://github.com/alpinelinux/aports/commit/f6af83adcb64af9bf1f0cdb7f6955f17775e38d1) while both Node recipes pinned `busybox`, `busybox-binsh` and `ssl_client` to r33. APK exited 4. Earlier builds of the same recipes had passed.
 
-The [owner accepted M2.7](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710). Stack #115 merged at `f22a64d`, matching the reviewed #114 tree. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) passed. D1–D5 remain proposals. The fixed matrix stays PARTIAL and F13 pre-issuance admission stays NOT_EXECUTED.
+The [owner accepted M2.7](https://github.com/tfm-goldenpath/golden-path-lab/pull/114#issuecomment-7841850710). Stack #115 merged at `f22a64d`, matching the reviewed #114 tree. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/50305674714) passed. At that point D1–D5 were proposals. The fixed matrix stays PARTIAL and F13 pre-issuance admission stays NOT_EXECUTED.
 
 **Read-only checks from the engine root.** Use Python 3.11+ and set `CONSUMER` to the absolute path of an independent checkout without symlinks for the optional second command.
 
@@ -118,7 +121,8 @@ Check the selected jobs and the tested merge SHA. An unresolved source stops the
 Replay the r33 conflict with fixtures. Distinguish missing pins from inaccessible repositories, invalid signatures or indexes, dependency conflicts, wrong architecture and transient network errors. Unknown sources leave verification incomplete. Evaluate immutable package repositories or maintained bases for recurring losses.
 
 <a id="update-pilot"></a>
-#### Owner decision on a future pilot
+<a id="owner-decision-on-a-future-pilot"></a>
+#### Hypothetical pilot outside O1
 
 **Stay in simulation.** Only a separate, explicit owner decision covering every item below could authorize a bounded pilot. Merging this [design](dependabot-tooling.md#package-governance) grants no write access.
 
@@ -153,18 +157,18 @@ The [first scheduled scan after #151](https://github.com/tfm-goldenpath/golden-p
 
 [Stack #159](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/159) integrated the [Trivy CLI 0.76.2 assessment](security-toolchain-refresh-validation.md#trivy-patch) at `f92991ca066a`, tree `24386ccc39d2` matching #158. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/51963071693) passed on attempt 1. Adoption remains INCONCLUSIVE. Keep 0.76.1.
 
-[Stack #163](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/163) merged #160–162 as `55468260e501`, `5c674d6577b1` and `e1b8733428db`. Tree `126c1ac3ed74` matches #162. The [first job](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518/job/160817693382) passed the shared checks, then stopped at Maven HTTP 429 before Surefire. The [second job](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518/job/160820732092) passed on the same SHA. [D3](../legitimate-delivery.md#synthetic-custody) exercised level 2 recovery, tampering and expiry on two synthetic pairs in memory. D3 remains proposed. Real custody and finalization require separate approval.
+[Stack #163](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/163) merged #160–162 as `55468260e501`, `5c674d6577b1` and `e1b8733428db`. Tree `126c1ac3ed74` matches #162. The [first job](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518/job/160817693382) passed the shared checks, then stopped at Maven HTTP 429 before Surefire. The [second job](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52012427518/job/160820732092) passed on the same SHA. [D3](../legitimate-delivery.md#synthetic-custody) exercised level 2 recovery, tampering and expiry on two synthetic pairs in memory. At that time D3 was a proposal. Real custody and finalization require separate approval.
 
 | Branch and deliverable | Inputs and acceptance | Owner decision |
 | --- | --- | --- |
-| `chore/security-and-distribution-governance` · [D5 review](#d5-review) | Review rights, reporting and support options together. Private channel test NOT_EXECUTED. | Decisions and any implementation require separate authorization. |
 | [Stack #175](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/175) · [GP28 exercise](attestation-selection-contract.md#gp28) | Integrated at `29c1391ce9f7` with the #174 tree `0503ea9477bb`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52185570644/job/161372931099) passed 22/22 steps on attempt 1 with zero artifacts. | Production monitoring remains POST_RC1. |
 | [Stack #179](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/179) · [GP26, GP27 and GP33 exercise](attestation-selection-contract.md#redeployment-exercise) | Integrated at `c0a91ed509b6`, tree `ffec1e33bd1f` matching #178. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52254992251/job/161594870069) passed 22/22 steps on attempt 1 with zero artifacts. | Use the [local comparison](attestation-selection-contract.md#redeployment-view) of 31 synthetic operations to review scope and conflicts (D1), both ages and advisories (D2), trust and availability (D4). |
 | [Stack #183](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/183) · [synthetic explorer](attestation-selection-contract.md#redeployment-view) | Integrated at `8795afc6aee6`, tree `b29e28d617f6` matching #182. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52272169855/job/161651604891) passed 22/22 steps on attempt 1 with zero artifacts. | Keep simulations separate from recorded observations. |
 | [Stack #187](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/187) · [single-job reader](immutable-envelope-authorization.md#admission-observations) | Integrated at `884c2926bc07`, tree `25c44727cef8` matching #186. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52388290694/job/162046045443) passed 22/22 steps on attempt 1 with zero artifacts. | Keep unsent requests separate from observed denials. |
 | [Stack #191](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/191) · [Node](../consumer-quickstart.md#plan-consumer) and [Java](../java-consumer-quickstart.md) upgrade planning | #188–190 integrated at `151b9082a3ae` with the #190 tree `a995194371b3`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52501784494/job/162425257877) passed 22/22 steps on attempt 1 with zero artifacts. | Review changes and conflicts manually. No automatic application or reuse grant. |
+| [Stack #195](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/195) · [D5 review](#d5-review) | #192–194 integrated at `845f31b4d83b` with the #194 tree `64bd55960a2c`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52569206689/job/162656523691) passed 22/22 steps on attempt 1 with zero artifacts. | Rights and support unverified. Private channel test NOT_EXECUTED. |
 
-The following M2.6 recommendations and estimates are dated context.
+The M2.6, M2.5 and earlier recommendations and estimates below are historical. See the [subsequent vote](#owner-decisions) for current criteria.
 
 <a id="m26"></a>
 ## M2.6 · Independent authorization feasibility · 16 December 2026
@@ -249,7 +253,7 @@ source/release observations, not local validation. See the [current support revi
 ## Proposed version to close: GP-RC1
 
 `GP-RC1` is a planning identifier, not a published tag or a production-support
-promise. Recommend one reusable **Linux AMD64 local-delivery candidate**, covering
+promise. D2a targets one reusable **Linux AMD64 local-delivery candidate**, covering
 the fixed quotes-node path, independent Node and the existing bounded Java profile,
 their opt-in quality commands/CI behavior, development retention and explicit
 authorization on an officially supported admission path. Existing quality remains
@@ -274,8 +278,8 @@ The candidate is complete only when:
    destination bytes. A prepared package or draft release is not published custody.
 
 Local trust does not establish GitHub OIDC. M2's hosted checks are required for any
-hosted behavior included in the decision; recommendation is to keep a local product
-claim and treat hosted laboratory regression as a separate, exact-SHA validation
+hosted behavior included in the decision. D2a limits the product claim to local delivery.
+Treat hosted laboratory regression as a separate, exact-SHA validation
 on an explicitly authorized runner. A missing required hosted check remains a block,
 not an implied waiver. No general hosted-consumer support is added by this plan.
 
@@ -324,42 +328,57 @@ changes or unrelated publications without explicit authority. Do not reopen old
 human acceptance to claim approval of new changes.
 
 <a id="owner-decisions"></a>
-### Pending owner decisions
+<a id="pending-owner-decisions"></a>
+### Product decisions
 
-**PROPOSED · PENDING_OWNER_APPROVAL · 17 December 2026.** D1–D5 are a joint proposal. The numeric limits below are project choices for validation. No product enforcement, service commitment, license or repository setting changes here.
+**APPROVED · 29 December 2026.** The repository owner explicitly approved all 15 choices below in the summary vote, including the direction and product criteria proposed on 17 December. This records the owner's decision independently of #195 and automated review. Implementation, validation and operational permissions remain separate. This record confers no human acceptance of implementation or documentation.
 
-| Decision and owner | Preferred direction | Cost and residual risk | Approval and dependency |
-| --- | --- | --- | --- |
-| D1 · Security | Direct independent verification at admission and [context-bound authorization](attestation-selection-contract.md#redeployment). Permit intentional redeployments only under an explicitly reusable, current grant. | Medium. Repetition can disrupt workloads. Limit rights and replicas, audit each attempt. Defer single-installation until a business need and supported coordination justify its high cost. | Approve identity, conflicts, reuse and revocation. Prove these before closing M2. |
-| D2 · Product | Keep the three local Linux AMD64 profiles, restricted workload, safe retirement and optional Node/Java quality outside signed results. | Medium. Reassessment depends on fresh inputs. A private trial still carries unsupported admission risk. | Approve the scope and freshness rules below before GP-RC1 acceptance tests. |
-| D3 · Custodian and owner | Retire development data. Authorize one explicit finalization per identified candidate, deduplicated by content hash. Target recovery level 2 below. | Medium. External dependencies may disappear. Audit alone costs less but cannot guarantee restoration. | Approve custodian, storage, term, recovery test and budget before M3. |
-| D4 · Platform and security | No replacement yet. Require a maintained verifier and policy on a supported, patched Kubernetes combination. Enforce D1, current trust and revocation, approved workloads, minimum effective RBAC, bounded caches and fail-closed dependencies. | Waiting delays delivery. Parallel validation and protected rollback cost more but avoid an enforcement gap. Keep E isolated. | Approve versions and availability targets. Prove CREATE/UPDATE on all three profiles and rehearse [cutover and reversal](immutable-envelope-authorization.md#supported-strategy) before legacy retirement. Blocks M2. |
-| D5 · Repository owner | Consider Apache-2.0 after ownership and third-party rights review. Propose root `SECURITY.md`, GitHub Private Vulnerability Reporting and coordinated disclosure. | Ongoing triage and patches. Restricted review leaves reuse rights and intake unresolved. | Approve terms, supported versions, named security and maintenance contacts, triage, fix and communication duties and a five-business-day acknowledgement target. Verify private intake before distribution. |
+| Vote | Approved criterion and rationale | Remaining limit or action |
+| --- | --- | --- |
+| `R=B` | Follow [paths 2 + 4](#m27). Context-bound reuse avoids a new coordination service. | Wait for maintained official admission. No deadline or private evaluation. |
+| `D1a=A` | Select four independent SHA-256 identities per digest to prevent substitution of authenticated statements. | Security must prove exact original bytes at admission, including conflicts. |
+| `D1b=B` | Allow [contextual redeployment](attestation-selection-contract.md#redeployment) only under an explicitly reusable, current, unrevoked grant. | Limit and audit repeats. Prove revalidation on every request. Defer single installation. |
+| `D2a=A` | Bound GP-RC1 to local Linux AMD64 for fixed quotes-node, independent Node and bounded Java. | Product must validate all three. Exclude hosted OIDC, production, ARM64 and general Java. |
+| `D2b=A` | Cap both database and digest scan age at 24 h each to limit stale decisions. | Prove both clocks and early reassessment. Keep HIGH and CRITICAL blocking. |
+| `D3a=B` | Level 2 restores and independently verifies an authorized candidate without promising full reconstruction. | Demonstrate real recovery. Keep development ephemeral with no archival or transfer. |
+| `D3b=A` | Target 12 months of private, protected, versioned custody with content deduplication for explicitly finalized candidates only. | Owner must resolve obligations, custodian, location, budget and restore drill. Retention unchanged. |
+| `D4=A` | Wait for an official supported solution enforcing D1. Isolate legacy and experimental paths. | Platform and security must prove enforcement and [rollback](immutable-envelope-authorization.md#supported-strategy). No version adopted. |
+| `D5a=A` | Choose Apache-2.0 for cleared future product material for its express patent terms. | Verify [rights and notices](#d5-rights) per file. Owner authorization outstanding. No root license granted. |
+| `D5b=A` | Choose GitHub Private Vulnerability Reporting and `SECURITY.md` for coordinated disclosure. Target acknowledgement in five business days. | [Intake](#d5-reporting) disabled. Keep details private. No fix deadline, assigned staff, supported versions or SLA. |
+| `O1=A` | Limit Linux packages to detection and simulation to keep publication under human control. | No automatic writing pilot. Dependabot is separate. |
+| `O2=A` | Keep Node and Java quality optional per service to allow different project scopes. | Teams set exclusions and thresholds. Outside required signed results. |
+| `O3=A` | Preserve historical evidence within its verified scope to avoid retrospective acceptance. | P00 custody and detailed review and P01 human acceptance remain open. No general audit. |
+| `O4=A` | Use the [F13/L01 reader](immutable-envelope-authorization.md#admission-observations) only for diagnostics. An unsent request proves no denial. | Fixed matrix PARTIAL. F13 pre-issuance admission NOT_EXECUTED. |
+| `O5=A` | Prioritize [governance preparation](#d5-review) to surface distribution blockers early. | Separately scope a verifiable file and notice inventory with owners and unresolved conditions. No build or grant. |
 
-**D1 · Exact selection.** For each image digest, independently select the SHA-256 of the original authenticated statement bytes for sign/v1, CycloneDX SBOM, SLSA provenance and verification results. Bind each to its original signed representation, signature, bundle and approved context. Preserve `golden-path-v1`, its seven checks and past observations. Version the future selection and authorization contract and receipt separately. Reject JSON reserialization, envelope-hash substitution without an approved contract change, cross-type substitution, registry order, newest or arbitrary matches and unrelated PASS results. A selected FAIL stands. Changed selection needs fresh approval. The M2.6 single-installation configurations remain NO_GO and stronger coordination INCONCLUSIVE. A custom controller needs a separate mandate for ownership, maintenance, security review and operating cost.
+**D1 · Exact selection.** For each image digest, independently select the SHA-256 of the original authenticated statement bytes for sign/v1, CycloneDX SBOM, SLSA provenance and verification results. Bind each to its original signed representation, signature, bundle and approved context. Preserve `golden-path-v1`, its seven checks and past observations. Version the future selection and authorization contract and receipt separately. Reject JSON reserialization, envelope-hash substitution, cross-type substitution, registry order, newest or arbitrary matches and unrelated PASS results. A selected FAIL stands. Reject proven absence or mismatch. Unavailable inputs or conflicting trusted bindings block as errors. A different statement cannot override the selected verdict. Changed selection needs fresh approval. The M2.6 single-installation configurations remain NO_GO and stronger coordination INCONCLUSIVE. A custom controller needs a separate mandate for ownership, maintenance, security review and operating cost.
 
-**D2 · Before reuse.** At trusted verification time measure database age from its upstream publication/update time and scan age from completion of the digest-specific scan. Propose a maximum of **24 hours each**. Publishing a report later resets neither clock. Unknown age or unavailable trustworthy analysis blocks use. Refresh stale inputs and reassess the exact digest on relevant advisories, policy or security input changes even within the window. Authenticate new results when the decision or its basis changes, then apply D1. Retain the HIGH and CRITICAL block with no automatic exceptions. Defer ARM64 and other architectures, new languages, continuous monitoring, comprehensive independent SBOM comparison ([#81](https://github.com/tfm-goldenpath/golden-path-lab/pull/81)), mandatory authenticated quality, dashboard and AI remediation.
+**D1 · Authorization.** Validate the actor, target, workload, policy, trust and remaining scope independently on each request. A context change requires a new grant. Distinguish the permission from each delivery and its retries. Limit privileges and replicas and audit every attempt.
 
-**D3 · Custody.** Propose the repository owner or designated maintainer, private versioned storage protected against modification and **12 months** subject to organizational requirements and approval. Level 1 audits integrity. Level 2 also restores and independently verifies the finalized candidate. Level 3 reproduces it with all required external inputs retained. Do not promise level 3 from hashes alone.
+**D2 · Before reuse.** At trusted verification time measure database age from its upstream publication/update time and scan age from completion of the digest-specific scan. The product limit is **24 hours each**, inclusive. Enforcement of both limits remains unproven. Publishing a report later resets neither clock. Expired or unknown age or unavailable trustworthy analysis blocks use. Refresh stale inputs and reassess the exact digest on relevant advisories, policy or security input changes even within the window. Authenticate new results when the decision or its basis changes, then apply D1. Retain the HIGH and CRITICAL block with no automatic exceptions. Defer ARM64 and other architectures, new languages, continuous monitoring, comprehensive independent SBOM comparison ([#81](https://github.com/tfm-goldenpath/golden-path-lab/pull/81)), mandatory authenticated quality, dashboard and AI remediation.
+
+**D3 · Custody.** Separate the 12-month recovery target from local eligibility windows such as seven days. The following requirements apply only after separate authorization for a final candidate. Level 1 audits integrity. Level 2 also restores and independently verifies the finalized candidate. Level 3 reproduces it with all required external inputs retained. Do not promise level 3 from hashes alone.
 
 Keep source, engine and configuration identities, policy and contract revisions, image digest and platform, four original authenticated objects, public trust material, toolchain and vulnerability database identities, relevant favorable and unfavorable results, integrity manifest, custody confirmation and recovery instructions and inputs. Count peak, unique and transferred bytes by category. Store required immutable dependencies once across cases. Verify destination bytes, restore in isolation, reject tampering and rehearse expiry with the custodian. Protect live authorization, revocation and security state separately. An archive grants no deployment rights.
+
+**D4 · Adoption blocked.** Require minimum effective RBAC, bounded caches, current trust and revocation, approved workloads and fail-closed dependencies. Agree availability targets and demonstrate [all exit conditions](#m27) on supported versions before replacing enforcement. Technical M2, M3 and GP-RC1 remain blocked.
 
 **D5 · Earlier observation.** On 17 December 2026 the GitHub API reported a public repository, no recognized license and private vulnerability reporting disabled.
 
 <a id="d5-review"></a>
-#### D5 · One owner review before distribution
+<a id="d5--one-owner-review-before-distribution"></a>
+#### D5 · Conditions before distribution
 
-**PROPOSED / PENDING_OWNER_APPROVAL.** D1–D5 await an owner vote.
-Review [rights](#d5-rights), [private reporting](#d5-reporting) and the [current advice for readers](../getting-started.md#sensitive-findings) together. The owner can approve a direction, narrow it or defer it in this plan. Keep identities, reports and recovery details private.
+**[D5a and D5b approved](#owner-decisions) · execution pending.** Verify [rights](#d5-rights), [private reporting](#d5-reporting) and the [current advice for readers](../getting-started.md#sensitive-findings) together. Keep identities, reports and recovery details private.
 
 | Open question | What would have to be verified before acting |
 | --- | --- |
-| What could be shared, with whom and under which terms? | Identify the exact revision, permitted audience and files, including modified starters and examples. Verify authority for each contribution and choose Apache-2.0, MIT or deferral. Resolve third-party terms, attribution, changes and source obligations for the actual contents. Exclude unresolved items or stop if essential. |
+| What could be shared, with whom and under which terms? | Identify the exact revision, permitted audience and files, including modified starters and examples. Verify authority to license each contribution under Apache-2.0. Resolve third-party terms, attribution, changes and source obligations for the actual contents. Exclude unresolved items or stop if essential. |
 | Which versions would receive fixes, and at what cost? | Specify profiles, versions and end of life. Obtain agreement from primary and backup maintainers. Budget recurring time for intake, patching, disclosure and access reviews. Defer commitments if coverage or funding is missing. |
-| Can a report reach the right people privately? | Choose GitHub or an organizational service. Require separate authority to enable and test it. Enabling a public repository's intake can expose the form immediately. Have staffing and rollback ready first. A rehearsal elsewhere cannot validate the real route. Require the private test below and protect any real reports throughout rollback. |
+| Can a report reach the right people privately? | Require separate authority to enable and test GitHub private intake. Enabling a public repository's intake can expose the form immediately. Have staffing and rollback ready first. A rehearsal elsewhere cannot validate the real route. Require the private test below and protect any real reports throughout rollback. |
 | Who can recover or withdraw the distribution? | Agree a custodian, cost ceiling, retention and recovery under D3. Require an independently verified restore and a withdrawal plan. Check the exact file list, notices and privacy again against the candidate. Require separate owner authorization for finalization and for publication to the chosen destination. |
 
-**Lowest-cost next step after a vote.** Check one proposed file list against the existing inventory and component texts without building anything. If deferred, keep the current warnings and record the unresolved question. [P00 custody and detailed review](../../../implementation/TODO.md#p00--laboratory-release-custody-before-product-restructuring) remain open, as does [P01 human acceptance](../../../implementation/TODO.md#p01--product-foundation-choreproduct-foundation). No change to M2.8, M3, hosted trust or GP-RC1.
+**Suggested next assignment under O5.** Check one proposed file list against the existing inventory and component texts without building anything. If deferred, keep the current warnings and record the unresolved question. [P00 custody and detailed review](../../../implementation/TODO.md#p00--laboratory-release-custody-before-product-restructuring) remain open, as does [P01 human acceptance](../../../implementation/TODO.md#p01--product-foundation-choreproduct-foundation). No change to M2.8, M3, hosted trust or GP-RC1.
 
 <a id="d5-rights"></a>
 #### D5 · What would travel with a copy?
@@ -378,18 +397,18 @@ This sample follows tracked files at that revision. The [inventory](../../EN/mai
 | [npm lock](../../../implementation/tooling/package-lock.json), [Java POM](../../../templates/java-http/service/pom.xml) and [JaCoCo 0.8.16](../../../src/java-quality-toolchain.json) | Compare actual transitive and embedded dependencies with upstream texts. Examples include Ajv 8.20.0 (MIT), fast-uri 3.1.9 (BSD-3-Clause) and JaCoCo's EPL-2.0 notice. Resolve JUnit 6.1.3 and plugin dependencies separately. The POM pins only part of the graph. |
 | [Trivy 0.74.0](../../../implementation/tests/fixtures/sbom/trivy-1.7.json) ([source](../../../implementation/tests/fixtures/sbom/README.md)), [frozen demo assets](../../../implementation/demo/pages-source.lock.json) and graphics in the [admission](../../../implementation/tests/integration/admission-observations/index.html) and [redeployment](../../../implementation/tests/integration/redeployment-view/index.html) viewers | Preserve originals separately. Check provenance, consent, marks and privacy for graphics, recordings and records. Exclude anything uncertain. Review generated JARs, images, SBOMs and reports against actual contents and recipients. Remove sensitive data from any permitted copy. |
 
-**Options for cleared material only · PROPOSED.** [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) gives an explicit contributor patent grant limited to necessary claims, which can terminate for specified patent litigation. Redistribution requires the license, marking changes, retaining applicable notices and carrying relevant NOTICE attributions when supplied. [MIT](https://opensource.org/license/mit) is shorter and requires the copyright and permission notice in copies or substantial portions. It has no express patent grant. **Deferral** avoids a premature grant and leaves general reuse unresolved. None clears third-party rights or authorizes a release.
+**Chosen for future cleared material.** [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0) gives an explicit contributor patent grant limited to necessary claims, which can terminate for specified patent litigation. Redistribution requires the license, marking changes, retaining applicable notices and carrying relevant NOTICE attributions when supplied. **Historical alternatives.** [MIT](https://opensource.org/license/mit) is shorter and requires the copyright and permission notice in copies or substantial portions. It has no express patent grant. **Deferral** avoids a premature grant and leaves general reuse unresolved. None clears third-party rights or authorizes a release.
 
 <a id="d5-reporting"></a>
 #### D5 · Private reporting and support
 
 **Observed on 29 December 2026.** GitHub's repository API returned `enabled: false` for private vulnerability reporting. No verified alternative, supported release or SLA is declared. Follow the [safe handling instructions](../getting-started.md#sensitive-findings) even if an intake form appears but is inaccessible or unverified.
 
-**Proposal only · PENDING_OWNER_APPROVAL.** No channel or role has been activated by this review.
+**D5b · Operational authorization required.** No channel or role has been activated by this review.
 
-1. **Choose a route and staff it.** [GitHub Private Vulnerability Reporting](https://github.com/github/docs/blob/main/content/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository.md) keeps triage near the code but depends on account access, permissions and notification settings. An approved organizational service could reach reporters without GitHub access at the cost of operating a separate queue. Before any trial, obtain separate permission, identify the security lead and deputy, restrict recipients and integrations, and agree on confidentiality, retention, escalation and revocation.
-2. **Define coverage and expiry.** GP-RC1 has not shipped. Consider only an explicitly listed version and maintenance period for the three proposed local Linux AMD64 profiles (fixed quotes-node, independent Node, bounded Java). Publish start and end dates, upgrade guidance and any exceptions before promising fixes. Treat unlisted and end-of-life versions as outside patch coverage. Keep the historical lab and legacy Kyverno admission isolated. Hosted trust, production operation and third-party products remain outside this proposal. For supplier issues, verify the supplier's own private process. Share only authorized minimal information and review local impact separately.
-3. **Assign duties.** The lead or deputy would acknowledge receipt within a proposed **five business days** and triage severity, exposure and affected versions. This target covers acknowledgment alone. There is no resolution deadline. A maintainer would prepare a private fix and an independent reviewer would check it. The disclosure lead would agree timing with reporters and affected suppliers before seeking approval for a sanitized advisory. An access administrator would revoke stale or compromised access and review notification recipients. All assignments remain open.
+1. **Staff the selected route.** [GitHub Private Vulnerability Reporting](https://github.com/github/docs/blob/main/content/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/configure-for-a-repository.md) keeps triage near the code but depends on account access, permissions and notification settings. An approved organizational service could reach reporters without GitHub access at the cost of operating a separate queue. Before any trial, obtain separate permission, identify the security lead and deputy, restrict recipients and integrations, and agree on confidentiality, retention, escalation and revocation.
+2. **Define coverage and expiry.** GP-RC1 has not shipped. Consider only an explicitly listed version and maintenance period for the three local Linux AMD64 target profiles (fixed quotes-node, independent Node, bounded Java). Publish start and end dates, upgrade guidance and any exceptions before promising fixes. Treat unlisted and end-of-life versions as outside patch coverage. Keep the historical lab and legacy Kyverno admission isolated. Hosted trust, production operation and third-party products remain outside this proposal. For supplier issues, verify the supplier's own private process. Share only authorized minimal information and review local impact separately.
+3. **Assign duties.** The lead or deputy would acknowledge receipt with a target of **five business days** and triage severity, exposure and affected versions. This target covers acknowledgment alone. There is no resolution deadline. A maintainer would prepare a private fix and an independent reviewer would check it. The disclosure lead would agree timing with reporters and affected suppliers before seeking approval for a sanitized advisory. An access administrator would revoke stale or compromised access and review notification recipients. All assignments remain open.
 4. **Test privately before announcing anything · NOT_EXECUTED.** After authorization, use a harmless synthetic marker and a designated reporter. An independent authorized observer checks receipt by the lead and deputy, restricted access, absence from public views and unintended notifications, and a private reply received by the reporter. Close the test, remove temporary access and data where permitted, and check remaining copies against retention rules. A test cannot establish future availability or erase delivered notifications.
 5. **Stop on any gap.** Suspend intake, withdraw affected instructions and restore prior settings under the approved rollback authority. Contain any exposure, preserve required records privately and retest after repair. Only after a successful trial and separate approval would a root [SECURITY.md](https://github.com/github/docs/blob/main/content/code-security/how-tos/report-and-fix-vulnerabilities/configure-vulnerability-reporting/add-security-policy.md) describe scope, expiry, verified routes and fallback. If no verified route is usable, keep details private.
 
@@ -398,15 +417,15 @@ This sample follows tracked files at that revision. The [inventory](../../EN/mai
 | Item | Classification | Boundary |
 | --- | --- | --- |
 | Existing Node/Java quality measurement | **Already implemented** (#79/#80). | Existing bounded opt-in local/CI scope only; human threshold/scope review remains separate. |
-| Quality in authenticated results | **After this version**, recommended; D2 can change scope. | Seven current signed checks do not include quality. |
+| Quality in authenticated results | **After this version** under O2. | Seven current signed checks do not include quality. |
 | Independent SBOM↔image consistency | **After this version**; draft #81 is prior optional research. | Not a merged gate or general inventory guarantee; review before reuse. |
 | Deployed-image vulnerability reevaluation | **After this version**. | Needs triggers, DB age, running digest and revocation policy; ordinary pre-delivery scanning already exists. |
-| [Contextual redeployment](attestation-selection-contract.md#redeployment) | **D1 and D4 pending.** | Check revocation before each write. REVERIFY under a valid, explicitly reusable grant. Without reuse require REAUTHORIZE. DENY revoked grants and block on unknown state. Continuous monitoring stays deferred. |
+| [Contextual redeployment](attestation-selection-contract.md#redeployment) | **D1 and D4 approved. Enforcement unproven.** | Check revocation before each write. REVERIFY under a valid, explicitly reusable grant. Without reuse require REAUTHORIZE. DENY revoked grants and block on unknown state. Continuous monitoring stays deferred. |
 | Supported admission and explicit selection | **Required to close** GP-RC1. | M2; a successful spike alone is insufficient. |
 | AI diagnosis → draft repair PR | **After this version**. | One future bounded opt-in repair flow; no AI delivery authorization or measured manual task. |
 | Additional Kyverno and Conftest policies | **After this version**. | The owner defines expected workload and exception outcomes. |
 | Manager dashboard | **After this version**. | Existing defense presentation is lab functionality, not a verified product dashboard. |
-| License/security route | **Decision pending**, D5. | Blocks general reuse/public-release claims unless scope is explicitly narrowed. |
+| License/security route | **D5 execution pending**. | Blocks general reuse/public-release claims unless scope is explicitly narrowed. |
 | Context retrieval/Serena/Repomix evaluation | **After this version**, optional. | Existing pilot is INSUFFICIENT_EVIDENCE; no mandatory adoption/benchmark chain. |
 | Full old-dossier custody | **Separate historical decision**. | Preserve outstanding records; not a new requirement to download old runs for M0/M1. |
 
