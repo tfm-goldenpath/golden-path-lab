@@ -78,7 +78,10 @@ def report_coverage(report):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    if sys.argv[1:2] == ['plan-consumer']:
+        from consumer_upgrade import command
+        return command(ROOT, sys.argv[2:])
+    parser = argparse.ArgumentParser(description=__doc__, epilog='Offline comparison: plan-consumer --help')
     parser.add_argument('mode', choices=['inventory', 'verify', 'simulate'])
     parser.add_argument('--family', choices=FAMILIES, default='all')
     parser.add_argument('--consumer', type=Path)
