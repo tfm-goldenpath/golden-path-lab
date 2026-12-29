@@ -1,0 +1,216 @@
+{
+  "format": "distribution-rights/v1",
+  "commit": "69720615ed527444c590f96aaef868a89ed31a76",
+  "tree": "657e6559e073b91f9f13b3f7f22b5cd080bbcbd2",
+  "distribution": "BLOCKED",
+  "audience": "Internal review by maintainers and repository owner only. Future local Linux AMD64 evaluators need separate authorization.",
+  "boundary": "Source proposal only. No right to copy, modify or distribute is inferred. Reopen for any new tree, edit, dependency, generated output, recipient or use.",
+  "matching": "Exact path or directory prefix ending in /. Subtract except within that group. Require one group per pinned path and exact counts. No carry-over to other trees.",
+  "groups": {
+    "engine": {
+      "paths": ["bin/", "src/"],
+      "except": ["src/java-toolchain.json", "src/java-quality-toolchain.json", "src/envelope-authorization.mjs", "src/envelope-controller.py", "src/envelope-policy.mjs", "src/envelope-publication.mjs", "src/envelope-runtime.mjs", "src/bundle-envelope.mjs", "src/github-attestation.mjs"],
+      "scope": "engine", "treatment": "PROPOSE", "count": 40,
+      "role": "engine", "origin": "repository",
+      "action": "Clear each source contribution and possible upstream adaptations, including Cosign and Sigstore examples, with rights reviewers."
+    },
+    "experimental": {
+      "paths": ["src/envelope-authorization.mjs", "src/envelope-controller.py", "src/envelope-policy.mjs", "src/envelope-publication.mjs", "src/envelope-runtime.mjs", "src/bundle-envelope.mjs", "src/github-attestation.mjs"],
+      "scope": "engine", "treatment": "ESCALATE", "count": 7,
+      "role": "security", "origin": "repository",
+      "action": "Captured alongside local code. Review external references and isolate experimental and hosted functions before any offer."
+    },
+    "policies": {
+      "paths": ["implementation/policies/"],
+      "except": ["implementation/policies/kyverno/__pycache__/"],
+      "scope": "engine", "treatment": "PROPOSE", "count": 5,
+      "role": "security", "origin": "repository",
+      "action": "Trace rule and renderer sources and clear examples independently of admission support."
+    },
+    "bytecode": {
+      "paths": ["implementation/policies/kyverno/__pycache__/render.cpython-310.pyc"],
+      "scope": "outside", "treatment": "EXCLUDE", "count": 1,
+      "role": "security", "origin": "derived",
+      "action": "Generated Python cache skipped by both snapshots. Preserve the tracked object without using it as source."
+    },
+    "tool-pins": {
+      "paths": ["implementation/versions.env", "implementation/tools.lock.json", "implementation/tooling/", "src/java-toolchain.json", "src/java-quality-toolchain.json"],
+      "scope": "engine", "treatment": "PROPOSE", "count": 6,
+      "role": "tooling", "origin": "repository",
+      "action": "Review the declarations and locks as files. Check each referenced tool, transitive dependency, image and embedded notice separately before bundling."
+    },
+    "schema-records": {
+      "paths": ["implementation/schemas/cyclonedx-1.7/README.md", "implementation/schemas/cyclonedx-1.7/lock.json"],
+      "scope": "engine", "treatment": "PROPOSE", "count": 2,
+      "role": "security", "origin": "repository",
+      "action": "Clear project metadata and preserve it with the original schemas, license and credit references."
+    },
+    "cyclonedx": {
+      "paths": ["implementation/schemas/cyclonedx-1.7/LICENSE", "implementation/schemas/cyclonedx-1.7/bom-1.7.schema.json", "implementation/schemas/cyclonedx-1.7/cryptography-defs.schema.json", "implementation/schemas/cyclonedx-1.7/jsf-0.82.schema.json"],
+      "scope": "engine", "treatment": "ESCALATE", "count": 4,
+      "role": "rights", "origin": "cyclonedx",
+      "action": "Compare upstream originals and notices with the pinned copy. Preserve the license and embedded model card and JSF credits together. Check changes and applicable NOTICE obligations."
+    },
+    "spdx": {
+      "paths": ["implementation/schemas/cyclonedx-1.7/spdx.schema.json"],
+      "scope": "engine", "treatment": "ESCALATE", "count": 1,
+      "role": "rights", "origin": "cyclonedx",
+      "action": "Trace the SPDX enumeration through 3.27.0 separately and verify provenance, terms and credits. The containing lock does not settle them."
+    },
+    "node": {
+      "paths": ["templates/node-http/"],
+      "scope": "node-init", "treatment": "PROPOSE", "count": 10,
+      "role": "starter", "origin": "repository",
+      "action": "Clear copying and modification of the complete Node starter, tests, CI and examples. Review consumer edits and Actions separately."
+    },
+    "java": {
+      "paths": ["templates/java-http/"],
+      "scope": "java-init", "treatment": "PROPOSE", "count": 9,
+      "role": "starter", "origin": "repository",
+      "action": "Clear copying and modification of the bounded Java starter including POM, CI, tests and resources. Review consumer edits and build dependencies separately."
+    },
+    "fixed": {
+      "paths": ["implementation/services/quotes-node/"],
+      "scope": "fixed", "treatment": "PROPOSE", "count": 11,
+      "role": "service", "origin": "repository",
+      "action": "Trace fixed service code, tests, manifest and build inputs. Review the image contents separately."
+    },
+    "wrapper": {
+      "paths": ["implementation/scripts/deliver.sh"],
+      "scope": "fixed", "treatment": "PROPOSE", "count": 1,
+      "role": "engine", "origin": "repository",
+      "action": "Clear this canonical compatibility wrapper in the fixed snapshot separately from the legacy producer identifier."
+    },
+    "workflow-inputs": {
+      "paths": [".github/workflows/"],
+      "scope": "fixed", "treatment": "ESCALATE", "count": 7,
+      "role": "security", "origin": "repository",
+      "action": "Required fixed snapshot and workflow policy inputs, including lab workflows. Review Actions, permissions and safe packaging without activating workflows."
+    },
+    "guides": {
+      "paths": [
+        "docs/EN/getting-started.md", "docs/ES/getting-started.md", "docs/EN/how-it-works.md", "docs/ES/how-it-works.md",
+        "docs/EN/legitimate-delivery.md", "docs/ES/legitimate-delivery.md", "docs/EN/consumer-quickstart.md", "docs/ES/consumer-quickstart.md",
+        "docs/EN/java-consumer-quickstart.md", "docs/ES/java-consumer-quickstart.md"
+      ],
+      "scope": "support", "treatment": "ESCALATE", "count": 10,
+      "role": "documentation", "origin": "repository",
+      "action": "Clear both languages and example commands. Review links, relevant extracts and checkout-only prerequisites before supplying instructions."
+    },
+    "setup": {
+      "paths": [".devcontainer/implementation/", "implementation/.devcontainer/", "implementation/Makefile", "implementation/scripts/check-environment.sh", "implementation/scripts/install-security-tools.sh", "implementation/scripts/dependencies/", "implementation/tests/environment/"],
+      "scope": "support", "treatment": "ESCALATE", "count": 29,
+      "role": "tooling", "origin": "repository",
+      "action": "Review full-checkout setup, doctor, optional tooling and upgrade planning separately. Resolve referenced scripts, packages and images before describing a standalone installation."
+    },
+    "aliases": {
+      "paths": [".devcontainer/implementacion", "implementacion/"],
+      "except": ["implementacion/Makefile"],
+      "scope": "outside", "treatment": "EXCLUDE", "count": 243,
+      "role": "engine", "origin": "alias",
+      "action": "Linux compatibility links only. Review each canonical target under its own path without following the link or counting a second copy."
+    },
+    "lab-package": {
+      "paths": ["implementation/tests/fixtures/l03/is-number/"],
+      "scope": "outside", "treatment": "EXCLUDE", "count": 3,
+      "role": "laboratory", "origin": "is-number",
+      "action": "L03 fixture only. Retain the complete MIT copyright and permission text with this copy. Review the upstream package independently for any reuse."
+    },
+    "lab-fixtures": {
+      "paths": ["implementation/tests/fixtures/"],
+      "except": ["implementation/tests/fixtures/l03/is-number/"],
+      "scope": "outside", "treatment": "EXCLUDE", "count": 25,
+      "role": "laboratory", "origin": "repository",
+      "action": "Test-only samples, including the L03 recipe and lock, vulnerability pointers and Trivy output. Trace inputs and actual components before any separate use."
+    },
+    "demo": {
+      "paths": ["implementation/demo/", "implementation/scripts/defense-demo/", "implementation/tests/defense_demo/", "implementation/tests/integration/admission-observations/", "implementation/tests/integration/redeployment-view/", ".devcontainer/defense/"],
+      "scope": "outside", "treatment": "EXCLUDE", "count": 84,
+      "role": "laboratory", "origin": "repository",
+      "action": "Presentation, media and diagnostic viewers only. Check marks, graphics, consent, attribution and privacy before separate sharing."
+    },
+    "historical": {
+      "paths": ["implementation/registros/", "implementation/releases/", "implementation/measurements/", "CHANGELOG.md"],
+      "scope": "outside", "treatment": "EXCLUDE", "count": 64,
+      "role": "custodian", "origin": "repository",
+      "action": "Historical records and measurement material stay in their original custody. Preserve and verify scope, privacy and permissions separately."
+    },
+    "lab": {
+      "paths": ["implementation/tests/", "implementation/scripts/", "implementation/templates/", "implementacion/Makefile", "lab/"],
+      "except": ["implementation/tests/fixtures/", "implementation/tests/environment/", "implementation/tests/defense_demo/", "implementation/tests/integration/admission-observations/", "implementation/tests/integration/redeployment-view/", "implementation/scripts/deliver.sh", "implementation/scripts/check-environment.sh", "implementation/scripts/install-security-tools.sh", "implementation/scripts/dependencies/", "implementation/scripts/defense-demo/"],
+      "scope": "outside", "treatment": "EXCLUDE", "count": 269,
+      "role": "laboratory", "origin": "repository",
+      "action": "Lab, scenario, compatibility and repository test infrastructure outside the proposed local source set. Scope each reuse separately."
+    },
+    "internal-docs": {
+      "paths": ["docs/EN/maintainers/", "docs/ES/maintainers/", "docs/EN/README.md", "docs/ES/README.md", "docs/EN/use-case-intake.md", "docs/ES/use-case-intake.md", "implementation/docs/", "implementation/README.md", "implementation/TODO.md", "README.md", "README.es.md", "AGENTS.md", "CONTRIBUTING.md"],
+      "scope": "outside", "treatment": "EXCLUDE", "count": 154,
+      "role": "documentation", "origin": "repository",
+      "action": "Repository navigation, governance, design, research and operational records stay outside the reader selection. Check examples, links and historical context before extracting anything."
+    },
+    "project-admin": {
+      "paths": [".gitattributes", ".gitignore", ".github/ISSUE_TEMPLATE/", ".github/skills/", ".github/copilot-instructions.md", ".github/dependabot.yml", ".github/pull_request_template.md", "implementation/.gitignore", "implementation/.gitattributes", "implementation/.dockerignore"],
+      "scope": "outside", "treatment": "EXCLUDE", "count": 10,
+      "role": "tooling", "origin": "repository",
+      "action": "Repository housekeeping and contributor automation outside local product inputs. Recheck if the checkout or collaboration scope expands."
+    }
+  },
+  "origins": {
+    "repository": {
+      "basis": "Recorded in the pinned repository. Earlier provenance and authority to license each contribution or adaptation are unverified.",
+      "notices": "Review attribution, third-party notices and modification history per file. No repository-wide grant."
+    },
+    "derived": {
+      "basis": "Generated derivative of uncertain provenance. No independent rights finding.",
+      "notices": "Do not ship. Investigate the producing source before any reuse."
+    },
+    "alias": {
+      "basis": "Compatibility link only. No rights flow from the link or maintenance assignment.",
+      "notices": "Consult the separate canonical entry. No independent notice clearance."
+    },
+    "cyclonedx": {
+      "basis": "CycloneDX specification 1.7 at 4b3f59453366e27c8073fd24e98bf21ef8892c8e according to the vendored lock. Upstream comparison pending.",
+      "notices": "Preserve Apache-2.0 text and OWASP Foundation credit, TensorFlow Model Card Toolkit 0.0.2 and VerifyML 0.0.4 credits, JSF 0.82 OpenKeyStore credit and all originals. Review SPDX terms separately.",
+      "references": ["implementation/schemas/cyclonedx-1.7/lock.json", "implementation/schemas/cyclonedx-1.7/LICENSE", "implementation/schemas/cyclonedx-1.7/bom-1.7.schema.json", "implementation/schemas/cyclonedx-1.7/jsf-0.82.schema.json", "implementation/schemas/cyclonedx-1.7/spdx.schema.json"]
+    },
+    "is-number": {
+      "basis": "is-number 7.0.0 as recorded by the L03 lock. External tarball not verified.",
+      "notices": "Preserve the complete MIT text with the lab copy. Check correspondence to upstream before any reuse.",
+      "references": ["implementation/tests/fixtures/l03/component-lock.json", "implementation/tests/fixtures/l03/is-number/LICENSE"]
+    }
+  },
+  "external": {
+    "node-image": {
+      "paths": ["implementation/services/quotes-node/Dockerfile", "templates/node-http/service/Dockerfile", "implementation/versions.env"],
+      "review": "Node 24.22.1 Alpine 3.23. Check layers, removed tools, BusyBox 1.37.0-r34, OpenSSL 3.5.10-r0 and source obligations for actual final bytes."
+    },
+    "npm": {
+      "paths": ["implementation/tooling/package.json", "implementation/tooling/package-lock.json"],
+      "review": "Inspect direct and transitive npm contents, including Ajv 8.20.0, fast-uri 3.1.9 and Dev Containers CLI 0.93.0. Service and starter Node locks contain only their roots."
+    },
+    "java-image": {
+      "paths": ["src/java-toolchain.json", "templates/java-http/service/Dockerfile"],
+      "review": "Separate Maven 3.10.0 builder and Temurin 25.0.5+8 runtime, their Noble layers, APT, glibc, Shadow and other OS packages. Verify actual binary and source obligations."
+    },
+    "maven": {
+      "paths": ["templates/java-http/service/pom.xml"],
+      "review": "Check JUnit Jupiter 6.1.3, Maven plugins, resolved transitives, test scope and resulting JAR separately. The POM does not lock the entire graph."
+    },
+    "coverage": {
+      "paths": ["src/java-quality-toolchain.json"],
+      "review": "Check JaCoCo 0.8.16 archive, agent, CLI and embedded libraries separately, including licenses and notices."
+    },
+    "platform": {
+      "paths": ["implementation/tools.lock.json", "implementation/versions.env", "src/envelope-controller.py"],
+      "review": "Review tool binaries, charts, images, layers, scanner data and attached terms separately at exact pins. No redistribution of tools or external outputs is proposed."
+    },
+    "actions": {
+      "paths": [".github/workflows/", "templates/node-http/.github/workflows/", "templates/java-http/.github/workflows/"],
+      "review": "Review referenced Actions and their embedded dependencies separately. The workflow source contains references, not verified packages."
+    }
+  },
+  "outputs": {
+    "init": "Copy all files from only the selected starter including hidden files. Generate golden-path.json separately. Review consumer identity, edits, added files and workflow use independently.",
+    "generated": "No generated configuration, installed dependencies, images, JARs, reports, SBOMs, bundles, keys, evidence packages or recordings in this source proposal. Review actual bytes and recipients separately."
+  }
+}
