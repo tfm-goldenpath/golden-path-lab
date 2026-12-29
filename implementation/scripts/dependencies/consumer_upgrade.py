@@ -3,9 +3,11 @@ import argparse
 import json
 from pathlib import Path
 import subprocess
+import sys
 
 from inventory import consumer_profile
 from upgrade_git import Invalid, Repository, SHA
+from upgrade_review import guidance, propose, summary
 
 SCHEMA = 'consumer-upgrade/v1'
 PIN = 'golden-path.json'
@@ -98,18 +100,33 @@ def command(root, args):
     parser = Parser(prog='maintenance.py plan-consumer', allow_abbrev=False, description=__doc__)
     parser.add_argument('--consumer', required=True, type=Path)
     parser.add_argument('--target', help='Require this full commit at engine HEAD')
-    parser.add_argument('--json', action='store_true')
-    report = dict(schema=SCHEMA, status='incomplete', files={})
+    output = parser.add_mutually_exclusive_group()
+    output.add_argument('--json', action='store_true', help='Machine-readable plan without file contents')
+    output.add_argument('--diff', action='store_true', help='Write only the complete patch to stdout and the summary to stderr')
+    report = dict(schema=SCHEMA, status='incomplete', files={}, patchAvailable=False, changes={})
+    patch = ''
     try:
+        flags = [value.partition('=')[0] for value in args if value.startswith('--')]
+        if len(flags) != len(set(flags)):
+            raise Invalid('arguments')
         options = parser.parse_args(args)
-        capture(root, options.consumer, options.target, report)
+        current, target = capture(root, options.consumer, options.target, report)
+        patch = propose(report, current, target)
+    except KeyboardInterrupt:
+        report.update(status='incomplete', reason='interrupted', patchAvailable=False, changes={})
+        patch = ''
     except Invalid as exc:
         report.update(status='incomplete', reason=exc.reason)
         if exc.path:
             report['files'][exc.path] = exc.reason
     except (OSError, ValueError, RuntimeError, KeyError, subprocess.SubprocessError):
         report.update(status='incomplete', reason='inaccessible-input')
-    if report.get('reason') in ('base-history', 'base-commit', 'indirect-history'):
-        report['next'] = 'Review the prior pin and obtain complete ancestor history outside this tool.'
-    print(json.dumps(report, sort_keys=True))
+    report['next'] = guidance(report)
+    if '--diff' in args:
+        print(summary(report), file=sys.stderr)
+        sys.stdout.buffer.write(patch.encode('ascii'))
+    elif '--json' in args:
+        print(json.dumps(report, sort_keys=True))
+    else:
+        print(summary(report))
     return {'current':0, 'plan':1, 'review':1, 'incomplete':2}[report['status']]

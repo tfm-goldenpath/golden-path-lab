@@ -103,10 +103,29 @@ class Repository:
                 if child.poll() is None:
                     child.kill()
 
+    def check_metadata(self):
+        # Git opens refs, pack files and loose objects itself. Check for
+        # indirection before handing these directories to plumbing commands.
+        pending = [(self.meta, 0)]
+        budget = 100000
+        while pending:
+            parent, depth = pending.pop()
+            with os.scandir(parent) as entries:
+                for entry in entries:
+                    budget -= 1
+                    if budget < 0 or depth > 32 or time.monotonic() > self.deadline:
+                        raise Invalid('metadata-limit')
+                    if entry.is_dir(follow_symlinks=False):
+                        if depth or entry.name in ('objects', 'refs', 'info'):
+                            pending.append((entry.path, depth+1))
+                    elif not entry.is_file(follow_symlinks=False):
+                        raise Invalid('repository-metadata')
+
     def identity(self):
         for name in ('.', 'objects', 'refs'):
             if not stat.S_ISDIR((self.meta/name).lstat().st_mode):
                 raise Invalid('repository-root')
+        self.check_metadata()
         for name in ('commondir', 'info/grafts', 'objects/info/alternates', 'objects/info/http-alternates'):
             if os.path.lexists(self.meta/name):
                 raise Invalid('indirect-history')
