@@ -1,0 +1,276 @@
+{
+  "format": "distribution-scope/v1",
+  "commit": "0ec8b4971c233b80233a9e8459f939b58318d43a",
+  "tree": "123e4858794222a5ba2058754d9783f3b3b21183",
+  "distribution": "BLOCKED",
+  "authorization": "PENDING",
+  "audience": "Internal technical and rights review only. Any future local Linux AMD64 evaluation needs separate owner approval of recipients, purpose, files, modifications and terms.",
+  "boundary": "Preserve both pinned trees. Proposals describe a future extraction only. Nothing here changes capture, grants rights, authorizes workflow execution or promises support.",
+  "primary": {
+    "generator": "tools/src/main/java/org/cyclonedx/tools/SpdxXsdGenerator.java",
+    "spdx": "d46e94e2c78ceede1cfc63cfa0396472d2798d4c",
+    "identifiers": {
+      "json/licenses.json": 699,
+      "json/exceptions.json": 79
+    },
+    "observation": "At the lock revision the complete upstream Git tree matched all five local blobs at LICENSE and schema/<filename>. No NOTICE filename was observed there. Check attribution and notice obligations independently. The generator points at SPDX 3.27.0. Sorted unique IDs matched the enumeration, without comparing terms or proving the generation process."
+  },
+  "delta": {
+    "docs/EN/maintainers/check_distribution_rights.py": "ADDED · Keep the offline O5 reader for maintainers. Verify provenance and offline behavior before reuse.",
+    "docs/EN/maintainers/distribution-rights.json": "ADDED · Keep O5 rules as internal review inputs. Never ship a rights decision with the engine.",
+    "docs/EN/maintainers/test_distribution_rights.py": "ADDED · Keep negative fixtures in maintainer tests. Recheck authorship and clone requirements separately.",
+    "docs/EN/maintainers/cloud-execution-plan.md": "CONTENT · Internal O5 instructions. Review new examples before quoting them.",
+    "docs/ES/maintainers/cloud-execution-plan.md": "CONTENT · Internal translation. Check terms and parity before extracting Spanish instructions.",
+    "docs/EN/maintainers/repository-inventory.json": "CONTENT · Reconcile the three added maintenance entries. Assign no distribution rights.",
+    "docs/EN/maintainers/repository-map.md": "CONTENT · Internal navigation and counts. Check links after any selection.",
+    "implementation/TODO.md": "CONTENT · Retain the roadmap internally. Review historical claims before any excerpt."
+  },
+  "matching": "Each file is an exact Git path. Expand {lang} only to EN and ES. Look for match at the stated path or the file itself. Trace records additional literal references. Outside lists excluded inputs to review before separation. Profiles indicate proposed relevance, including optional operations. An empty list means repository use only.",
+  "plans": {
+    "verification": {
+      "proposal": "KEEP",
+      "profiles": [
+        "fixed",
+        "node",
+        "java"
+      ],
+      "operation": "Imported on local verification, including when hosted mode is disabled.",
+      "condition": "Trace parser and verification sources, clear adaptations and prove unchanged authentication before any split.",
+      "trace": {
+        "src/lib/attestations.sh": ["ci-verification-gate.mjs","download-bundle-inventory.mjs","check-bundle-profile.mjs","verified-bundle-statement.mjs"],
+        "src/ci-verification-gate.mjs": ["mode === 'github' && type === PROVENANCE"]
+      },
+      "files": {
+        "src/bundle-envelope.mjs": {"at":"src/ci-verification-gate.mjs","match":"from './bundle-envelope.mjs'","need":"Shared envelope parser for inventory, profile checks and verified statements.","loss":"The gate and local readers fail to load.","check":"Keep the common parser and rerun parsing, duplicate and original-byte selection cases."},
+        "src/github-attestation.mjs": {"at":"src/ci-verification-gate.mjs","match":"from './github-attestation.mjs'","need":"Static gate import even for local use. GitHub provenance checks need hosted trust.","loss":"Deleting the adapter breaks local module loading before mode selection.","check":"First separate the hosted import behind an explicit adapter. Test all four local types and hosted failures without fallback."}
+      }
+    },
+    "experimental": {
+      "proposal": "ISOLATE",
+      "profiles": [
+        "fixed",
+        "node",
+        "java"
+      ],
+      "operation": "Captured by every engine. Used by the optional experimental development backend.",
+      "condition": "Trace third-party examples. Separate the entire backend only after updating source identities, migration tests and default Kyverno regressions.",
+      "trace": {
+        "src/lib/local-delivery.sh": ["${admission_backend:-kyverno}","envelope-controller.py\" diagnose","envelope-publication.mjs\" \"$state_dir\"","envelope-policy.mjs\" \"$catalog\"","envelope-runtime.mjs\" \"$catalog\""],
+        "src/run-delivery.sh": ["admission_backend=kyverno","Experimental admission requires a local development delivery.","envelope-publication.mjs\" --replacement-input"]
+      },
+      "files": {
+        "src/envelope-authorization.mjs": {"at":"src/envelope-publication.mjs","match":"from './envelope-authorization.mjs'","need":"Catalog validation shared with both policy renderers.","loss":"Publication and both renderers lose their validator.","check":"Test missing types, substitutions and catalog binding."},
+        "src/envelope-controller.py": {"at":"src/lib/local-delivery.sh","match":"envelope-controller.py\" install","need":"Installs and diagnoses the experimental controller.","loss":"No install, readiness diagnostics or managed retirement for this backend.","check":"Recheck RBAC, readiness, interrupted cleanup and absence from the default path."},
+        "src/envelope-policy.mjs": {"at":"src/lib/local-delivery.sh","match":"render-selected-policy node","need":"Renders selected image policy from the bound catalog.","loss":"Initial and replacement policy generation fail.","check":"Exercise selected digest and replacement rejections."},
+        "src/envelope-publication.mjs": {"at":"src/lib/local-delivery.sh","match":"prepare-envelopes node","need":"Prepares the catalog and supplies replacement input for the Node pair.","loss":"No prepared originals or second image input.","check":"Recheck publication binding and the two-image replacement."},
+        "src/envelope-runtime.mjs": {"at":"src/lib/local-delivery.sh","match":"render-native-policy node","need":"Renders native runtime restrictions.","loss":"The experimental path loses its workload restrictions.","check":"Test denied runtime changes and restoration."}
+      }
+    },
+    "workflows": {
+      "proposal": "RELOCATE",
+      "profiles": [
+        "fixed"
+      ],
+      "operation": "Static fixed snapshot and Conftest inputs. Never run these as part of a source review.",
+      "condition": "Keep exact bytes in place now. Before copying, move outside GitHub discovery and adapt capture and policy globs together. Review Actions and permissions, prove the same coverage and retest source identity.",
+      "trace": {
+        "src/delivery-source.mjs": ["'../.github/workflows'"],
+        "src/lib/delivery.sh": ["\"${consumer_root:-$root/..}\"/.github/workflows/*.yml","--namespace workflow","No workflows found"],
+        "implementation/policies/conftest/workflow.rego": ["package workflow","triggers == {\"workflow_dispatch\"}"],
+        ".github/workflows/ci.yml": ["push:"],
+        ".github/workflows/demo-pages.yml": ["workflow_dispatch:","id-token: write"],
+        ".github/workflows/golden-path.yml": ["workflow_dispatch:","id-token: write"],
+        ".github/workflows/dependency-maintenance.yml": ["pull_request:","workflow_dispatch:","contents: read"],
+        ".github/workflows/experimental-envelope.yml": ["pull_request:","workflow_dispatch:"],
+        ".github/workflows/lane-a-validation.yml": ["workflow_dispatch:","actions/upload-artifact@"],
+        ".github/workflows/paired-rg.yml": ["workflow_dispatch:","attestations: write"]
+      },
+      "files": {
+        ".github/workflows/ci.yml": {"match":"pull_request:","need":"Push and PR repository checks.","loss":"Removal changes fixed capture and drops this policy input. A copy may launch repository tests.","check":"Check both events and separate starter CI."},
+        ".github/workflows/demo-pages.yml": {"match":"pages: write","need":"Manual Pages publication with OIDC.","loss":"Removal changes fixed capture and drops this policy input. A copy exposes a publisher unrelated to evaluation.","check":"Keep deployment and Pages grants outside the evaluation."},
+        ".github/workflows/dependency-maintenance.yml": {"match":"schedule:","need":"Scheduled, filtered PR and manual update simulation.","loss":"Removal changes fixed capture and drops this policy input. A copy may start external checks on schedule.","check":"Separate repository planning and confirm no writer."},
+        ".github/workflows/experimental-envelope.yml": {"match":"--envelope","need":"PR and manual experimental verification.","loss":"Removal changes fixed capture and drops this policy input. A copy may run lab workloads on a PR.","check":"Isolate automatic regression from local installation."},
+        ".github/workflows/golden-path.yml": {"match":"attestations: write","need":"Manual hosted integration with publication and OIDC.","loss":"Removal changes fixed capture and drops this policy input. Reusing the workflow risks hosted issuance.","check":"Preserve only as inert policy input and recheck identity constraints."},
+        ".github/workflows/lane-a-validation.yml": {"match":"default: campaign","need":"Manual local-lane validation with campaign uploads.","loss":"Removal changes fixed capture and drops this policy input. An enabled copy can retain campaign outputs.","check":"Keep campaign and upload steps internal."},
+        ".github/workflows/paired-rg.yml": {"match":"expected_source:","need":"Manual paired measurements with attestations.","loss":"Removal changes fixed capture and drops this policy input. An enabled copy can publish measurements.","check":"Keep frozen plans and measurement custody internal."}
+      }
+    },
+    "schemas": {
+      "proposal": "KEEP",
+      "profiles": [
+        "fixed",
+        "node",
+        "java"
+      ],
+      "operation": "Required local integrity inputs. Ajv registers the four schema files after checking each locked item.",
+      "condition": "Keep all five originals with lock, attribution and provenance. Review modifications, applicable licenses and notices independently. Test missing and altered bytes and rerun signed SBOM checks.",
+      "trace": {
+        "src/validate-sbom-schema.mjs": ["Object.entries(lock.files)","sha256(bytes)!==hash","if (!file.endsWith('.schema.json')) continue","ajv.addSchema(schema)","ajv.getSchema(id)","../implementation/tooling/package.json"],
+        "src/lib/attestations.sh": ["validate-sbom-schema.mjs"],
+        "implementation/schemas/cyclonedx-1.7/bom-1.7.schema.json": ["spdx.schema.json","jsf-0.82.schema.json#/definitions/signature","cryptography-defs.schema.json#/definitions/algorithmFamiliesEnum","VerifyML"]
+      },
+      "files": {
+        "implementation/schemas/cyclonedx-1.7/LICENSE": {"match":"Copyright OWASP Foundation","need":"Apache-2.0 text and OWASP credit.","loss":"Removing even this non-schema file fails the lock reader.","check":"Preserve full text and check upstream attribution and NOTICE requirements.","upstreamBlob":"0808751c23d827d483dc3673d6e3f49514e49d1f"},
+        "implementation/schemas/cyclonedx-1.7/bom-1.7.schema.json": {"match":"TensorFlow Model Card Toolkit","need":"Entry schema including Model Card Toolkit 0.0.2 and VerifyML 0.0.4 credits.","loss":"Ajv loses the BOM root and model definitions.","check":"Trace both embedded adaptations to their original notices and keep credits.","upstreamBlob":"08d6a3c884614630075dbb841c74397fbd5fc5d2"},
+        "implementation/schemas/cyclonedx-1.7/cryptography-defs.schema.json": {"match":"algorithmFamiliesEnum","need":"Algorithm families referenced by the BOM.","loss":"Cryptography references cannot resolve offline.","check":"Review definition sources and exercise the algorithm references.","upstreamBlob":"1f06fdff5a334ec4d0a166d4aaa6d0ed57ce8d57"},
+        "implementation/schemas/cyclonedx-1.7/jsf-0.82.schema.json": {"match":"OpenKeyStore","need":"BOM signature definitions credit Anders Rundgren and OpenKeyStore.","loss":"Signature references fail to resolve.","check":"Compare JSF 0.82 terms and preserve the embedded credit.","upstreamBlob":"f46bfb1e52731ad1280123ff3e2bd29bd18d4bc2"},
+        "implementation/schemas/cyclonedx-1.7/spdx.schema.json": {"match":"v1.0-3.27.0","need":"SPDX license identifiers and exceptions.","loss":"License enumeration validation fails.","check":"Review the two SPDX data sources separately and preserve any required notices.","upstreamBlob":"1e49a6d9e58dd87f1a03ded4c12f34f37bd991cc"}
+      }
+    },
+    "help": {
+      "proposal": "ADAPT",
+      "profiles": [
+        "fixed",
+        "node",
+        "java"
+      ],
+      "operation": "Common reading aid. No guide is copied by init.",
+      "condition": "Remove checkout-only links, verify example rights and test the adapted instructions in both languages before offering help.",
+      "trace": {
+        "docs/EN/legitimate-delivery.md": ["../../implementation/tests/release/synthetic_custody.py"],
+        "docs/ES/legitimate-delivery.md": ["../../implementation/tests/release/synthetic_custody.py"]
+      },
+      "outside": ["docs/EN/README.md","docs/ES/README.md","implementation/tests/release/synthetic_custody.py"],
+      "files": {
+        "docs/{lang}/getting-started.md": {"match":"id=\"sensitive-findings\"","need":"Safety and orientation.","loss":"Readers lose the private-handling warning.","check":"Keep the warning and replace lab links without promising private intake."},
+        "docs/{lang}/how-it-works.md": {"match":"MISSING_RESULTS","need":"Optional explanation of local verification failures.","loss":"Readers lose context for missing results.","check":"Keep a short failure map and replace internal contract links."},
+        "docs/{lang}/legitimate-delivery.md": {"match":"bash bin/deliver cleanup","need":"Fixed launch, shared capacity and cleanup instructions. Separate user help from custody and synthetic verification.","loss":"Users lack recovery and retirement steps.","check":"Retain local cleanup, isolate custody and replace full-checkout doctor."}
+      }
+    },
+    "node-help": {
+      "proposal": "ADAPT",
+      "profiles": [
+        "node"
+      ],
+      "operation": "Starter help linked from the Node README.",
+      "condition": "Remove checkout-only links, verify example rights and test the adapted instructions in both languages before offering help.",
+      "trace": {
+        "templates/node-http/README.md": ["docs/EN/consumer-quickstart.md"]
+      },
+      "files": {
+        "docs/{lang}/consumer-quickstart.md": {"match":"node-http-consumer/v1","need":"Node initialization, source boundaries and opt-in quality.","loss":"Starter users lose the engine pin and update procedure.","check":"Keep dependency-free limits and isolate shared plan-consumer instructions."}
+      }
+    },
+    "java-help": {
+      "proposal": "ADAPT",
+      "profiles": [
+        "java"
+      ],
+      "operation": "Starter help linked from the Java README.",
+      "condition": "Remove checkout-only links, verify example rights and test the adapted instructions in both languages before offering help.",
+      "trace": {
+        "templates/java-http/README.md": ["docs/EN/java-consumer-quickstart.md"],
+        "docs/EN/java-consumer-quickstart.md": ["consumer-quickstart.md#plan-consumer"],
+        "docs/ES/java-consumer-quickstart.md": ["consumer-quickstart.md#plan-consumer"]
+      },
+      "files": {
+        "docs/{lang}/java-consumer-quickstart.md": {"match":"--profile java-http-consumer/v1","need":"Bounded Java setup and diagnostics.","loss":"Starter users lose POM restrictions and test recovery.","check":"Keep Java limits and replace the Node planner link and internal validation links."}
+      }
+    },
+    "installation": {
+      "proposal": "ADAPT",
+      "profiles": [
+        "fixed",
+        "node",
+        "java"
+      ],
+      "operation": "Current local setup route, separate from runtime snapshots.",
+      "condition": "Review installers, upstream tools and image layers. Prove an isolated alternative with equivalent checks on a fresh machine before omitting any required input.",
+      "trace": {
+        "implementation/Makefile": ["doctor:","setup-validation:","npm ci --prefix tooling --ignore-scripts --no-audit --no-fund"],
+        "implementation/scripts/check-environment.sh": ["../src/check-environment.sh","!= --delivery"],
+        "src/lib/local-delivery.sh": ["check-environment.sh\" --delivery"],
+        "src/check-environment.sh": ["check-tool-versions.py\" --delivery"],
+        "implementation/.devcontainer/devcontainer.json": ["docker-in-docker:4.1.3","--tools-only","npm ci --prefix tooling"],
+        "implementation/.devcontainer/install-tools.sh": ["npm ci --prefix /opt/codex","sha256sum"],
+        "implementation/scripts/install-security-tools.sh": ["TOOLS_LOCK_FILE","sha256sum"]
+      },
+      "outside": ["implementation/.dockerignore"],
+      "files": {
+        "implementation/Makefile": {"at":"docs/EN/legitimate-delivery.md","match":"make -C implementation doctor","need":"Routes doctor and locked setup-validation.","loss":"Dropping targets loses preflight and Ajv installation instructions.","check":"Extract just the checked commands, keep locked npm flags and test the schema gate."},
+        "implementation/scripts/check-environment.sh": {"at":"implementation/Makefile","match":"bash scripts/check-environment.sh","need":"Runs engine checks and two full repository tests outside --delivery.","loss":"Full doctor fails. Delivery calls the engine directly.","check":"Split repository tests from a product preflight and retain delivery checks."},
+        "implementation/.devcontainer/devcontainer.json": {"at":"implementation/tests/environment/config.test.mjs","match":"read('.devcontainer/devcontainer.json')","need":"Local Docker-in-Docker configuration.","loss":"No reproducible editor launch configuration.","check":"Reduce editor coupling and check feature version and mount isolation."},
+        "implementation/.devcontainer/devcontainer-lock.json": {"at":"implementation/tests/environment/config.test.mjs","match":"read('.devcontainer/devcontainer-lock.json')","need":"Feature integrity for local setup.","loss":"The feature resolution loses its lock.","check":"Retain the feature digest and test rejection of changed metadata."},
+        "implementation/.devcontainer/Dockerfile": {"at":"implementation/tests/environment/config.test.mjs","match":"read('.devcontainer/Dockerfile')","need":"Local installation recipe uses the restricted build context.","loss":"Setup loses its tool image. Copying without the ignore list broadens the context.","check":"Define an explicit context, remove editor coupling together and verify every COPY."},
+        "implementation/.devcontainer/debian.sources": {"at":"implementation/.devcontainer/Dockerfile","match":"COPY .devcontainer/debian.sources","need":"Debian snapshot for the setup image.","loss":"APT loses its selected signed source.","check":"Keep signature checks and retest snapshot availability."},
+        "implementation/.devcontainer/install-tools.sh": {"at":"implementation/.devcontainer/Dockerfile","match":"COPY .devcontainer/install-tools.sh","need":"Pinned bootstrap for development tools.","loss":"The recipe loses verified downloads and version checks.","check":"Separate optional Codex setup and retest Node, npm and installer checksums."},
+        "implementation/scripts/install-security-tools.sh": {"at":"implementation/.devcontainer/Dockerfile","match":"COPY scripts/install-security-tools.sh","need":"Installs locked security tools.","loss":"Delivery cannot assume the pinned tools exist.","check":"Recheck archive members, checksums and tool versions from a fresh prefix."}
+      }
+    },
+    "editor": {
+      "proposal": "OMIT",
+      "profiles": [],
+      "operation": "Repository development conveniences, coupled to current setup or tests.",
+      "condition": "Keep in the full checkout. Remove coupling and recheck toolchain parity before extracting local setup.",
+      "trace": {
+        "implementation/.devcontainer/Dockerfile": ["codex --version"]
+      },
+      "files": {
+        ".devcontainer/implementation/devcontainer.json": {"at":"implementation/tests/environment/config.test.mjs","match":"../.devcontainer/implementation/devcontainer.json","need":"Codespaces launch profile.","loss":"Hosted launch and configuration tests fail.","check":"Exclude hosted launch and replace path parity tests."},
+        ".devcontainer/implementation/devcontainer-lock.json": {"at":"implementation/tests/environment/config.test.mjs","match":"new URL('devcontainer-lock.json', configUrl)","need":"Hosted feature pin.","loss":"The hosted to local lock comparison fails.","check":"Keep local integrity validation independent of hosted lock reads."},
+        "implementation/.devcontainer/codex/package.json": {"at":"implementation/.devcontainer/Dockerfile","match":"COPY .devcontainer/codex/package.json","need":"Editor assistant dependency declaration.","loss":"The Dockerfile COPY and npm install fail.","check":"Separate the editor manifest, install and smoke checks together."},
+        "implementation/.devcontainer/codex/package-lock.json": {"at":"implementation/.devcontainer/Dockerfile","match":"COPY .devcontainer/codex/package-lock.json","need":"Reproducible editor CLI dependency graph.","loss":"The locked CLI install cannot run.","check":"Omit the CLI with its lock and verify other npm pins independently."}
+      }
+    },
+    "environment-tests": {
+      "proposal": "OMIT",
+      "profiles": [],
+      "operation": "Repository environment checks. Keep internal fixtures out of user setup.",
+      "condition": "Provide and validate a focused replacement for every required preflight assertion before dropping these tests.",
+      "trace": {
+        "implementation/tests/environment/config.test.mjs": ["read('.dockerignore')","../.devcontainer/defense/devcontainer.json","resolve(base, 'devcontainer-lock.json')","read('scripts/lib/context.sh')","read('../.github/workflows/golden-path.yml')","read('services/quotes-node/Dockerfile')"],
+        "implementation/tests/environment/Dockerfile": ["COPY probe.mjs probe.test.mjs"]
+      },
+      "outside": ["implementation/.dockerignore",".devcontainer/defense/devcontainer.json",".devcontainer/defense/devcontainer-lock.json","implementation/scripts/lib/context.sh","implementation/scripts/smoke-environment.sh"],
+      "files": {
+        "implementation/tests/environment/config.test.mjs": {"at":"implementation/scripts/check-environment.sh","match":"tests/environment/config.test.mjs","need":"Checks both editors, defense, filters and hosted settings.","loss":"Full doctor loses context and version checks.","check":"Replace defense, legacy context and hosted workflow reads with local checks."},
+        "implementation/tests/environment/probe.test.mjs": {"at":"implementation/scripts/check-environment.sh","match":"tests/environment/probe.test.mjs","need":"Runs tool probe tests under doctor.","loss":"The wrapper names a missing test.","check":"Test failures and versions through a product-only preflight."},
+        "implementation/tests/environment/probe.mjs": {"at":"implementation/tests/environment/probe.test.mjs","match":"./probe.mjs","need":"Probe support module.","loss":"The environment test import fails.","check":"Separate probe tests and preserve detection of missing tools."},
+        "implementation/tests/environment/Dockerfile": {"at":"implementation/scripts/smoke-environment.sh","match":"$root/tests/environment","need":"Smoke image for repository probes only.","loss":"The optional smoke build loses its recipe.","check":"Keep smoke outside the installer and verify the replacement independently."}
+      }
+    },
+    "planner": {
+      "proposal": "ISOLATE",
+      "profiles": [
+        "node",
+        "java"
+      ],
+      "operation": "Optional offline plan-consumer path for complete local clones. Outside delivery and init.",
+      "condition": "Keep planner internal until split from discovery. Re-test history, manual review and conflicts for both starters without network or writes.",
+      "trace": {
+        "implementation/scripts/dependencies/maintenance.py": ["if sys.argv[1:2] == ['plan-consumer']","return command(ROOT, sys.argv[2:])"],
+        "implementation/scripts/dependencies/consumer_upgrade.py": ["engine.history(pin)"],
+        "implementation/scripts/dependencies/inventory.py": ["implementation/tests/integration/experimental-envelope-observations.py","_contract(read_source(root, OBS))"]
+      },
+      "outside": ["implementation/tests/integration/experimental-envelope-observations.py"],
+      "files": {
+        "implementation/scripts/dependencies/maintenance.py": {"at":"docs/EN/consumer-quickstart.md","match":"maintenance.py\" plan-consumer","need":"Current command dispatch.","loss":"The documented planner entry disappears.","check":"Provide a standalone offline entry point."},
+        "implementation/scripts/dependencies/consumer_upgrade.py": {"at":"implementation/scripts/dependencies/maintenance.py","match":"from consumer_upgrade import command","need":"Compares consumer, engine and target pins.","loss":"Cannot construct an upgrade plan.","check":"Test missing ancestry and stale consumer configurations."},
+        "implementation/scripts/dependencies/upgrade_git.py": {"at":"implementation/scripts/dependencies/consumer_upgrade.py","match":"from upgrade_git import","need":"Reads bounded Git sources.","loss":"Planner loses trusted object and history reads.","check":"Retest missing objects and untrusted links."},
+        "implementation/scripts/dependencies/upgrade_review.py": {"at":"implementation/scripts/dependencies/consumer_upgrade.py","match":"from upgrade_review import","need":"Produces proposed changes for review.","loss":"Plan loses conflict analysis.","check":"Check edits stay suggestions and preserve user changes."},
+        "implementation/scripts/dependencies/inventory.py": {"at":"implementation/scripts/dependencies/consumer_upgrade.py","match":"from inventory import consumer_profile","need":"Profile metadata shared with full dependency discovery.","loss":"Planner cannot load its profile rules.","check":"Split profile data from the full scan that reads experimental observations."},
+        "implementation/scripts/dependencies/packages.py": {"at":"implementation/scripts/dependencies/maintenance.py","match":"from packages import discover","need":"Imported at startup even for planning. Discovery is off the plan path.","loss":"Removing the module alone breaks dispatch.","check":"Move package discovery behind its separate command."},
+        "implementation/scripts/dependencies/sources.py": {"at":"implementation/scripts/dependencies/maintenance.py","match":"from sources import","need":"Update source helpers imported before dispatch. Planning does not fetch.","loss":"The CLI fails to load without this import.","check":"Decouple network helpers and prove the offline path still works."}
+      }
+    },
+    "maintenance": {
+      "proposal": "OMIT",
+      "profiles": [],
+      "operation": "Repository automation only. Outside installation, consumer planning and local runtime.",
+      "condition": "Retain in repository CI. Verify the selected installation has no imports of this tooling. Do not copy triggers or enable writes.",
+      "trace": {
+        "implementation/scripts/dependencies/impact.py": ["HERE.parent / 'ci-scope.py'"],
+        "implementation/scripts/dependencies/component_impact.py": ["from updates import paths"]
+      },
+      "outside": ["implementation/scripts/ci-scope.py"],
+      "files": {
+        "implementation/scripts/dependencies/impact.py": {"at":".github/workflows/ci.yml","match":"dependencies/impact.py","need":"Trusted change analysis for repository CI.","loss":"Loses stack impact analysis.","check":"Keep the excluded CI selector on the repository side."},
+        "implementation/scripts/dependencies/action_impact.py": {"at":"implementation/scripts/dependencies/impact.py","match":"import action_impact as actions","need":"Action reference comparison.","loss":"Workflow update classification disappears.","check":"Test Actions changes within repository CI."},
+        "implementation/scripts/dependencies/component_impact.py": {"at":"implementation/scripts/dependencies/impact.py","match":"import component_impact as components","need":"Image and package impact analysis.","loss":"Component pin selection fails.","check":"Retest package and image changes in CI."},
+        "implementation/scripts/dependencies/automation.py": {"at":".github/workflows/dependency-maintenance.yml","match":"dependencies/automation.py","need":"Simulates repository update requests.","loss":"Scheduled simulation loses its entry point.","check":"Keep simulation, external reads and trigger handling internal."},
+        "implementation/scripts/dependencies/proposal.py": {"at":"implementation/scripts/dependencies/automation.py","match":"from proposal import","need":"Coordinates update proposals.","loss":"Simulation loses conflict and grouping rules.","check":"Test simultaneous proposals in the maintenance suite."},
+        "implementation/scripts/dependencies/updates.py": {"at":"implementation/scripts/dependencies/automation.py","match":"from updates import render_many","need":"Renders updates and supplies component paths.","loss":"Simulation and component analysis imports fail.","check":"Recheck both importers and rendered changes internally."}
+      }
+    }
+  }
+}
