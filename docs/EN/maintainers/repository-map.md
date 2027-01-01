@@ -65,11 +65,11 @@ The optional [context retrieval pilot](context-retrieval.md) records a bounded
 A/B/C comparison; it does not change these navigation or ownership rules.
 
 <!-- inventory-summary:start -->
-998 tracked paths; 633 individually enumerated scripts/helpers/tests.
+1001 tracked paths; 635 individually enumerated scripts/helpers/tests.
 
 | Current classification | Paths |
 | --- | ---: |
-| developer | 479 |
+| developer | 482 |
 | generated | 1 |
 | historical | 63 |
 | laboratory | 337 |
@@ -204,7 +204,9 @@ rights review, authorization for a grant and a staffed, tested private channel.
 The ownership inventory establishes maintenance responsibility only. The
 [O5 rules](distribution-rights.json) classify the earlier #199 tree separately.
 Use the [offline reader](cloud-execution-plan.md#distribution-rights) to inspect
-a path or compare a new tree. Later changes require fresh review. Existing
+a path or compare a new tree. The [scope review](cloud-execution-plan.md#distribution-scope)
+joins the 58 escalations to technical proposals and tracks eight governance
+changes through #203 separately. Later changes require fresh review. Existing
 vendored licenses remain unchanged. No general reuse grant, verified private
 intake or support commitment is in place. Use Issues only for non-sensitive
 questions. See [reuse and support](../getting-started.md#reuse-and-support).
