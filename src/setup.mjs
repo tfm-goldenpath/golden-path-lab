@@ -1,6 +1,7 @@
 // Bootstrap on a trusted Linux host. The installer receives only a private
 // projection of the two npm inputs, never a consumer or a Docker build context.
-import {execFileSync} from 'node:child_process';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
 import {lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
@@ -40,15 +41,46 @@ function installerEnv(stage) {
   return env;
 }
 
-export function setup(root) {
+// Wait for the child to close before retiring its working directory, including
+// when only the parent received the cancellation signal.
+async function runNpm(args, cwd, env) {
+  const probe = args[0] === '--version';
+  const child = spawn('npm', [...args, '--prefix', cwd], {cwd, env,
+    stdio:['ignore', probe ? 'pipe' : 'inherit', 'inherit']});
+  let output = '', interrupted;
+  if (probe) child.stdout.on('data', data => { output += data; });
+  const forward = signal => {
+    interrupted = signal;
+    child.kill(signal);
+  };
+  const signals = ['SIGHUP', 'SIGINT', 'SIGTERM'];
+  for (const signal of signals) process.on(signal, forward);
+  try {
+    const [code, signal] = await once(child, 'close');
+    if (interrupted || code !== 0) throw new Error('npm ' + args[0] + ' stopped: ' + (interrupted || signal || code));
+    return output.trim();
+  } finally {
+    for (const signal of signals) process.off(signal, forward);
+  }
+}
+
+export async function setup(root) {
   const revision = head(canonical(root));
   const folder = join(root, tooling), destination = join(folder, 'node_modules');
   const [versions, manifest, lock] = readInputs(root, revision);
   const projection = schemaProjection(JSON.parse(manifest), JSON.parse(lock));
+  // Read only literal assignments. Never source shell code or accept an
+  // alternate assignment that would change the host probe's effective pin.
+  const pins = new Map();
+  for (const line of versions.split('\n')) {
+    if (!line || line.startsWith('#')) continue;
+    const match = /^([A-Z][A-Z_0-9]*)=([A-Za-z0-9_+./:=@-]+)$/.exec(line);
+    if (!match || pins.has(match[1])) throw new Error('Invalid or ambiguous versions.env');
+    pins.set(match[1], match[2]);
+  }
   function pin(key) {
-    const lines = versions.split('\n').filter(line => line.startsWith(key + '='));
-    const version = lines[0]?.slice(key.length + 1);
-    if (lines.length !== 1 || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid pin: ' + key);
+    const version = pins.get(key);
+    if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid pin: ' + key);
     return version;
   }
   if (process.platform !== 'linux' || process.arch !== 'x64' || process.versions.node !== pin('NODE_VERSION'))
@@ -66,10 +98,8 @@ export function setup(root) {
       writeFileSync(join(cwd, file), JSON.stringify(value) + '\n', {flag:'wx', mode:0o600});
     const npm = pin('NPM_VERSION');
     // Even --version otherwise scans ancestor package.json files for workspaces.
-    if (execFileSync('npm', ['--version','--prefix',cwd], {cwd, env, encoding:'utf8'}).trim() !== npm)
-      throw new Error('Use npm ' + npm);
-    execFileSync('npm', ['ci','--ignore-scripts','--no-audit','--no-fund','--prefix',cwd],
-      {cwd, env, stdio:['ignore','inherit','inherit']});
+    if (await runNpm(['--version'], cwd, env) !== npm) throw new Error('Use npm ' + npm);
+    await runNpm(['ci','--ignore-scripts','--no-audit','--no-fund'], cwd, env);
     const modules = join(cwd,'node_modules');
     if (!lstatSync(modules).isDirectory() ||
         readdirSync(modules).some(name => name !== '.package-lock.json' && !projection.names.has(name)))

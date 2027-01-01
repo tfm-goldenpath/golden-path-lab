@@ -15,7 +15,7 @@ const files = [
   'implementation/tooling/package.json', 'implementation/tooling/package-lock.json',
 ];
 
-function fixture(t) {
+function fixture(t, interrupt = false) {
   const root = fs.mkdtempSync(join(tmpdir(), 'product setup '));
   t.after(() => fs.rmSync(root, {recursive:true, force:true}));
   const engine = join(root, 'engine'), tools = join(root, 'tools');
@@ -69,7 +69,14 @@ assert.deepEqual(JSON.parse(fs.readFileSync('package-lock.json')), ${JSON.string
 fs.mkdirSync('node_modules');
 fs.writeFileSync('node_modules/partial', 'incomplete');
 fs.appendFileSync(log, 'inspected\\n');
-process.exit(87);
+if (${interrupt}) {
+  process.on('SIGTERM', () => {
+    fs.appendFileSync(log, 'child stopped\\n');
+    process.exit(0);
+  });
+  setTimeout(() => process.exit(87), 1500);
+  process.kill(process.ppid, 'SIGTERM');
+} else process.exit(87);
 `, {mode:0o700});
 
   function run(args = [], checkout = engine) {
@@ -154,5 +161,23 @@ test('setup protects existing dependencies and rejects an inconsistent committed
   lock.packages['node_modules/ajv'].version = '0.0.0';
   fs.writeFileSync(file, JSON.stringify(lock));
   git('commit', '-qam', 'Synthetic inconsistent Ajv lock');
+  reject();
+});
+
+test('setup waits for the interrupted installer and removes partial staging', t => {
+  const {tooling, marker, run} = fixture(t, true);
+  const before = fs.readdirSync(tooling);
+  const result = run();
+  assert.match(result.stderr, /SIGTERM/);
+  const [stage, ...checks] = fs.readFileSync(marker, 'utf8').trimEnd().split('\n');
+  assert.deepEqual(checks, ['inspected', 'child stopped']);
+  assert.equal(fs.existsSync(stage), false);
+  assert.deepEqual(fs.readdirSync(tooling), before);
+});
+
+test('setup rejects alternate shell assignments in committed version pins', t => {
+  const {engine, git, reject} = fixture(t);
+  fs.appendFileSync(join(engine, 'implementation/versions.env'), '\n export NPM_VERSION=0.0.0\n');
+  git('commit', '-qam', 'Ambiguous pin');
   reject();
 });

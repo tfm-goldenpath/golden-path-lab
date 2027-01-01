@@ -50,7 +50,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     const [mode, consumer] = process.argv.slice(2);
     if (mode === 'setup' && process.argv.length === 3) {
       const {setup} = await import('./setup.mjs');
-      setup(engine);
+      await setup(engine);
     } else {
       if (!['0', '1'].includes(mode) || process.argv.length !== 4) throw new Error('Use bash bin/deliver preflight');
       preflight(engine, consumer, mode === '1');
