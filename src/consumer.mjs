@@ -13,7 +13,7 @@ export const engineSources=['bin','src','templates/node-http','templates/java-ht
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const gitBytes=(root,...args)=>execFileSync('git',['--no-replace-objects','--literal-pathspecs','-C',root,...args],{stdio:['ignore','pipe','pipe']});
 const git=(root,...args)=>gitBytes(root,...args).toString('utf8').trim();
-const head=root=>git(root,'rev-parse','--verify','HEAD^{commit}');
+export const head=root=>git(root,'rev-parse','--verify','HEAD^{commit}');
 function requireHead(root,commit) {
   if(head(root)!==commit) throw new Error('Source commit changed during capture');
 }

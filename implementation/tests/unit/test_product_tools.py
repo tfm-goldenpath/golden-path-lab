@@ -1,0 +1,118 @@
+"""Synthetic version commands. These tests never contact a Docker daemon."""
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+ROOT = Path(__file__).resolve().parents[3]
+CHECK = ROOT / 'src/check-environment.sh'
+PINS = ROOT / 'implementation'
+STUB = r'''#!/bin/bash
+set -eu
+name=${0##*/}
+case $name in
+  uname) if [[ $1 == -m ]]; then echo "${ARCH:-x86_64}"; else echo Linux; fi ;;
+  node) echo "v$NODE_VERSION" ;;
+  npm) echo "${NPM_OUTPUT:-$NPM_VERSION}" ;;
+  kind) echo "kind v$KIND_VERSION" ;;
+  kubectl) printf '{"clientVersion":{"gitVersion":"v%s"}}\n' "$KUBERNETES_VERSION" ;;
+  dockerd) echo "Docker version $DOCKER_VERSION, build test" ;;
+  docker)
+    case "$*" in
+      --version) echo "Docker version $DOCKER_VERSION, build test" ;;
+      'buildx version') name=buildx; echo "github.com/docker/buildx v$BUILDX_VERSION" ;;
+      info) name=daemon ;;
+      'info --format {{.OSType}}/{{.Architecture}}') name=platform; echo "${PLATFORM:-linux/x86_64}" ;;
+      'version --format {{.Server.Version}}') name=server; echo "${SERVER:-$DOCKER_VERSION}" ;;
+      *) exit 98 ;;
+    esac ;;
+  trivy|conftest|cosign|helm|kyverno|act) echo "Version: v${!name}" ;;
+  git|curl) echo "$name test" ;;
+  *) exit 99 ;;
+esac
+[[ $name != "${FAIL:-}" ]] || exit 17
+'''
+
+
+class ProductToolsTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.directory = Path(temp.name)
+        for command in ('dirname', 'awk', 'jq', 'head'):
+            (self.directory / command).symlink_to(shutil.which(command))
+        (self.directory / 'python3').symlink_to(sys.executable)
+        self.env = dict(line.split('=', 1) for line in (PINS / 'versions.env').read_text().splitlines()
+                        if line and not line.startswith('#'))
+        lock = json.loads((PINS / 'tools.lock.json').read_text())
+        self.env.update({name: entry['version'] for name, entry in lock['tools'].items()})
+        self.env.update(PATH=str(self.directory), HOME=str(self.directory))
+        for tool in 'uname node npm docker dockerd kind kubectl git curl make openssl sha256sum tar trivy conftest cosign helm'.split():
+            self.stub(tool)
+
+    def stub(self, tool):
+        path = self.directory / tool
+        path.write_text(STUB)
+        path.chmod(0o755)
+
+    def probe(self, *args, **changes):
+        return subprocess.run(['/bin/bash', CHECK, *args], cwd=self.directory, text=True,
+                              env={**self.env, **changes}, capture_output=True, timeout=10)
+
+    def test_product_modes_separate_daemon_from_client(self):
+        for daemon_probe in ('daemon', 'server', 'platform'):
+            tools = self.probe('--product-tools', FAIL=daemon_probe)
+            self.assertEqual(0, tools.returncode, tools.stderr)
+            self.assertIn('daemon NOT_CHECKED', tools.stdout)
+        full = self.probe('--product')
+        self.assertEqual(0, full.returncode, full.stderr)
+        self.assertIn('Docker server', full.stdout)
+        for result in (tools, full):
+            self.assertNotIn('smoke-env', result.stdout)
+            self.assertNotIn('PASS act', result.stdout)
+            self.assertNotIn('PASS kyverno', result.stdout)
+
+    def test_failed_version_commands_cannot_report_success_even_with_expected_stdout(self):
+        for command in ('uname', 'git', 'curl', 'node', 'npm', 'docker', 'dockerd', 'buildx', 'kind', 'kubectl',
+                        'cosign', 'trivy', 'helm', 'conftest', 'daemon', 'platform', 'server'):
+            with self.subTest(command=command):
+                result = self.probe('--product', FAIL=command)
+                self.assertNotEqual(0, result.returncode)
+                self.assertNotIn('PASS product', result.stdout)
+
+    def test_wrong_host_server_or_locked_tool(self):
+        for changes in (dict(ARCH='arm64'), dict(PLATFORM='linux/arm64'),
+                        dict(SERVER='0.0.0'), dict(NPM_OUTPUT='0.0.0'), dict(cosign='0.0.0')):
+            with self.subTest(changes=changes):
+                self.assertNotEqual(0, self.probe('--product', **changes).returncode)
+        self.assertEqual(2, self.probe('--product', '--tools-only').returncode)
+        self.assertEqual(2, self.probe('--unknown').returncode)
+
+    def test_tar_is_required_before_provisioning(self):
+        (self.directory / 'tar').unlink()
+        for mode in ('--product', '--product-tools'):
+            result = self.probe(mode)
+            self.assertNotEqual(0, result.returncode)
+            self.assertIn('Missing tar', result.stderr)
+
+    def test_legacy_modes_retain_tool_sets_and_diagnostics(self):
+        delivery = self.probe('--delivery')
+        self.assertEqual(0, delivery.returncode, delivery.stderr)
+        self.assertIn('PASS diagnostics. Run make smoke-env', delivery.stdout)
+        for mode in ([], ['--tools-only']):
+            self.assertNotEqual(0, self.probe(*mode).returncode)
+        self.stub('kyverno')
+        self.stub('act')
+        tools = self.probe('--tools-only', FAIL='daemon')
+        self.assertEqual(0, tools.returncode, tools.stderr)
+        for msg in ('PASS act', 'PASS kyverno', 'PASS tools. Run make smoke-env'):
+            self.assertIn(msg, tools.stdout)
+        self.assertNotEqual(0, self.probe(FAIL='daemon').returncode)
+
+
+if __name__ == '__main__':
+    unittest.main()
