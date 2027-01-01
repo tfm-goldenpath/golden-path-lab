@@ -2,7 +2,7 @@
 
 [Product guide](../README.md) · [Laboratory](../../../lab/README.md) ·
 [Current architecture](../../../implementation/docs/EN/architecture.md) ·
-[Canonical inventory](repository-inventory.json)
+[Maintenance inventory](repository-inventory.json) · [O5 source rights review](cloud-execution-plan.md#distribution-rights)
 
 Historical foundation: P01 was documentation and inventory work on `chore/product-foundation`, based on
 fetched main **`76f93355ba78f3735b5e864970c63ab4e12b2b33`**. It kept the then-current
@@ -65,14 +65,14 @@ The optional [context retrieval pilot](context-retrieval.md) records a bounded
 A/B/C comparison; it does not change these navigation or ownership rules.
 
 <!-- inventory-summary:start -->
-928 tracked paths; 569 individually enumerated scripts/helpers/tests.
+998 tracked paths; 633 individually enumerated scripts/helpers/tests.
 
 | Current classification | Paths |
 | --- | ---: |
-| developer | 455 |
+| developer | 479 |
 | generated | 1 |
 | historical | 63 |
-| laboratory | 291 |
+| laboratory | 337 |
 | product | 86 |
 | shared | 32 |
 
@@ -201,7 +201,10 @@ module and not deleted here. Detailed unknowns are in the inventory rows.
 
 The [D5 execution conditions](cloud-execution-plan.md#d5-review) require per-file
 rights review, authorization for a grant and a staffed, tested private channel.
-The ownership inventory establishes maintenance responsibility only. Existing
+The ownership inventory establishes maintenance responsibility only. The
+[O5 rules](distribution-rights.json) classify the earlier #199 tree separately.
+Use the [offline reader](cloud-execution-plan.md#distribution-rights) to inspect
+a path or compare a new tree. Later changes require fresh review. Existing
 vendored licenses remain unchanged. No general reuse grant, verified private
 intake or support commitment is in place. Use Issues only for non-sensitive
 questions. See [reuse and support](../getting-started.md#reuse-and-support).
