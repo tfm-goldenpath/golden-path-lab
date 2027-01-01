@@ -2,6 +2,7 @@
 // projection of the two npm inputs, never a consumer or a Docker build context.
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
+import {setImmediate as nextTurn} from 'node:timers/promises';
 import {lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {join} from 'node:path';
@@ -41,26 +42,42 @@ function installerEnv(stage) {
   return env;
 }
 
-// Wait for the child to close before retiring its working directory, including
-// when only the parent received the cancellation signal.
-async function runNpm(args, cwd, env) {
-  const probe = args[0] === '--version';
-  const child = spawn('npm', [...args, '--prefix', cwd], {cwd, env,
-    stdio:['ignore', probe ? 'pipe' : 'inherit', 'inherit']});
-  let output = '', interrupted;
-  if (probe) child.stdout.on('data', data => { output += data; });
-  const forward = signal => {
-    interrupted = signal;
-    child.kill(signal);
-  };
+// A signal may arrive while synchronous filesystem or Git checks block the
+// event loop. Keep handlers throughout staging and drain pending signals
+// before deciding whether to publish a verified directory.
+async function withStaging(folder, work) {
+  let stage, active, interrupted;
   const signals = ['SIGHUP', 'SIGINT', 'SIGTERM'];
-  for (const signal of signals) process.on(signal, forward);
-  try {
-    const [code, signal] = await once(child, 'close');
-    if (interrupted || code !== 0) throw new Error('npm ' + args[0] + ' stopped: ' + (interrupted || signal || code));
+  function cancel(signal) {
+    interrupted ??= signal;
+    active?.kill(signal);
+  }
+  function checkCancellation() {
+    if (interrupted) throw new Error('Setup interrupted by ' + interrupted);
+  }
+  async function runNpm(args, cwd, env) {
+    checkCancellation();
+    const probe = args[0] === '--version';
+    active = spawn('npm', [...args, '--prefix', cwd], {cwd, env,
+      stdio:['ignore', probe ? 'pipe' : 'inherit', 'inherit']});
+    let output = '';
+    if (probe) active.stdout.on('data', data => { output += data; });
+    const [code, signal] = await once(active, 'close');
+    active = undefined;
+    checkCancellation();
+    if (code !== 0) throw new Error('npm ' + args[0] + ' stopped: ' + (signal || code));
     return output.trim();
+  }
+  for (const signal of signals) process.on(signal, cancel);
+  try {
+    stage = mkdtempSync(join(folder, '.setup-'));
+    await work(stage, runNpm, checkCancellation);
   } finally {
-    for (const signal of signals) process.off(signal, forward);
+    try {
+      if (stage) rmSync(stage, {recursive:true, force:true});
+    } finally {
+      for (const signal of signals) process.off(signal, cancel);
+    }
   }
 }
 
@@ -90,8 +107,7 @@ export async function setup(root) {
       throw new Error('Refusing existing node_modules. Use preflight or a fresh engine.');
   }
   requireFresh();
-  const stage = mkdtempSync(join(folder, '.setup-'));
-  try {
+  await withStaging(folder, async (stage, runNpm, checkCancellation) => {
     const cwd = join(stage, 'inputs'), env = installerEnv(stage);
     mkdirSync(cwd);
     for (const [file, value] of [['package.json', projection.manifest], ['package-lock.json', projection.lock]])
@@ -106,10 +122,12 @@ export async function setup(root) {
       throw new Error('Unexpected installed package');
     checkPackages(projection, modules);
     readInputs(root, revision);
+    // Two turns guarantee a poll phase even when the child closed in this tick.
+    await nextTurn();
+    await nextTurn();
+    checkCancellation();
     requireFresh();
     renameSync(modules, destination);
-  } finally {
-    rmSync(stage, {recursive:true, force:true});
-  }
+  });
   console.log('Installed ' + projection.names.size + ' locked schema packages. Run bash bin/deliver preflight to check readiness.');
 }
