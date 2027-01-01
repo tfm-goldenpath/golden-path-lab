@@ -13,15 +13,50 @@ La opción de desarrollo local `--admission-backend experimental-envelope` permi
 
 ## Requisitos y capacidad
 
-Usa Linux AMD64, el entorno Codespaces/devcontainer fijado, Docker y red. Desde
-la raíz del repositorio, añade las herramientas locales a PATH si hace falta,
-instala las dependencias de esquemas solo si faltan y comprueba el entorno:
+Empieza en la raíz de un motor de confianza confirmado en Git sobre Linux AMD64.
+Necesitas Bash, utilidades GNU, Git, Python 3, make, tar, curl, jq y OpenSSL.
+Incluye en PATH Node, npm, Docker CLI y dockerd, Buildx, kind y kubectl en las
+[versiones fijadas](../../implementation/versions.env) y Trivy, Conftest, Cosign y
+Helm según el [lock](../../implementation/tools.lock.json). El producto prescinde
+del editor, credenciales de IA, act y la CLI de Kyverno. La admisión de Kyverno
+sigue vigente durante la entrega.
+Instala Buildx para todo el sistema. La entrega usa una configuración privada
+de Docker. La comprobación de producto omite los plugins y contextos personales.
+Usa un endpoint local y comprueba el acceso al socket.
 
 ```bash
-export PATH="$PWD/implementation/.tools/bin:$PATH"
-make -C implementation setup-validation  # Solo si faltan las dependencias fijadas.
-make -C implementation doctor
+bash bin/deliver preflight --tools-only
+bash bin/deliver setup  # Solo si faltan los módulos de validación del motor.
+# Arranca el daemon local de Docker antes de la comprobación completa.
+bash bin/deliver preflight
 ```
+
+`setup` requiere acceso al registro y las versiones fijadas de Node y npm.
+Comprueba `implementation/versions.env` y prepara como entrada temporal de npm
+solo los archivos `package.json` y `package-lock.json` de `implementation/tooling/`
+confirmados en Git. `npm ci --ignore-scripts --no-audit --no-fund` instala Ajv y
+sus dependencias, sin la CLI del devcontainer. No envía nada a Docker ni sustituye
+módulos existentes. Usa entradas regulares sin enlaces (0600, 0640 o 0644).
+Tras el éxito solo conserva `implementation/tooling/node_modules`. Retira su
+directorio temporal y caché en fallos ordinarios e interrupciones gestionadas.
+Tras una terminación forzosa o daños, usa otra copia limpia de confianza.
+
+El preflight fijo omite los directorios generados `node_modules`, `.tools` y
+`__pycache__` en la selección. Conserva intactas las entradas rastreadas.
+La entrega fija también exige que `git diff --quiet HEAD -- .` en la raíz
+del repositorio pase, incluso para cambios rastreados fuera de esa selección.
+
+`preflight` comprueba en modo de solo lectura las entradas confirmadas y versiones
+de herramientas. La comprobación completa exige además el servidor Docker, Ajv
+local y los archivos fijados de CycloneDX, incluida LICENSE. Añade `--consumer PATH`
+a cualquiera de las dos comprobaciones para un repositorio [Node](consumer-quickstart.md)
+o [Java](java-consumer-quickstart.md) confirmado. Si falla, revisa el commit, PATH y
+el acceso al socket. El éxito no concede autorización y deja sin comprobar capacidad,
+construcción y admisión. La entrega requiere red y sus propios controles.
+
+**Mantenimiento.** Conserva el repositorio completo y el devcontainer. Usa
+`make -C implementation setup-validation` y `make -C implementation doctor`
+para las herramientas y pruebas de entorno del repositorio.
 
 Confirma la fuente en Git antes de ejecutar. Se rechazan cambios versionados y
 archivos sin seguimiento en las entradas seleccionadas. Cada entrega recibe una
@@ -33,17 +68,17 @@ Comprueba capacidad real; usa la raíz de Docker indicada por el comando:
 ```bash
 nproc
 free -h
-docker info --format '{{.DockerRootDir}}'
-df -h /workspaces /tmp /var/lib/docker
-df -i /workspaces /tmp /var/lib/docker
-docker system df
+docker_root=$(DOCKER_CONFIG=/proc/self docker info --format '{{.DockerRootDir}}')
+df -h -- "$PWD/implementation" /tmp "$docker_root"
+df -i -- "$PWD/implementation" /tmp "$docker_root"
+DOCKER_CONFIG=/proc/self docker system df
 ```
 
 Conserva **3 GiB de reserva más crecimiento por operación**: inicialmente 5 GiB
 para Docker en frío (unos **8 GiB libres en total**), 512 MiB para evidencias en
 su filesystem y 2 GiB de trabajo de DB antes del análisis. Estos controles pueden
 detener la ejecución; 32 GB nominales no equivalen a espacio libre. Un `/tmp`
-separado no aumenta `/workspaces`. Ejecuta un solo clúster/integración local a la
+separado no aumenta el espacio del checkout. Ejecuta un solo clúster/integración local a la
 vez. No reduzcas controles ni elimines recursos ajenos para forzar una ejecución.
 
 ## Ejecutar

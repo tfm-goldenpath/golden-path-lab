@@ -14,8 +14,7 @@ antes de copiar o adaptar la plantilla, incluidos su workflow y ejemplos.
 
 ## Crear y fijar
 
-Utilice las herramientas fijadas del devcontainer/Codespaces Linux AMD64 y las
-[comprobaciones de capacidad](legitimate-delivery.md#preparar-y-ejecutar).
+Siga la [preparación y los controles de capacidad para Linux AMD64](legitimate-delivery.md#preparar-y-ejecutar).
 Docker requiere **3 GiB de reserva más 5 GiB de crecimiento en frío**; evidencia y
 base de datos tienen sus propios márgenes. Inspeccione `/tmp`, memoria,
 contenedores, volúmenes y builders. Ejecute una entrega cada vez; no elimine
@@ -32,10 +31,7 @@ SERVICE_REPOSITORY=https://your-source-host.example/your-team/your-service
 git clone --no-checkout https://github.com/tfm-goldenpath/golden-path-lab "$ENGINE"
 git -C "$ENGINE" fetch origin "$ENGINE_SHA"
 git -C "$ENGINE" checkout --detach "$ENGINE_SHA"
-export PATH="$ENGINE/implementation/.tools/bin:$PATH"
-# Herramientas fijadas del devcontainer; instalar dependencias de validación solo si faltan.
-make -C "$ENGINE/implementation" setup-validation
-make -C "$ENGINE/implementation" doctor
+bash "$ENGINE/bin/deliver" setup  # Solo si faltan los módulos de validación del motor.
 bash "$ENGINE/bin/deliver" init "$CONSUMER" \
   --repository "$SERVICE_REPOSITORY" --engine-commit "$ENGINE_SHA"
 git -C "$CONSUMER" init
@@ -116,7 +112,7 @@ python3 -B -E -S "$ENGINE/implementation/scripts/dependencies/maintenance.py" in
 ```
 
 Tras el commit, exija `current` e inventario `compatible` (ambos con salida 0).
-Ejecute `check` y las pruebas siguientes antes de plantearse la entrega.
+Ejecute `preflight` y las pruebas siguientes antes de plantearse la entrega.
 La coincidencia no demuestra seguridad ni autoriza el despliegue. Para recuperar,
 restaure juntos el pin y los fijos desde una revisión aprobada cuya seguridad
 siga verificada. Conserve los cambios ajenos y repita los controles con ese motor.
@@ -132,10 +128,11 @@ análisis de vulnerabilidades y la admisión.
 
 ## Comprobar y entregar
 
-Desde el consumidor o cualquier directorio:
+Ejecute desde cualquier directorio. Se conserva `check --consumer PATH` para
+los scripts que usan su salida de captura. Use `preflight` para comprobar también Ajv local.
 
 ```bash
-bash "$ENGINE/bin/deliver" check --consumer "$CONSUMER"
+bash "$ENGINE/bin/deliver" preflight --consumer "$CONSUMER"
 npm ci --prefix "$CONSUMER/service" --ignore-scripts --no-audit --no-fund
 npm test --prefix "$CONSUMER/service"
 bash "$ENGINE/bin/deliver" local --consumer "$CONSUMER"

@@ -147,6 +147,17 @@ class ScopeTests(unittest.TestCase):
                     self.assertEqual(scope.envelope_jobs(paths), ['producer', 'admission'])
         self.assertEqual(scope.envelope_jobs([profile, observations, 'future-tool']), list(scope.ENVELOPE_JOBS))
 
+    def test_product_prerequisites_run_in_the_existing_producer_before_delivery(self):
+        exercise = 'implementation/tests/integration/product-preflight.py'
+        for path in (exercise, 'src/preflight.mjs', 'src/setup.mjs', 'src/check-environment.sh',
+                     'implementation/tooling/package-lock.json', 'implementation/versions.env'):
+            with self.subTest(path=path):
+                self.assertIn('producer', scope.envelope_jobs([path]))
+        workflow = (script.parents[2] / '.github/workflows/experimental-envelope.yml').read_text()
+        block = workflow.split('\n  producer:\n', 1)[1].split('\n  controller:', 1)[0]
+        self.assertIn('make -C implementation doctor\n            python3 -B -I -S ' + exercise + '\n', block)
+        self.assertLess(block.index(exercise), block.index('experimental-envelope-delivery.sh'))
+
     def test_known_experimental_inputs_keep_their_scopes(self):
         for name, jobs in [
             ('experimental-envelope-crypto.py', ['selection', 'producer']),
