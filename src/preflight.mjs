@@ -3,7 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {join, posix, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {canonical, captureConsumer, head, snapshot} from './consumer.mjs';
-import {deliverySources} from './delivery-source.mjs';
+import {deliveryGenerated, deliverySources} from './delivery-source.mjs';
 import {checkLocalSchema} from './validate-sbom-schema.mjs';
 
 export function preflight(engine, consumer, toolsOnly) {
@@ -18,9 +18,10 @@ export function preflight(engine, consumer, toolsOnly) {
     // Use the fixed selection with the same two-way HEAD check as the consumer.
     // A one-way walk of the checkout cannot detect a missing committed child.
     const paths = deliverySources.map(name => posix.join('implementation', name));
-    const fixed = snapshot(engine, paths, true, commit);
+    const fixed = snapshot(engine, paths, true, commit, undefined, deliveryGenerated);
     if (!fixed.files.some(f => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(f.path)))
       throw new Error('Fixed workflow policy inputs are missing.');
+    console.log('Selected inputs only. Repository-wide tracked changes NOT_CHECKED.');
   }
   console.log('PASS committed inputs for ' + profile + ' at engine ' + commit);
   execFileSync('bash', [join(engine, 'src/check-environment.sh'), toolsOnly ? '--product-tools' : '--product'],

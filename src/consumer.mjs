@@ -37,7 +37,7 @@ export function canonical(root) {
 // Snapshot every selected byte, including ignored/untracked additions, plus modes.
 // Node root node_modules / Java root target are excluded by their fixed Docker allowlists.
 // Engine-generated Python caches are outside committed runtime inputs.
-export function snapshot(root,selection,engine,commit,profile=CONSUMER_PROFILE) {
+export function snapshot(root,selection,engine,commit,profile=CONSUMER_PROFILE,generatedDirectory=null) {
   if(!/^[a-f0-9]{40}$/.test(commit)) throw new Error('Snapshot requires an exact resolved commit');
   requireHead(root,commit);
   const excluded=name=>(engine && name.split('/').includes('__pycache__')) || (!engine && (profile===JAVA_PROFILE ? (name==='service/target' || name.startsWith('service/target/')) : (name==='service/node_modules' || name.startsWith('service/node_modules/'))));
@@ -58,6 +58,13 @@ export function snapshot(root,selection,engine,commit,profile=CONSUMER_PROFILE) 
     if(stat.isSymbolicLink() || fs.realpathSync(file)!==file) throw new Error('Symlink in selected input: '+name);
     if(stat.isDirectory()) {
       for(const child of fs.readdirSync(file).sort()) {
+        // Fixed delivery ignores generated directories. Never weaken the
+        // committed inventory above, follow an alias or hide a regular file.
+        if(generatedDirectory?.(child)) {
+          if(!fs.lstatSync(path.join(file,child)).isDirectory())
+            throw new Error('Expected generated directory: '+name+'/'+child);
+          continue;
+        }
         if(excluded(name+'/'+child)) continue;
         walk(name+'/'+child);
       }
