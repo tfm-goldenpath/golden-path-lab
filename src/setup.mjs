@@ -1,0 +1,85 @@
+// Bootstrap on a trusted Linux host. The installer receives only a private
+// projection of the two npm inputs, never a consumer or a Docker build context.
+import {execFileSync} from 'node:child_process';
+import {lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {join} from 'node:path';
+import {canonical, head, snapshot} from './consumer.mjs';
+import {checkPackages, schemaProjection} from './validate-sbom-schema.mjs';
+
+const tooling = 'implementation/tooling';
+const inputs = ['implementation/versions.env', tooling + '/package.json', tooling + '/package-lock.json'];
+
+function readInputs(root, revision) {
+  // Reject aliases and special files before the snapshot can open any inputs.
+  for (const dir of ['implementation', tooling])
+    if (!lstatSync(join(root, dir)).isDirectory()) throw new Error('Expected a real directory: ' + dir);
+  for (const name of inputs) {
+    const stat = lstatSync(join(root, name));
+    if (!stat.isFile() || stat.nlink !== 1 || ![0o600, 0o640, 0o644].includes(stat.mode & 0o7777))
+      throw new Error('Expected an unlinked regular 0600/0640/0644 input: ' + name);
+  }
+  const {files} = snapshot(root, inputs, true, revision);
+  return inputs.map(name => {
+    const bytes = readFileSync(join(root, name));
+    if (files.find(file => file.path === name)?.sha256 !== createHash('sha256').update(bytes).digest('hex'))
+      throw new Error('Setup input changed: ' + name);
+    return bytes.toString('utf8');
+  });
+}
+
+function installerEnv(stage) {
+  // Neither project npmrc, caller credentials, inherited Node options nor a
+  // shared package cache are inputs. Preserve host TLS and proxy settings.
+  const env = {PATH:process.env.PATH, HOME:stage, TMPDIR:stage,
+    npm_config_userconfig:join(stage,'user.npmrc'), npm_config_globalconfig:join(stage,'global.npmrc'),
+    npm_config_cache:join(stage,'cache'), npm_config_update_notifier:'false',
+    npm_config_bin_links:'false', npm_config_workspaces:'false'};
+  for (const key of ['https_proxy','http_proxy','no_proxy','HTTPS_PROXY','HTTP_PROXY','NO_PROXY',
+    'NODE_EXTRA_CA_CERTS','SSL_CERT_FILE']) if (process.env[key]) env[key] = process.env[key];
+  return env;
+}
+
+export function setup(root) {
+  const revision = head(canonical(root));
+  const folder = join(root, tooling), destination = join(folder, 'node_modules');
+  const [versions, manifest, lock] = readInputs(root, revision);
+  const projection = schemaProjection(JSON.parse(manifest), JSON.parse(lock));
+  function pin(key) {
+    const lines = versions.split('\n').filter(line => line.startsWith(key + '='));
+    const version = lines[0]?.slice(key.length + 1);
+    if (lines.length !== 1 || !/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Invalid pin: ' + key);
+    return version;
+  }
+  if (process.platform !== 'linux' || process.arch !== 'x64' || process.versions.node !== pin('NODE_VERSION'))
+    throw new Error('Use the pinned Linux AMD64 Node runtime.');
+  function requireFresh() {
+    if (lstatSync(destination, {throwIfNoEntry:false}))
+      throw new Error('Refusing existing node_modules. Use preflight or a fresh engine.');
+  }
+  requireFresh();
+  const stage = mkdtempSync(join(folder, '.setup-'));
+  try {
+    const cwd = join(stage, 'inputs'), env = installerEnv(stage);
+    mkdirSync(cwd);
+    for (const [file, value] of [['package.json', projection.manifest], ['package-lock.json', projection.lock]])
+      writeFileSync(join(cwd, file), JSON.stringify(value) + '\n', {flag:'wx', mode:0o600});
+    const npm = pin('NPM_VERSION');
+    // Even --version otherwise scans ancestor package.json files for workspaces.
+    if (execFileSync('npm', ['--version','--prefix',cwd], {cwd, env, encoding:'utf8'}).trim() !== npm)
+      throw new Error('Use npm ' + npm);
+    execFileSync('npm', ['ci','--ignore-scripts','--no-audit','--no-fund','--prefix',cwd],
+      {cwd, env, stdio:['ignore','inherit','inherit']});
+    const modules = join(cwd,'node_modules');
+    if (!lstatSync(modules).isDirectory() ||
+        readdirSync(modules).some(name => name !== '.package-lock.json' && !projection.names.has(name)))
+      throw new Error('Unexpected installed package');
+    checkPackages(projection, modules);
+    readInputs(root, revision);
+    requireFresh();
+    renameSync(modules, destination);
+  } finally {
+    rmSync(stage, {recursive:true, force:true});
+  }
+  console.log('Installed ' + projection.names.size + ' locked schema packages. Run bash bin/deliver preflight to check readiness.');
+}
