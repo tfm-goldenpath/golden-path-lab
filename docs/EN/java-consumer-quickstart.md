@@ -24,11 +24,10 @@ before copying or adapting the starter, including its workflow and examples.
 Follow the [Linux AMD64 setup](legitimate-delivery.md#prerequisites-and-invocation)
 with a separate Git consumer. The container test needs no host JDK.
 Inspect CPU/RAM, `df -B1`, `df -i`, Docker containers, volumes and builders first.
-The Java cold-start gate requires **10 GiB free on Docker storage** (3 GiB reserve,
-5 GiB existing cold growth, 2 GiB Java allowance). Test output needs 3.5 GiB free and
-the temporary filesystem needs 5 GiB. During delivery, the Java DB source and
-snapshot filesystems each need 7 GiB free. Allowances can accumulate on shared
-filesystems. Measure actual growth before each protected stage.
+Before infrastructure, allow **10 GiB** for dedicated Docker storage or
+**18.5 GiB** if the workspace, Docker, DB snapshot and scanner cache share
+one device. Test output needs 3.5 GiB free and the temporary filesystem
+needs 5 GiB. Measure actual growth before each protected stage.
 Tests use two CPUs, 1 GiB RAM, one Maven/Surefire worker and a fresh temporary
 repository. Run one workload at a time. `/tmp` helps only if it is a separate,
 sufficiently large mount; it does not enlarge Docker storage. Never prune another

@@ -32,6 +32,7 @@ case $name in
       *) exit 98 ;;
     esac ;;
   trivy|conftest|cosign|helm|kyverno|act) echo "Version: v${!name}" ;;
+  free|nproc|df) echo "$name" >> "$HOME/measurements"; exit 99 ;;
   git|curl) echo "$name test" ;;
   *) exit 99 ;;
 esac
@@ -52,7 +53,7 @@ class ProductToolsTests(unittest.TestCase):
         lock = json.loads((PINS / 'tools.lock.json').read_text())
         self.env.update({name: entry['version'] for name, entry in lock['tools'].items()})
         self.env.update(PATH=str(self.directory), HOME=str(self.directory))
-        for tool in 'uname node npm docker dockerd kind kubectl git curl make openssl sha256sum tar trivy conftest cosign helm'.split():
+        for tool in 'uname node npm docker dockerd kind kubectl git curl make openssl sha256sum tar trivy conftest cosign helm free nproc df'.split():
             self.stub(tool)
 
     def stub(self, tool):
@@ -105,6 +106,46 @@ class ProductToolsTests(unittest.TestCase):
             result = self.probe(mode)
             self.assertNotEqual(0, result.returncode)
             self.assertIn('Missing tar', result.stderr)
+
+    def test_product_requires_capacity_commands_without_measuring(self):
+        for name in ('free', 'nproc', 'df'):
+            (self.directory / name).unlink()
+            for mode in ('--product', '--product-tools'):
+                with self.subTest(name=name, mode=mode):
+                    result = self.probe(mode)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('Missing ' + name, result.stderr)
+                    self.assertNotIn('PASS product', result.stdout)
+            self.stub(name)
+        for mode in ('--product', '--product-tools'):
+            self.assertEqual(self.probe(mode).returncode, 0)
+        self.assertFalse((self.directory / 'measurements').exists())
+
+    def test_python_floor_and_required_apis_are_product_only(self):
+        python = self.directory / 'python3'
+        python.unlink()
+        python.write_text('#!/bin/bash\n'
+                          'if [[ $4 == -c ]]; then\n'
+                          '  exec "$REAL_PYTHON" -B -I -S -c "$FIXTURE; $5"\n'
+                          'fi\nexec "$REAL_PYTHON" "$@"\n')
+        python.chmod(0o700)
+        for fixture in ('import sys; sys.version_info=(3,10,14)',
+                        'import pathlib; del pathlib.PurePath.is_relative_to',
+                        'import shutil; shutil.rmtree=lambda path: None',
+                        'import sys; sys.exit(0)'):
+            for mode in ('--product', '--product-tools'):
+                with self.subTest(fixture=fixture, mode=mode):
+                    result = self.probe(mode, REAL_PYTHON=sys.executable, FIXTURE=fixture)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertIn('Python 3.11', result.stderr)
+                    self.assertNotIn('PASS product', result.stdout)
+        for name in ('free', 'nproc', 'df'):
+            (self.directory / name).unlink()
+        self.stub('act')
+        self.stub('kyverno')
+        for args in ([], ['--tools-only'], ['--delivery']):
+            result = self.probe(*args, REAL_PYTHON=sys.executable, FIXTURE='import sys; sys.exit(1)')
+            self.assertEqual(result.returncode, 0, result.stderr)
 
     def test_legacy_modes_retain_tool_sets_and_diagnostics(self):
         delivery = self.probe('--delivery')

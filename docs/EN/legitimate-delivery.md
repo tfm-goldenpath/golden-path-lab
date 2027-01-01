@@ -14,7 +14,10 @@ The local development option `--admission-backend experimental-envelope` trials 
 ## Prerequisites and capacity
 
 Start at a trusted, committed engine root on Linux AMD64. Provide Bash, GNU
-utilities, Git, Python 3, make, tar, curl, jq and OpenSSL. Put Node, npm, Docker
+utilities (including `nproc` and `df`), `free` (procps), Git, Python 3.11+,
+make, tar, curl, jq and OpenSSL. Both product modes check the commands and
+Python APIs, including safe descriptor-relative cleanup for Java. Capacity
+is measured separately. Put Node, npm, Docker
 CLI and dockerd, Buildx, kind and kubectl on PATH at the [pinned versions](../../implementation/versions.env).
 Use [locked](../../implementation/tools.lock.json) Trivy, Conftest, Cosign and Helm.
 The product needs neither an editor nor AI credentials, act or the Kyverno CLI.
@@ -71,12 +74,18 @@ df -i -- "$PWD/implementation" /tmp "$docker_root"
 DOCKER_CONFIG=/proc/self docker system df
 ```
 
-Keep **3 GiB reserve plus operation-specific growth**: initially 5 GiB for cold
-Docker growth (about **8 GiB free total**), 512 MiB for evidence on its filesystem,
-and a 2-GiB DB working allowance before analysis. These checks can stop a run;
-nominal 32-GB disk size is not free capacity. Separate `/tmp` capacity does not
-increase space in the checkout. Run one local cluster/integration at a time. Never lower
-the checks or prune unrelated resources to force execution.
+Before infrastructure, [delivery](../../src/lib/local-delivery.sh) reserves 3 GiB
+once per device and adds growth for each path on it. If Docker has a dedicated
+device it needs 8 GiB free for fixed/Node or 10 GiB for Java. If all four paths
+share a device, use the following minimums in GiB.
+
+| Profile | Reserve + workspace + Docker + DB snapshot + scanner cache | Free |
+| --- | --- | ---: |
+| Fixed / Node | 3 + 0.5 + 5 + 2 + 2 | **12.5 GiB** |
+| Java | 3 + 0.5 + 7 + 4 + 4 | **18.5 GiB** |
+
+Check actual free space and inodes at each stage. Other gates still apply.
+Run one integration at a time. Never lower checks or prune unrelated resources.
 
 ## Run
 

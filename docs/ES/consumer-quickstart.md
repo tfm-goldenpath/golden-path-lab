@@ -15,8 +15,8 @@ antes de copiar o adaptar la plantilla, incluidos su workflow y ejemplos.
 ## Crear y fijar
 
 Siga la [preparación y los controles de capacidad para Linux AMD64](legitimate-delivery.md#preparar-y-ejecutar).
-Docker requiere **3 GiB de reserva más 5 GiB de crecimiento en frío**; evidencia y
-base de datos tienen sus propios márgenes. Inspeccione `/tmp`, memoria,
+Prevea **8 GiB** en un dispositivo exclusivo para Docker o **12,5 GiB** antes de
+crear infraestructura si trabajo, Docker, copia de DB y caché comparten dispositivo. Inspeccione `/tmp`, memoria,
 contenedores, volúmenes y builders. Ejecute una entrega cada vez; no elimine
 recursos ajenos ni evidencias para liberar espacio.
 

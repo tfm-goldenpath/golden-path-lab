@@ -15,8 +15,8 @@ before copying or adapting the starter, including its workflow and examples.
 ## Create and pin
 
 Follow the [Linux AMD64 setup and capacity checks](legitimate-delivery.md#prerequisites-and-invocation).
-Docker needs **3 GiB reserve plus 5 GiB cold growth**, with separate evidence and
-DB allowances. Inspect `/tmp`, memory and existing containers/volumes/builders.
+Allow **8 GiB** for dedicated Docker storage or **12.5 GiB** with the workspace,
+Docker, DB snapshot and scanner cache on one device before infrastructure. Inspect `/tmp`, memory and existing containers/volumes/builders.
 Run one delivery at a time; never prune unrelated resources or evidence.
 
 Select a reviewed **full 40-character engine commit**, then fetch that exact

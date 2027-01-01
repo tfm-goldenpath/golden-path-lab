@@ -20,11 +20,11 @@ antes de copiar o adaptar la plantilla, incluidos su workflow y ejemplos.
 Siga la [preparación para Linux AMD64](legitimate-delivery.md#preparar-y-ejecutar)
 con un consumidor Git independiente. La prueba en contenedor prescinde del JDK
 local. Inspeccione CPU/RAM,
-`df -B1`, `df -i`, contenedores, volúmenes y builders. Docker necesita **10 GiB
-libres**: reserva de 3 GiB, crecimiento existente de 5 GiB y margen Java de 2 GiB.
-La salida de pruebas necesita 3,5 GiB libres y el sistema temporal, 5 GiB.
-Durante la entrega, el origen y la instantánea de la DB requieren 7 GiB cada uno. Si
-comparten filesystem, los márgenes pueden acumularse: compruebe crecimiento real.
+`df -B1`, `df -i`, contenedores, volúmenes y builders. Antes de crear infraestructura,
+prevea **10 GiB** en un dispositivo exclusivo para Docker o **18,5 GiB** si
+trabajo, Docker, copia de DB y caché comparten dispositivo. La salida de pruebas
+requiere 3,5 GiB libres y el sistema temporal, 5 GiB. Mida el crecimiento real
+antes de cada etapa protegida.
 Las pruebas usan dos CPU, 1 GiB, un worker y repositorio Maven temporal nuevo.
 Ejecute un trabajo cada vez. `/tmp` solo aporta capacidad si su montaje es distinto;
 no amplía Docker. No borre recursos ajenos ni evidencias históricas.

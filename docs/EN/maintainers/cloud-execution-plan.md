@@ -609,7 +609,8 @@ Docker/workspace backing filesystems; model peak build/scanner/package growth.
 Preserve existing preflight gates: local delivery's 3 GiB reserve plus planned
 growth: 0.5 GiB for evidence, cold Docker growth of 5 GiB Node / 7 GiB Java, and
 snapshot/cache checks of 2 GiB Node / 4 GiB Java each at applicable checkpoints.
-These are per-path checks, not proof that cumulative growth fits a shared filesystem.
+Local delivery adds the allowances by device. See the [capacity examples](../legitimate-delivery.md#prerequisites-and-invocation).
+Product preflight checks prerequisites only.
 Final release preparation also protects 10,000 free inodes plus output growth.
 Quality and lane-specific limits remain authoritative. No smaller gate to force a
 pass. Avoid duplicate DBs/contexts, and do not infer capacity from a GitHub plan.

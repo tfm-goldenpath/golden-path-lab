@@ -14,7 +14,10 @@ La opción de desarrollo local `--admission-backend experimental-envelope` permi
 ## Requisitos y capacidad
 
 Empieza en la raíz de un motor de confianza confirmado en Git sobre Linux AMD64.
-Necesitas Bash, utilidades GNU, Git, Python 3, make, tar, curl, jq y OpenSSL.
+Necesitas Bash, utilidades GNU (incluidos `nproc` y `df`), `free` (procps), Git,
+Python 3.11+, make, tar, curl, jq y OpenSSL. Ambos modos de producto comprueban
+los comandos y las API de Python, incluida la limpieza segura mediante descriptor
+de directorio para Java. La capacidad se mide por separado.
 Incluye en PATH Node, npm, Docker CLI y dockerd, Buildx, kind y kubectl en las
 [versiones fijadas](../../implementation/versions.env) y Trivy, Conftest, Cosign y
 Helm según el [lock](../../implementation/tools.lock.json). El producto prescinde
@@ -74,12 +77,19 @@ df -i -- "$PWD/implementation" /tmp "$docker_root"
 DOCKER_CONFIG=/proc/self docker system df
 ```
 
-Conserva **3 GiB de reserva más crecimiento por operación**: inicialmente 5 GiB
-para Docker en frío (unos **8 GiB libres en total**), 512 MiB para evidencias en
-su filesystem y 2 GiB de trabajo de DB antes del análisis. Estos controles pueden
-detener la ejecución; 32 GB nominales no equivalen a espacio libre. Un `/tmp`
-separado no aumenta el espacio del checkout. Ejecuta un solo clúster/integración local a la
-vez. No reduzcas controles ni elimines recursos ajenos para forzar una ejecución.
+Antes de crear infraestructura, la [entrega](../../src/lib/local-delivery.sh)
+reserva 3 GiB una vez por dispositivo y suma el crecimiento de cada ruta del
+mismo dispositivo. Si Docker usa un dispositivo exclusivo, necesita 8 GiB libres
+para fijo/Node o 10 GiB para Java. Si las cuatro rutas comparten dispositivo,
+aplica estos mínimos en GiB.
+
+| Perfil | Reserva + trabajo + Docker + copia de DB + caché del escáner | Espacio libre |
+| --- | --- | ---: |
+| Fijo / Node | 3 + 0,5 + 5 + 2 + 2 | **12,5 GiB** |
+| Java | 3 + 0,5 + 7 + 4 + 4 | **18,5 GiB** |
+
+Comprueba espacio e inodos libres en cada etapa. Conserva los demás controles.
+Ejecuta una integración cada vez. Nunca reduzcas controles ni borres recursos ajenos.
 
 ## Ejecutar
 

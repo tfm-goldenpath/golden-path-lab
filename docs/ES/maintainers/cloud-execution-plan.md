@@ -624,8 +624,9 @@ filesystems reales de Docker/workspace; calcular crecimiento máximo de construc
 análisis y paquete. Conservar los preflights existentes: entrega local reserva
 3 GiB más crecimiento; prevé 0,5 GiB para evidencia, 5 GiB de Docker para Node o
 7 GiB para Java, y 2 GiB para cada snapshot/caché de análisis en Node o 4 GiB en
-Java en los checkpoints aplicables. Son comprobaciones por ruta, no prueba de que
-la suma de crecimientos cabe en un filesystem compartido. El helper de release
+Java en los checkpoints aplicables. La entrega local acumula los márgenes por
+dispositivo. Véanse los [ejemplos de capacidad](../legitimate-delivery.md#preparar-y-ejecutar).
+El preflight de producto comprueba solo los requisitos previos. El helper de release
 conserva también 10 000 inodos libres además del crecimiento previsto. Los límites
 de calidad y carril siguen siendo obligatorios. No reducir puertas para forzar un
 PASS. Evitar DB/contextos duplicados y no inferir capacidad de una suscripción GitHub.
