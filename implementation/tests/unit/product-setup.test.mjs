@@ -1,5 +1,4 @@
-// Isolated Git fixtures. The npm double inspects the exact context and fails
-// deliberately. A successful real installation is a separate integration test.
+// Isolated Git fixtures. The npm double inspects inputs without network access.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -15,7 +14,7 @@ const files = [
   'implementation/tooling/package.json', 'implementation/tooling/package-lock.json',
 ];
 
-function fixture(t, interrupt = false) {
+function fixture(t, mode = 'failure') {
   const root = fs.mkdtempSync(join(tmpdir(), 'product setup '));
   t.after(() => fs.rmSync(root, {recursive:true, force:true}));
   const engine = join(root, 'engine'), tools = join(root, 'tools');
@@ -67,9 +66,25 @@ for (const name of ['package.json', 'package-lock.json']) {
 assert.deepEqual(JSON.parse(fs.readFileSync('package.json')), ${JSON.stringify(manifest)});
 assert.deepEqual(JSON.parse(fs.readFileSync('package-lock.json')), ${JSON.stringify(lock)});
 fs.mkdirSync('node_modules');
-fs.writeFileSync('node_modules/partial', 'incomplete');
 fs.appendFileSync(log, 'inspected\\n');
-if (${interrupt}) {
+const mode = ${JSON.stringify(mode)};
+if (mode !== 'failure' && mode !== 'interrupt') {
+  const lock = JSON.parse(fs.readFileSync('package-lock.json'));
+  for (const [path, pin] of Object.entries(lock.packages)) {
+    if (!path) continue;
+    const name = path.slice('node_modules/'.length);
+    const version = mode === 'wrong-version' && name === 'ajv' ? '0.0.0' : pin.version;
+    fs.mkdirSync(path);
+    fs.writeFileSync(path + '/package.json', JSON.stringify({name, version, dependencies:pin.dependencies}));
+  }
+  if (mode === 'tamper')
+    fs.appendFileSync(${JSON.stringify(join(tooling, 'package.json'))}, ' ');
+  if (mode === 'launcher') fs.mkdirSync('node_modules/@devcontainers/cli', {recursive:true});
+  if (mode === 'stop-at-recheck') fs.writeFileSync(log + '.pid', String(process.ppid));
+  process.exit(0);
+}
+fs.writeFileSync('node_modules/partial', 'incomplete');
+if (mode === 'interrupt') {
   process.on('SIGTERM', () => {
     fs.appendFileSync(log, 'child stopped\\n');
     process.exit(0);
@@ -79,6 +94,17 @@ if (${interrupt}) {
 } else process.exit(87);
 `, {mode:0o700});
 
+  if (mode === 'stop-at-recheck') {
+    // Signal only our setup process from its first post-install Git call.
+    fs.writeFileSync(join(tools, 'git'), `#!/bin/bash
+pid=${JSON.stringify(marker + '.pid')}
+if [[ -f "$pid" && "$(<"$pid")" == "$PPID" ]]; then
+  kill -TERM "$PPID"
+fi
+exec /usr/bin/git "$@"
+`, {mode:0o700});
+  }
+
   function run(args = [], checkout = engine) {
     const r = spawnSync('bash', [join(checkout, 'bin/deliver'), 'setup', ...args], {
       cwd:root, encoding:'utf8', timeout:8000,
@@ -87,7 +113,8 @@ if (${interrupt}) {
     });
     assert.ifError(r.error);
     assert.equal(r.signal, null);
-    assert.notEqual(r.status, 0, 'setup reported success');
+    if (mode === 'success') assert.equal(r.status, 0, r.stderr);
+    else assert.notEqual(r.status, 0, 'setup reported success');
     assert.doesNotMatch(r.stdout + r.stderr, /SETUP_DECOY_237/);
     assert.deepEqual(fs.readdirSync(scratch), []);
     return r;
@@ -165,7 +192,7 @@ test('setup protects existing dependencies and rejects an inconsistent committed
 });
 
 test('setup waits for the interrupted installer and removes partial staging', t => {
-  const {tooling, marker, run} = fixture(t, true);
+  const {tooling, marker, run} = fixture(t, 'interrupt');
   const before = fs.readdirSync(tooling);
   const result = run();
   assert.match(result.stderr, /SIGTERM/);
@@ -181,3 +208,34 @@ test('setup rejects alternate shell assignments in committed version pins', t =>
   git('commit', '-qam', 'Ambiguous pin');
   reject();
 });
+
+// A synthetic install creates metadata only. Real npm and module loading run in
+// the independent extraction exercise.
+test('setup promotes exactly the locked schema packages and retires staging', t => {
+  const {tooling, run, marker} = fixture(t, 'success');
+  const result = run();
+  assert.match(result.stdout, /Installed \d+ locked schema packages/);
+  const modules = join(tooling, 'node_modules');
+  const lock = JSON.parse(fs.readFileSync(join(tooling, 'package-lock.json')));
+  const expected = Object.keys(lock.packages).filter(p => p && p !== 'node_modules/@devcontainers/cli');
+  assert.deepEqual(fs.readdirSync(modules).sort(), expected.map(p => p.slice('node_modules/'.length)).sort());
+  assert.deepEqual(fs.readdirSync(tooling).sort(), ['node_modules','package-lock.json','package.json']);
+  for (const path of expected) {
+    const installed = JSON.parse(fs.readFileSync(join(tooling, path, 'package.json')));
+    assert.equal(installed.version, lock.packages[path].version);
+  }
+  assert.equal(fs.existsSync(fs.readFileSync(marker, 'utf8').split('\n')[0]), false);
+});
+
+for (const [mode, reason] of [['tamper', /Selected input differs/], ['wrong-version', /Unpinned/],
+  ['launcher', /Unexpected installed/], ['stop-at-recheck', /SIGTERM/]]) {
+  test('setup never promotes staged packages after ' + mode, t => {
+    const {tooling, marker, run} = fixture(t, mode);
+    const before = fs.readdirSync(tooling);
+    const result = run();
+    assert.match(result.stderr, reason);
+    assert.deepEqual(fs.readdirSync(tooling), before);
+    assert.equal(fs.existsSync(fs.readFileSync(marker, 'utf8').split('\n')[0]), false);
+    assert.doesNotMatch(result.stdout, /Installed /);
+  });
+}
