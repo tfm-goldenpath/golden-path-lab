@@ -168,6 +168,7 @@ El [stack #163](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stac
 | [Stack #191](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/191) · planificación de actualizaciones [Node](../consumer-quickstart.md#plan-consumer) y [Java](../java-consumer-quickstart.md) | #188–190 integradas en `151b9082a3ae` con el árbol `a995194371b3` de #190. La [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52501784494/job/162425257877) superó 22/22 pasos al primer intento, sin artefactos. | Revisar cambios y conflictos manualmente. Sin aplicación automática ni permiso de reutilización. |
 | [Stack #195](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/195) · [revisión D5](#d5-review) | #192–194 integradas en `845f31b4d83b` con el árbol `64bd55960a2c` de #194. La [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52569206689/job/162656523691) superó 22/22 pasos al primer intento, sin artefactos. | Derechos y soporte sin verificar. Prueba del canal privado NOT_EXECUTED. |
 | [Stack #199](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/199) · [criterios de producto](#owner-decisions) | #196–198 se integraron en orden en `69720615ed52` con el árbol `657e6559e073` de #198. La [CI de main](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52616238315/job/162818892190) superó los 22 pasos compartidos al primer intento, sin artefactos. | La CI compartida no concede derechos de distribución ni aprueba la admisión. |
+| [Stack #203](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/203) · [#200](https://github.com/tfm-goldenpath/golden-path-lab/pull/200) → [#201](https://github.com/tfm-goldenpath/golden-path-lab/pull/201) → [#202](https://github.com/tfm-goldenpath/golden-path-lab/pull/202) | Integradas en orden en `0ec8b4971c23` con el árbol `123e48587942` de #202. La [CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/53119187042/job/164490329229) de main superó 22/22 pasos al primer intento, sin artefactos. | El [alcance técnico](#distribution-scope) sigue en propuesta. Sin concesión. |
 
 Las recomendaciones y estimaciones siguientes de M2.6, M2.5 y anteriores son históricas. Ver los criterios vigentes en la [votación posterior](#owner-decisions).
 
@@ -461,6 +462,45 @@ python3 -B -I -S -m unittest discover -s docs/EN/maintainers -p 'test_distributi
 ```
 
 **Para acreditar la suite completa exige `Ran 16 tests` y `OK` sin omisiones.** En un clon superficial sin el commit fijado, `setUpClass` omite la clase `PinnedReviewTests` completa (13 pruebas). Solo se ejecutan tres pruebas sintéticas. `OK (skipped=1)` cuenta una clase omitida y no valida el inventario real. Usa `-v` para ver el motivo. El lector devuelve 2. Repite ambos comandos en una copia de confianza que contenga localmente el commit fijado, sus árboles y blobs. Ninguna herramienta descarga objetos.
+
+<a id="distribution-scope"></a>
+##### Alcance técnico después de O5
+
+**Solo revisión interna. Todas las rutas conservan distribución BLOCKED y autorización PENDING.** Las [propuestas](../../EN/maintainers/distribution-scope.json) cruzan las 58 rutas escaladas de O5, sin cambios, con [main tras #203](https://github.com/tfm-goldenpath/golden-path-lab/tree/0ec8b4971c233b80233a9e8459f939b58318d43a). Al pasar de 995 a 998 rutas se tratan aparte tres altas y cinco ediciones de gobernanza y documentación. Ninguna de ellas, las 84 propuestas ni los cambios posteriores reciben permisos. Las 853 exclusiones se mantienen. Una futura evaluación local en Linux AMD64 requiere aprobación separada de archivos, adaptaciones, destinatarios, propósito y condiciones.
+
+Ejecuta el [comprobador sin conexión](../../EN/maintainers/check_distribution_scope.py) en un clon de confianza como arriba. Elige `fixed`, `node` o `java`. Revisa modo y blob Git, referencias, rol, necesidad operativa, consecuencia de retirar el archivo y prueba siguiente. Las referencias literales e importaciones estáticas entre módulos muestran dependencias. No demuestran qué se ejecuta, que la instalación esté completa ni que se cumplan las condiciones jurídicas.
+
+```bash
+scope=docs/EN/maintainers/check_distribution_scope.py
+python3 -B -I -S "$scope"
+python3 -B -I -S "$scope" --path src/github-attestation.mjs
+python3 -B -I -S "$scope" --path .github/workflows/ci.yml
+python3 -B -I -S "$scope" --path implementation/schemas/cyclonedx-1.7/LICENSE
+python3 -B -I -S "$scope" --path implementation/schemas/cyclonedx-1.7/spdx.schema.json
+python3 -B -I -S "$scope" --path docs/ES/java-consumer-quickstart.md
+python3 -B -I -S "$scope" --path implementation/tests/environment/config.test.mjs
+python3 -B -I -S "$scope" --path docs/EN/maintainers/distribution-rights.json
+python3 -B -I -S "$scope" --profile node
+python3 -B -I -S "$scope" --compare 0ec8b4971c233b80233a9e8459f939b58318d43a
+python3 -B -I -S -m unittest discover -s docs/EN/maintainers -p 'test_distribution_scope.py' -v
+python3 -B -I -S "$scope" --compare "$(git rev-parse --verify HEAD)"
+```
+
+**0** indica coherencia o el mismo árbol. **1** señala un árbol sin revisar, lo esperado para HEAD aquí. La comparación parte de #203, ignora los cambios sin confirmar y registra un cambio de nombre como baja y alta. **2** indica entradas inválidas u objetos ausentes. Usa una copia con ambos commits fijados y sus objetos locales, incluso en clones superficiales. Sin descarga automática. Ejecuta las dos suites específicas en Cloud, **16 pruebas O5 + 14 de alcance** sin omisiones. La nueva falla si faltan las revisiones. Actions ejecuta las comprobaciones generales por separado. Concilia los cambios de reglas antes de actualizar el hash independiente del alcance.
+
+**Revisar las propuestas en bloque.** Conserva las capturas actuales. Los 84 archivos efectivos del motor incluyen 12 escalados. Las 84 propuestas O5 incluyen en su lugar 12 entradas propias del perfil fijo. Los perfiles muestran las rutas pertinentes de las 58, incluidas las opcionales. Se solapan y dejan fuera 14 archivos internos que aún usa el repositorio completo.
+
+| Decisión | Consecuencia y comprobación necesaria |
+| --- | --- |
+| KEEP 7 | Seguridad debe conservar el lector común de sobres y el módulo GitHub que el [verificador](../../../src/ci-verification-gate.mjs) importa incondicionalmente. Separar la carga alojada tras probar la verificación local y los fallos alojados. Conservar los cinco archivos CycloneDX, incluida la licencia que se lee antes de filtrar los esquemas. |
+| ISOLATE 12 | Cinco módulos del backend opcional siguen en la captura. Separarlos en bloque y probar migración del motor y Kyverno por defecto. Mantener internos los siete módulos del planificador opcional Node/Java hasta separar las importaciones de descubrimiento. El plan usa historial local. El inventario completo también lee observaciones experimentales excluidas. |
+| RELOCATE 7 | El perfil fijo (33 pertinentes) suma 11 archivos del servicio, un delegador y siete workflows raíz hasta capturar 103. Sacar los workflows de la ubicación activa solo tras adaptar captura y Conftest juntos. Probar identidad y cobertura. Una copia activa podría ejecutarse por push, PR, programación o acción manual. |
+| ADAPT 18 | Documentación debe extraer de las diez guías la ayuda pertinente para cada idioma y perfil. Herramientas debe adaptar ocho entradas de instalación. Node y Java (35 pertinentes cada uno) comparten el motor. `init` copia 10 o 9 archivos respectivamente, incluida la CI de cada plantilla para push y PR, y genera aparte `golden-path.json`. Mantener la política de workflows del consumidor y revisar las modificaciones. |
+| OMIT 14 | Mantener internos los extras de edición, pruebas de entorno y automatización de mantenimiento. Sustituir primero las dependencias del repositorio completo. Retirar hoy esos archivos puede romper la instalación. |
+
+**Bloqueos de instalación.** Conservar herramientas fijadas, instalación de Ajv con lock mediante `setup-validation` y controles `--delivery` del motor. [Doctor](../../../implementation/Makefile) y la [configuración inicial](../../../implementation/.devcontainer/devcontainer.json) con `--tools-only` ejecutan pruebas del repositorio mediante el delegador. Leen archivos excluidos como `implementation/.dockerignore`, configuración y lock de `.devcontainer/defense/` y el contexto heredado. La imagen todavía copia entradas de Codex. **Siguiente propuesta.** Herramientas y seguridad deberían separar la comprobación previa del producto y acotar el contexto de construcción con pruebas de extracción para los tres perfiles. Aquí no se ensayó la instalación autónoma.
+
+**Fuentes primarias.** En la revisión del lock coinciden los cinco blobs Git con los originales y los SHA-256 locales con el lock ([LICENSE](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/LICENSE), [BOM](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/schema/bom-1.7.schema.json), [cryptography](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/schema/cryptography-defs.schema.json), [JSF](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/schema/jsf-0.82.schema.json), [SPDX](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/schema/spdx.schema.json)). No apareció ningún archivo llamado NOTICE en ese árbol. Quienes revisen derechos aún deben comprobar modificaciones, avisos y créditos de OWASP, TensorFlow Model Card Toolkit, VerifyML y OpenKeyStore. El [generador](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/tools/src/main/java/org/cyclonedx/tools/SpdxXsdGenerator.java) referencia SPDX 3.27.0. Al ordenar juntos los [699 identificadores de licencia](https://github.com/spdx/license-list-data/blob/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/json/licenses.json) y las [79 excepciones](https://github.com/spdx/license-list-data/blob/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/json/exceptions.json) coinciden los 778 valores con la enumeración ordenada. Revisar aparte las condiciones de los datos. El lector comprueba identidades registradas sin consultar los originales externos. El propietario y quienes revisen derechos deben aclarar las contribuciones y condiciones de terceros antes de plantear una concesión.
 
 <a id="d5-reporting"></a>
 #### D5 · Recepción privada y soporte

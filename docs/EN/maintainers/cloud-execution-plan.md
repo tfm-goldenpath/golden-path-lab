@@ -168,6 +168,7 @@ The [first scheduled scan after #151](https://github.com/tfm-goldenpath/golden-p
 | [Stack #191](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/191) · [Node](../consumer-quickstart.md#plan-consumer) and [Java](../java-consumer-quickstart.md) upgrade planning | #188–190 integrated at `151b9082a3ae` with the #190 tree `a995194371b3`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52501784494/job/162425257877) passed 22/22 steps on attempt 1 with zero artifacts. | Review changes and conflicts manually. No automatic application or reuse grant. |
 | [Stack #195](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/195) · [D5 review](#d5-review) | #192–194 integrated at `845f31b4d83b` with the #194 tree `64bd55960a2c`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52569206689/job/162656523691) passed 22/22 steps on attempt 1 with zero artifacts. | Rights and support unverified. Private channel test NOT_EXECUTED. |
 | [Stack #199](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/199) · [product criteria](#owner-decisions) | #196–198 merged in order at `69720615ed52` with the #198 tree `657e6559e073`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52616238315/job/162818892190) passed all 22 shared steps on attempt 1 with zero artifacts. | Shared CI gives no distribution rights or admission approval. |
+| [Stack #203](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/203) · [#200](https://github.com/tfm-goldenpath/golden-path-lab/pull/200) → [#201](https://github.com/tfm-goldenpath/golden-path-lab/pull/201) → [#202](https://github.com/tfm-goldenpath/golden-path-lab/pull/202) | Merged in order at `0ec8b4971c23` with the #202 tree `123e48587942`. Main [CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/53119187042/job/164490329229) passed 22/22 steps on attempt 1 with zero artifacts. | [Technical scope](#distribution-scope) remains a proposal. No grant. |
 
 The M2.6, M2.5 and earlier recommendations and estimates below are historical. See the [subsequent vote](#owner-decisions) for current criteria.
 
@@ -451,6 +452,45 @@ python3 -B -I -S -m unittest discover -s docs/EN/maintainers -p 'test_distributi
 ```
 
 **Require `Ran 16 tests` and `OK` with no skips for full coverage.** In a shallow clone without the pinned commit, `setUpClass` skips the entire `PinnedReviewTests` class (13 tests). Only three synthetic tests run. `OK (skipped=1)` counts one skipped class and gives no validation of the real inventory. Use `-v` to see the reason. The reader exits 2. Rerun both commands in a trusted clone with the pinned commit, trees and blobs available locally. Neither tool fetches objects.
+
+<a id="distribution-scope"></a>
+##### Technical scope after O5
+
+**Internal review only. Distribution stays BLOCKED and authorization PENDING for every file.** The [scope proposals](distribution-scope.json) join the 58 unchanged O5 escalations to [main after #203](https://github.com/tfm-goldenpath/golden-path-lab/tree/0ec8b4971c233b80233a9e8459f939b58318d43a). The 995 → 998 reconciliation accounts separately for three additions and five edits in governance and documentation. No rights transfer to those paths, the 84 proposals or later changes. All 853 exclusions stand. Any future local Linux AMD64 evaluation needs separate approval of files, adaptations, recipients, purpose and terms.
+
+Run the [offline checker](check_distribution_scope.py) in a trusted clone as above. Choose `fixed`, `node` or `java`. Inspect the Git mode and blob, references, role, operational need, consequence of removal and next test. Literal references and static sibling imports show dependencies. They cannot establish runtime reachability, a complete installation or legal sufficiency.
+
+```bash
+scope=docs/EN/maintainers/check_distribution_scope.py
+python3 -B -I -S "$scope"
+python3 -B -I -S "$scope" --path src/github-attestation.mjs
+python3 -B -I -S "$scope" --path .github/workflows/ci.yml
+python3 -B -I -S "$scope" --path implementation/schemas/cyclonedx-1.7/LICENSE
+python3 -B -I -S "$scope" --path implementation/schemas/cyclonedx-1.7/spdx.schema.json
+python3 -B -I -S "$scope" --path docs/ES/java-consumer-quickstart.md
+python3 -B -I -S "$scope" --path implementation/tests/environment/config.test.mjs
+python3 -B -I -S "$scope" --path docs/EN/maintainers/distribution-rights.json
+python3 -B -I -S "$scope" --profile node
+python3 -B -I -S "$scope" --compare 0ec8b4971c233b80233a9e8459f939b58318d43a
+python3 -B -I -S -m unittest discover -s docs/EN/maintainers -p 'test_distribution_scope.py' -v
+python3 -B -I -S "$scope" --compare "$(git rev-parse --verify HEAD)"
+```
+
+**0** means consistent or the same tree. **1** flags an unreviewed tree, expected for HEAD here. The comparison starts at #203, ignores uncommitted changes and reports renames as removal plus addition. **2** means invalid input or missing objects. Supply both pinned commits and their objects locally, including in shallow clones. No automatic fetch. Run both focused suites in Cloud, **16 O5 + 14 scope tests** without skips. Missing pins fail the new suite. Actions runs the separate repository checks. Reconcile any rule change before revising the independent scope hash.
+
+**Review these proposals together.** Keep current snapshots intact. The 84 effective engine files include 12 escalations. The 84 O5 proposals instead include 12 fixed-only inputs. Profiles show relevance among the 58, including optional work. They overlap and exclude 14 internal files still used by the full checkout.
+
+| Decision | Consequence and required check |
+| --- | --- |
+| KEEP 7 | Security must retain the shared envelope parser and the GitHub helper imported unconditionally by the [gate](../../../src/ci-verification-gate.mjs). Separate hosted loading only after local verification and hosted failure tests. Keep all five locked CycloneDX files, including the license read before schema filtering. |
+| ISOLATE 12 | Five optional backend modules remain captured. Split and retest them together with engine migration and default Kyverno. Keep seven optional Node/Java planner modules internal until discovery imports are separated. Planning uses local history. Full inventory also reads excluded experimental observations. |
+| RELOCATE 7 | Fixed (33 relevant) adds 11 service files, a wrapper and seven root workflows to reach 103 captured files. Move workflows out of automatic discovery only after adapting capture and Conftest together. Test identity and coverage. Copying active paths risks push, PR, schedule or dispatch execution. |
+| ADAPT 18 | Documentation should extract ten localized aids by profile. Tooling must adapt eight setup inputs. Node and Java (35 relevant each) share the engine. `init` copies 10 or 9 files respectively, including each starter’s own push/PR workflow, and generates `golden-path.json` separately. Preserve consumer workflow policy and review edits. |
+| OMIT 14 | Leave editor extras, environment tests and maintenance automation internal. First replace checkout-only dependencies. Removing those files today can break setup. |
+
+**Installation blockers.** Preserve pinned tools, locked Ajv installation via `setup-validation` and the engine’s `--delivery` checks. [Doctor](../../../implementation/Makefile) and the [post-create hook](../../../implementation/.devcontainer/devcontainer.json) with `--tools-only` both invoke repository tests through the wrapper. They read excluded `implementation/.dockerignore`, defense configuration and lock under `.devcontainer/defense/` and legacy context. The image still copies Codex inputs. **Next proposal** for tooling and security is a separate product preflight and restricted build context with extraction tests for all three profiles. No standalone trial here.
+
+**Primary sources.** At the lock revision all five Git blobs match the originals and the local SHA-256 values match the lock ([LICENSE](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/LICENSE), [BOM](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/schema/bom-1.7.schema.json), [cryptography](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/schema/cryptography-defs.schema.json), [JSF](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/schema/jsf-0.82.schema.json), [SPDX](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/schema/spdx.schema.json)). No NOTICE filename appeared in that tree. Rights reviewers must still verify changes, notices, OWASP, TensorFlow Model Card Toolkit, VerifyML and OpenKeyStore credits. The [generator](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/tools/src/main/java/org/cyclonedx/tools/SpdxXsdGenerator.java) references SPDX 3.27.0. Sorting the [699 license IDs](https://github.com/spdx/license-list-data/blob/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/json/licenses.json) and [79 exception IDs](https://github.com/spdx/license-list-data/blob/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/json/exceptions.json) together gives the same 778 identifiers as the sorted enum. Review data terms separately. The offline tool checks recorded identities without contacting upstream. The owner and rights reviewers must clear contributions and third-party conditions before considering a grant.
 
 <a id="d5-reporting"></a>
 #### D5 · Private reporting and support
