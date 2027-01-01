@@ -40,6 +40,51 @@ esac
 '''
 
 
+class ExtractionCleanupTests(unittest.TestCase):
+    def test_timeout_and_interruption_retire_installer_before_fixture_cleanup(self):
+        # Exercise the actual delivery wrapper in a separate Linux process.
+        # The synthetic installer ignores TERM and disconnects its pipes.
+        script = ROOT / 'implementation/tests/integration/product-preflight.py'
+        harness = r"""
+import os, runpy, subprocess, sys
+from pathlib import Path
+deliver = runpy.run_path(sys.argv[1])['deliver']
+repo = Path(sys.argv[2])
+interruption = sys.argv[3] == 'interrupt'
+try:
+    deliver(repo, 'setup', timeout=6 if interruption else 1, ACTION=sys.argv[3])
+except (InterruptedError if interruption else subprocess.TimeoutExpired):
+    pass
+else:
+    raise AssertionError('missing timeout or interruption')
+assert (Path('caller') / 'graceful').exists()
+pid = int((Path('caller') / 'child').read_text())
+assert not Path('/proc', str(pid)).exists(), 'installer survived'
+try:
+    os.waitpid(-1, os.WNOHANG)
+except ChildProcessError:
+    pass
+else:
+    raise AssertionError('unreaped child')
+"""
+        for action in ('timeout', 'interrupt'):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as name:
+                root = Path(name)
+                (root / 'caller').mkdir()
+                repo = root / 'engine'
+                (repo / 'bin').mkdir(parents=True)
+                (repo / 'bin/deliver').write_text(r"""set -eu
+trap 'echo stopped >graceful; exit 143' TERM
+(trap '' TERM; echo "$BASHPID" >child; exec sleep 8) >/dev/null 2>&1 &
+while [[ ! -s child ]]; do sleep .01; done
+if [[ $ACTION == interrupt ]]; then kill -TERM "$PPID"; fi
+wait
+""")
+                subprocess.run([sys.executable, '-B', '-I', '-S', '-c', harness, script, repo, action],
+                               cwd=root, check=True, timeout=12, env={'PATH':'/usr/bin:/bin'})
+            self.assertFalse(root.exists())
+
+
 class ProductToolsTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

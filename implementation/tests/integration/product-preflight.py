@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Internal, incomplete Git projections. Requires real pinned tools, npm and a local daemon."""
+import ctypes
 import io
 import json
 import os
 from pathlib import Path
+import signal
 import stat
 import subprocess
 import tempfile
+import time
 
 ROOT = Path(__file__).resolve().parents[3]
 SELECTIONS = """
@@ -93,9 +96,59 @@ def inventory(root):
             and not stat.S_ISDIR((s := p.lstat()).st_mode)}
 
 
-def deliver(repo, *args, failure=None, **env):
-    result = subprocess.run(['bash', repo / 'bin/deliver', *args], cwd=repo.parent / 'caller',
-                            env={**os.environ, **env}, capture_output=True, text=True, timeout=180)
+def invoke(command, cwd, env, timeout):
+    """Run one isolated CLI. Own the session even when only the harness is interrupted."""
+    # The standalone Linux test adopts orphans so a minimal container init
+    # does not have to reap grandchildren. Wait only for this owned group.
+    if ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
+        raise OSError(ctypes.get_errno(), 'Cannot supervise preflight descendants')
+    interrupted = []
+
+    def interrupt(signum, _frame):
+        interrupted.append(signum)
+
+    handlers = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    try:
+        with subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, text=True, start_new_session=True) as child:
+            deadline = time.monotonic() + timeout
+            try:
+                while not interrupted:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise subprocess.TimeoutExpired(command, timeout)
+                    try:
+                        stdout, stderr = child.communicate(timeout=min(remaining, 0.25))
+                    except subprocess.TimeoutExpired:
+                        continue
+                    if not interrupted:
+                        return subprocess.CompletedProcess(command, child.returncode, stdout, stderr)
+                raise InterruptedError('Preflight interrupted by signal ' + str(interrupted[0]))
+            except BaseException:
+                # Do not release the session leader's PID between signals. Its
+                # exit alone cannot rule out an installer still using the tree.
+                if child.returncode is None:
+                    for sig in (signal.SIGTERM, signal.SIGKILL):
+                        try:
+                            os.killpg(child.pid, sig)
+                        except ProcessLookupError:
+                            break
+                        if sig == signal.SIGTERM:
+                            time.sleep(1)
+                    child.wait()
+                while True:
+                    try:
+                        os.waitpid(-child.pid, 0)
+                    except ChildProcessError:
+                        break
+                raise
+    finally:
+        for sig, previous in handlers.items():
+            signal.signal(sig, previous)
+
+
+def deliver(repo, *args, failure=None, timeout=180, **env):
+    result = invoke(['bash', repo / 'bin/deliver', *args], repo.parent / 'caller', {**os.environ, **env}, timeout)
     label = f'{repo.name} {args[0]}'
     if '--tools-only' in args:
         label += ' --tools-only'
