@@ -1,17 +1,90 @@
 // Offline official CycloneDX schema validation. No document URL is resolved.
-import {createRequire} from 'node:module';
-import {readFileSync, writeFileSync} from 'node:fs';
+import module, {createRequire} from 'node:module';
+import {lstatSync, readFileSync, realpathSync, writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import {fileURLToPath, pathToFileURL} from 'node:url';
-import {join} from 'node:path';
-const require = createRequire(new URL('../implementation/tooling/package.json', import.meta.url));
-const Ajv = require('ajv'), formats = require('ajv-formats'), internationalFormats=require('ajv-formats-draft2019');
+import {join, relative} from 'node:path';
+import {isDeepStrictEqual} from 'node:util';
+const tooling = fileURLToPath(new URL('../implementation/tooling/', import.meta.url));
+const modules = join(tooling, 'node_modules');
+const require = createRequire(join(tooling, 'package.json'));
 const directory = fileURLToPath(new URL('../implementation/schemas/cyclonedx-1.7/', import.meta.url));
 const sha256 = b => createHash('sha256').update(b).digest('hex');
 const dialect = 'http://json-schema.org/draft-07/schema#';
 let cached;
+
+function installed(name) {
+  const file = join(modules, name, 'package.json');
+  if (!lstatSync(file, {throwIfNoEntry:false})?.isFile() || realpathSync(file) !== file)
+    throw new Error('Missing or linked local schema dependency: ' + name);
+  return JSON.parse(readFileSync(file));
+}
+
+function validatorMetadata() {
+  return {name:'ajv', version:installed('ajv').version, formats:installed('ajv-formats').version,
+    internationalFormats:installed('ajv-formats-draft2019').version, formatMode:'full'};
+}
+
+function checkVersions(report) {
+  if (report.validator.version!=='8.20.0' || report.validator.formats!=='3.0.1' || report.validator.internationalFormats!=='1.6.1')
+    throw new Error('Unpinned schema validator');
+}
+
+// Inspect the flat npm lock closure before loading any of its code. The optional
+// development container launcher is outside this dependency graph.
+function checkPackages() {
+  const manifest = JSON.parse(readFileSync(join(tooling, 'package.json')));
+  const lock = JSON.parse(readFileSync(join(tooling, 'package-lock.json')));
+  const names = new Set(['ajv', 'ajv-formats', 'ajv-formats-draft2019']);
+  if (lock.lockfileVersion !== 3 || !isDeepStrictEqual(manifest.dependencies, lock.packages[''].dependencies) ||
+      [...names].some(name => !Object.hasOwn(manifest.dependencies, name)))
+    throw new Error('Schema tooling manifest and lock disagree');
+  for (const name of names) {
+    if (!/^[a-z0-9][a-z0-9.-]*$/.test(name)) throw new Error('Unexpected schema package path');
+    const pkg = installed(name), pin = lock.packages['node_modules/' + name];
+    if (!pin || pkg.name !== name || pin.version !== pkg.version ||
+        (name in manifest.dependencies && manifest.dependencies[name] !== pin.version) ||
+        !isDeepStrictEqual(pkg.dependencies ?? {}, pin.dependencies ?? {}) ||
+        pin.resolved !== 'https://registry.npmjs.org/' + name + '/-/' + name + '-' + pin.version + '.tgz' ||
+        !/^sha512-[A-Za-z0-9+/]{86}==$/.test(pin.integrity))
+      throw new Error('Unpinned schema validator dependency: ' + name);
+    for (const dep of Object.keys(pin.dependencies ?? {})) names.add(dep);
+  }
+  return names;
+}
+
+export function checkLocalSchema() {
+  const validator = validatorMetadata();
+  checkVersions({validator});
+  const names = checkPackages();
+  // Node also searches ancestor directories and NODE_PATH. Check each resolution,
+  // including imports inside the validators, before executing the resolved file.
+  const hooks = module.registerHooks({resolve(request, context, next) {
+    const result = next(request, context);
+    if (result.url.startsWith('node:')) return result;
+    const file = fileURLToPath(result.url);
+    const [name, ...parts] = relative(modules, file).split('/');
+    if (!names.has(name) || parts.includes('node_modules') || realpathSync(file) !== file ||
+        (!request.startsWith('.') && request.split('/')[0] !== name))
+      throw new Error('Expected local schema dependency: ' + request);
+    return result;
+  }});
+  try {
+    compileSchema();
+    return validator;
+  } finally {
+    hooks.deregister();
+  }
+}
+
 export function compileSchema(folder = directory) {
   const lock = JSON.parse(readFileSync(join(folder,'lock.json')));
+  const files = ['LICENSE','bom-1.7.schema.json','cryptography-defs.schema.json','jsf-0.82.schema.json','spdx.schema.json'];
+  if (folder === directory && (lock.repository !== 'https://github.com/CycloneDX/specification' ||
+      lock.tag !== '1.7' || lock.license !== 'Apache-2.0' || !/^[0-9a-f]{40}$/.test(lock.revision) ||
+      !isDeepStrictEqual(Object.keys(lock.files).sort(), files)))
+    throw new Error('Unexpected CycloneDX schema lock');
+  const Ajv = require('ajv'), formats = require('ajv-formats'), internationalFormats=require('ajv-formats-draft2019');
   // Official schemas contain annotation extensions; strict schema linting is
   // disabled, not validation. Formats remain assertions; no coercion/defaults.
   const ajv = new Ajv({strict:false,allErrors:true,validateFormats:true});
@@ -47,10 +120,10 @@ export function compileSchema(folder = directory) {
 export function validateSchema(document, reportFile, documentBytes=Buffer.from(JSON.stringify(document)), folder=directory, context={}) {
   const report={...context,documentSha256:sha256(documentBytes),specVersion:document?.specVersion,
     schema:'http://cyclonedx.org/schema/bom-1.7.schema.json',dialect,
-    validator:{name:'ajv',version:require('ajv/package.json').version,formats:require('ajv-formats/package.json').version,internationalFormats:require('ajv-formats-draft2019/package.json').version,formatMode:'full'},
+    validator:validatorMetadata(),
     status:'ERROR'};
   try {
-    if (report.validator.version!=='8.20.0' || report.validator.formats!=='3.0.1' || report.validator.internationalFormats!=='1.6.1') throw new Error('Unpinned schema validator');
+    checkVersions(report);
     const compiled=folder===directory ? (cached ??= compileSchema()) : compileSchema(folder);
     report.schemaRevision=compiled.lock.revision; report.schemaFiles=compiled.lock.files;
     if (document?.specVersion!=='1.7') throw new Error('Unsupported CycloneDX specVersion; allowed: 1.7');
@@ -69,7 +142,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     const bytes=readFileSync(file);
     let doc;
     try { doc=JSON.parse(bytes); } catch(e) {
-      writeFileSync(report,JSON.stringify({status:'MALFORMED',documentSha256:sha256(bytes),schema:'http://cyclonedx.org/schema/bom-1.7.schema.json',dialect,validator:{name:'ajv',version:require('ajv/package.json').version},reason:e.message})+'\n'); throw e;
+      writeFileSync(report,JSON.stringify({status:'MALFORMED',documentSha256:sha256(bytes),schema:'http://cyclonedx.org/schema/bom-1.7.schema.json',dialect,validator:{name:'ajv',version:installed('ajv').version},reason:e.message})+'\n'); throw e;
     }
     validateSchema(doc,report,bytes);
   } catch(e) { console.error('SBOM schema: '+e.message); process.exitCode=1; }

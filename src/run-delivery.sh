@@ -7,6 +7,29 @@ delivery_initialize() {
   set -Eeuo pipefail
   root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../implementation" && pwd -P)
   engine_root="$root/../src"
+  if [[ "${1:-}" == preflight ]]; then
+    shift
+    local tools_only=0 consumer='' lexical physical
+    while (( $# )); do
+      case "$1" in
+        --tools-only) [[ $tools_only == 0 ]] || { echo 'Duplicate --tools-only' >&2; exit 2; }
+          tools_only=1; shift ;;
+        --consumer)
+          [[ $# -ge 2 && -z "$consumer" && -n "$2" && "$2" != -* ]] || { echo 'Expected one consumer path' >&2; exit 2; }
+          consumer=$(realpath -e -- "$2") || exit 2
+          [[ "$(realpath -ms -- "$2")" == "$consumer" ]] || { echo 'Symlinked consumer root' >&2; exit 2; }
+          shift 2 ;;
+        *) echo 'Usage: bash bin/deliver preflight [--tools-only] [--consumer PATH]' >&2; exit 2 ;;
+      esac
+    done
+    lexical=$(realpath -ms -- "${BASH_SOURCE[0]}")
+    physical=$(realpath -e -- "${BASH_SOURCE[0]}")
+    [[ "$lexical" == "$physical" && "$physical" == "$(dirname -- "$root")/src/run-delivery.sh" ]] ||
+      { echo 'Expected canonical product paths' >&2; exit 2; }
+    [[ -f "$engine_root/preflight.mjs" && ! -L "$engine_root/preflight.mjs" ]] || { echo "Missing or linked preflight entry" >&2; exit 1; }
+    unset NODE_OPTIONS NODE_PATH NODE_COMPILE_CACHE
+    exec node "$engine_root/preflight.mjs" "$tools_only" "$consumer"
+  fi
   if [[ "${1:-}" == init ]]; then
     shift
     exec node "$engine_root/consumer.mjs" init "$root/.." "$@"
@@ -52,7 +75,7 @@ delivery_initialize() {
   fi
   cd "$root"
   if [[ "${1:-}" == --help ]]; then
-    printf 'Usage: bash bin/deliver local [--consumer PATH] [--evidence-mode development|candidate] [--admission-backend kyverno|experimental-envelope]\ncleanup ABSOLUTE_DELIVERY_DIRECTORY\ninit DEST [--profile PROFILE] --repository HTTPS_URL --engine-commit FULL_SHA\ncheck --consumer PATH\nquality --consumer PATH [--output FRESH_DIRECTORY] | quality --verify DIRECTORY\nLocal delivery only. Development is the default: no archive, owned outputs retire after checks. Candidate retains originals for explicit finalization. Fresh state required; resume is unsupported.\n'
+    printf 'Usage: bash bin/deliver local [--consumer PATH] [--evidence-mode development|candidate] [--admission-backend kyverno|experimental-envelope]\ncleanup ABSOLUTE_DELIVERY_DIRECTORY\ninit DEST [--profile PROFILE] --repository HTTPS_URL --engine-commit FULL_SHA\ncheck --consumer PATH\npreflight [--tools-only] [--consumer PATH] (read-only prerequisites, --tools-only skips daemon and local validators)\nquality --consumer PATH [--output FRESH_DIRECTORY] | quality --verify DIRECTORY\nLocal delivery only. Development is the default: no archive, owned outputs retire after checks. Candidate retains originals for explicit finalization. Fresh state required; resume is unsupported.\n'
     exit 0
   fi
   [[ $# == 1 && "$1" == local || $# == 2 && "$1" == cleanup ]] || { echo 'Use --help for supported invocation.' >&2; exit 2; }

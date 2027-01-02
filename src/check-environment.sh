@@ -3,40 +3,73 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../implementation" && pwd)
 source "$root/versions.env"
 mode=${1:-}
-[[ $# -le 1 && ( -z "$mode" || "$mode" == --tools-only || "$mode" == --delivery ) ]] || {
-  echo 'Usage: bash scripts/check-environment.sh [--tools-only|--delivery]' >&2; exit 2;
+[[ $# -le 1 && ( -z "$mode" || "$mode" == --tools-only || "$mode" == --delivery ||
+                 "$mode" == --product-tools || "$mode" == --product ) ]] || {
+  echo 'Usage: bash src/check-environment.sh [--tools-only|--delivery|--product-tools|--product]' >&2; exit 2;
 }
 fail() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
-[[ "$(uname -s)/$(uname -m)" == Linux/x86_64 ]] || fail 'This environment requires Linux AMD64.'
-tools=(node npm docker dockerd kind kubectl git curl jq make openssl sha256sum python3 trivy conftest cosign helm)
-[[ "$mode" == --delivery ]] || tools+=(kyverno act)
+# Compare only successful probes. A command substitution passed straight to a
+# function can hide a nonzero exit even under errexit and pipefail.
+check() {
+  local name=$1 expected=$2 actual
+  shift 2
+  actual=$("$@") || fail "$name: probe failed. Check the installed tools and permissions."
+  case "$name" in
+    kind|Buildx) actual=$(awk '{print $2}' <<<"$actual") ;;
+    Docker-CLI|dockerd) actual=$(awk '{sub(/,$/, "", $3); print $3}' <<<"$actual") ;;
+    kubectl) actual=$(jq -er .clientVersion.gitVersion <<<"$actual") ;;
+  esac
+  [[ "$actual" == "$expected" ]] || fail "$name: expected $expected, found $actual. Rebuild the environment."
+}
+os=$(uname -s) || fail 'Cannot identify the operating system.'
+arch=$(uname -m) || fail 'Cannot identify the architecture.'
+[[ "$os/$arch" == Linux/x86_64 ]] || fail 'This environment requires Linux AMD64.'
+tools=(node npm docker dockerd kind kubectl git curl jq make openssl sha256sum tar python3 trivy conftest cosign helm)
+lock_args=(--delivery)
+missing_hint='rebuild the devcontainer.'
+case "$mode" in
+  --product|--product-tools)
+    # Never resolve npm project configuration in the caller's working directory.
+    cd /
+    export npm_config_update_notifier=false npm_config_logs_max=0 npm_config_offline=true
+    missing_hint='install the product prerequisites and check PATH.' ;;
+  --delivery) ;;
+  *) tools+=(kyverno act); lock_args=() ;;
+esac
 for tool in "${tools[@]}"; do
-  command -v "$tool" >/dev/null || fail "Missing $tool; rebuild the devcontainer."
+  command -v "$tool" >/dev/null || fail "Missing $tool; $missing_hint"
 done
-check() { [[ "$2" == "$3" ]] || fail "$1: expected $3, found $2. Rebuild the environment."; }
-check Node "$(node --version)" "v$NODE_VERSION"
-check npm "$(npm --version)" "$NPM_VERSION"
-check kind "$(kind version | awk '{print $2}')" "v$KIND_VERSION"
-check kubectl "$(kubectl version --client=true --output=json | jq -r .clientVersion.gitVersion)" "v$KUBERNETES_VERSION"
-check Docker-CLI "$(docker --version | awk '{gsub(/,/, "", $3); print $3}')" "$DOCKER_VERSION"
-check dockerd "$(dockerd --version | awk '{gsub(/,/, "", $3); print $3}')" "$DOCKER_VERSION"
-check Buildx "$(docker buildx version | awk '{print $2}')" "v$BUILDX_VERSION"
-if [[ "$mode" == --delivery ]]; then
-  python3 "$root/../src/check-tool-versions.py" --delivery
-else
-  python3 "$root/../src/check-tool-versions.py"
-
-fi
+check Node "v$NODE_VERSION" node --version
+check npm "$NPM_VERSION" npm --version
+check kind "v$KIND_VERSION" kind version
+check kubectl "v$KUBERNETES_VERSION" kubectl version --client=true --output=json
+check Docker-CLI "$DOCKER_VERSION" docker --version
+check dockerd "$DOCKER_VERSION" dockerd --version
+check Buildx "v$BUILDX_VERSION" docker buildx version
+python3 -B -I -S "$root/../src/check-tool-versions.py" "${lock_args[@]}"
 printf 'Tools: Node %s, npm %s, Docker %s, Buildx %s, kind %s, kubectl %s\n' \
   "$NODE_VERSION" "$NPM_VERSION" "$DOCKER_VERSION" "$BUILDX_VERSION" "$KIND_VERSION" "$KUBERNETES_VERSION"
 git --version
 curl --version | head -n 1
 jq --version
-if [[ "$mode" == --tools-only ]]; then
-  echo 'PASS tools. Run make smoke-env to check the engine and cluster.'
-  exit 0
+case "$mode" in
+  --tools-only)
+    echo 'PASS tools. Run make smoke-env to check the engine and cluster.'
+    exit 0 ;;
+  --product-tools)
+    echo 'PASS product tools. Docker daemon NOT_CHECKED. Run preflight without --tools-only after starting Docker.'
+    exit 0 ;;
+esac
+if ! docker info >/dev/null 2>&1; then
+  if [[ "$mode" == --product ]]; then
+    fail 'The Docker engine is not responding. Start the local daemon and check socket access.'
+  fi
+  fail 'The Docker engine is not responding. Reopen the devcontainer or check its internal Docker service.'
 fi
-docker info >/dev/null 2>&1 || fail 'The Docker engine is not responding. Reopen the devcontainer or check its internal Docker service.'
-check Docker-server "$(docker version --format '{{.Server.Version}}')" "$DOCKER_VERSION"
-check Docker-platform "$(docker info --format '{{.OSType}}/{{.Architecture}}')" linux/x86_64
-echo 'PASS diagnostics. Run make smoke-env to build and test in Kubernetes.'
+check Docker-server "$DOCKER_VERSION" docker version --format '{{.Server.Version}}'
+check Docker-platform linux/x86_64 docker info --format '{{.OSType}}/{{.Architecture}}'
+if [[ "$mode" == --product ]]; then
+  echo "PASS product tools and Docker server $DOCKER_VERSION on linux/x86_64. Capacity, build, admission and delivery NOT_CHECKED."
+else
+  echo 'PASS diagnostics. Run make smoke-env to build and test in Kubernetes.'
+fi

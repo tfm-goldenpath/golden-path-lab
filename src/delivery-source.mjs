@@ -10,6 +10,7 @@ export const deliverySources = [
   '../.github/workflows', 'versions.env', 'tools.lock.json',
   'tooling/package.json', 'tooling/package-lock.json', 'scripts/deliver.sh',
 ];
+export const deliveryGenerated = child => ['node_modules','__pycache__','.tools'].includes(child);
 export function captureDeliverySource(root) {
   root=resolve(root);
   const files=[];
@@ -18,7 +19,7 @@ export function captureDeliverySource(root) {
     if(stat.isSymbolicLink()) throw new Error('Symlink in delivery source: '+name);
     if(stat.isDirectory()) {
       for(const child of readdirSync(file).sort()) {
-        if(['node_modules','__pycache__','.tools'].includes(child)) continue;
+        if(deliveryGenerated(child)) continue;
         walk(name+'/'+child);
       }
     } else if(stat.isFile()) {
