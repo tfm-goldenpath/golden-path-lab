@@ -1,4 +1,5 @@
 """Real immutable cuts and adversarial local Git fixtures. No network or checkout."""
+import argparse
 import json
 import os
 import sys
@@ -88,6 +89,159 @@ class ReviewTests(unittest.TestCase):
                          ('--compare', 'HEAD', '--compare', LATEST), ('--compare', '0' * 40)]:
                 self.assertEqual((2, b''), query(*args))
             self.assertFalse(list(Path(temp).iterdir()))
+
+
+class ProfileTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.cuts = product.history()
+        cls.entries = cls.cuts['211'].entries
+        cls.report = product.review(cls.cuts)
+
+    def test_change_reason_and_exposure_are_independent_of_capture(self):
+        rows = self.report['deltas']['203-211']
+        for path, row in rows.items():
+            for field in ('owner', 'reason', 'loss', 'check'):
+                self.assertTrue(row[field].strip(), path)
+            self.assertEqual('PENDING', row['authorization'])
+        self.assertEqual(['fixed'], rows['.github/workflows/experimental-envelope.yml']['profiles'])
+        self.assertEqual(['java'], rows['docs/ES/java-consumer-quickstart.md']['profiles'])
+        self.assertEqual([], rows['implementation/Makefile']['profiles'])
+        self.assertEqual(['fixed', 'node', 'java'], rows['src/delivery-source.mjs']['profiles'])
+        for profile in product.scope.PROFILES:
+            query = argparse.Namespace(path=None, compare=None, delta=None, profile=profile)
+            result, code = product.query(query, self.cuts, self.report)
+            self.assertEqual(0, code)
+            self.assertEqual({p for p, r in rows.items() if profile in r['profiles']}, result['paths'].keys())
+            self.assertEqual('BLOCKED', result['distribution'])
+            self.assertIn('schemaOriginals', result)
+            self.assertNotIn('implementation/Makefile', result['paths'])
+
+    def test_identity_across_all_cuts_and_o5_intersection(self):
+        capture = self.report['capture']
+        original = capture['199']
+        for key in ('203', '207'):
+            self.assertEqual(original, capture[key])
+        self.assertEqual((84, 103), (original['engine'], original['fixed']))
+        current = capture['211']
+        self.assertEqual((86, 105), (current['engine'], current['fixed']))
+        self.assertEqual((72, 12, 12), (current['proposedEngine'], current['proposedFixedOnly'],
+                                        current['escalatedEngine']))
+        self.assertEqual(['src/preflight.mjs', 'src/setup.mjs'], current['newEngine'])
+        inputs = self.report['inputs']
+        self.assertEqual(7, sum(v['source'] == 'workflow-policy' for v in inputs.values()))
+        self.assertEqual(11, sum(v['source'] == 'service' for v in inputs.values()))
+        self.assertEqual('wrapper', inputs['implementation/scripts/deliver.sh']['source'])
+        for name in ('conftest/workflow.rego', 'kyverno/render.py'):
+            self.assertEqual('policy', inputs['implementation/policies/' + name]['source'])
+        self.assertNotIn(rights.CACHE, inputs)
+        self.assertEqual(5, len(self.report['schemaOriginals']))
+        self.assertIn(rights.CDX + 'LICENSE', self.report['schemaOriginals'])
+        self.assertEqual('starter', inputs['templates/java-http/service/.dockerignore']['source'])
+        self.assertEqual('java', inputs['templates/java-http/service/.dockerignore']['init'])
+        self.assertEqual(['fixed', 'node', 'java'], inputs['templates/node-http/.gitignore']['capture'])
+        for name in ('bundle-envelope', 'github-attestation'):
+            self.assertIn('src/ci-verification-gate.mjs', inputs['src/' + name + '.mjs']['staticImporters'])
+        self.assertNotIn('src/preflight.mjs', inputs['src/setup.mjs']['staticImporters'])
+
+    def test_init_consumer_policy_and_generation(self):
+        profiles = self.report['profiles']
+        self.assertNotIn('starter', profiles['fixed'])
+        for name, count in [('node', 10), ('java', 9)]:
+            init = profiles[name]['starter']
+            self.assertEqual(count, init['copied'])
+            self.assertEqual(count - 1, len(init['consumerInputs']))
+            self.assertEqual('golden-path.json', init['generated'])
+            self.assertIn(init['generated'], init['consumerInputs'])
+            self.assertIn('.github/workflows/ci.yml', init['consumerInputs'])
+            self.assertIn('service/.dockerignore', init['consumerInputs'])
+            self.assertNotIn('.gitignore', init['consumerInputs'])
+
+    def test_same_size_profile_swaps_and_false_matches(self):
+        before = self.cuts['199']
+        original = rights.review(before, rights.parse(self.cuts['203'].entries[product.scope.RULES].data))
+        first, second = 'templates/java-http/.gitignore', 'templates/node-http/.gitignore'
+        swapped = {**original, first: dict(original[first], init='node'), second: dict(original[second], init='java')}
+        service = 'implementation/scripts/deliver.sh'
+        wrong = {**original, first: dict(original[first], profiles=['fixed']),
+                 service: dict(original[service], profiles=['fixed', 'node', 'java'])}
+        parser, hosted = 'src/consumer.mjs', 'src/github-attestation.mjs'
+        decisions = {**original, parser: dict(original[parser], treatment='ESCALATE'),
+                     hosted: dict(original[hosted], treatment='PROPOSE')}
+        for data in (swapped, wrong, decisions):
+            with self.assertRaises(ValueError):
+                product.selections('211', self.entries, data)
+        for path, data in [('src/consumer.mjs', b'/*' + self.entries['src/consumer.mjs'].data + b'*/'),
+                           ('src/ci-verification-gate.mjs', b'/*\n' + self.entries['src/ci-verification-gate.mjs'].data + b'*/'),
+                           (first, None), (rights.CDX + 'LICENSE', None)]:
+            entries = self.entries.copy()
+            old = entries.pop(path)
+            if data:
+                entries[path] = rights.Entry(old.mode, rights.git_digest('blob', data).hex(), data)
+            else:
+                entries[path + '.other'] = old
+            with self.assertRaises(ValueError):
+                product.selections('211', entries, original)
+
+    def test_independent_sets_reject_swaps_before_counting(self):
+        names = {p for p, r in self.report['inputs'].items() if r['init'] == 'node'}
+        product.check_paths('node', names)
+        names.remove('templates/node-http/service/.dockerignore')
+        names.add('templates/java-http/service/.dockerignore')
+        with self.assertRaises(ValueError):
+            product.check_paths('node', names)
+
+    def test_decision_drift_with_unchanged_counts(self):
+        plans = dict(product.IMPACT)
+        plans['node-guide'], plans['java-guide'] = plans['java-guide'], plans['node-guide']
+        with self.assertRaises(ValueError):
+            product.validate_impact(plans)
+
+    def test_host_boundaries_and_disks(self):
+        host = self.report['host']
+        setup = host['setup']
+        self.assertEqual(3, len(setup['committed']))
+        self.assertEqual(setup['committed'][1:], setup['projected'])
+        self.assertEqual((19, 16, '@devcontainers/cli'), (setup['npm']['count'], len(setup['npm']['transitive']),
+                                                         setup['npm']['excluded']))
+        tools = host['tools']
+        self.assertEqual({'trivy', 'cosign', 'conftest', 'helm'}, set(tools['securityProbes']))
+        self.assertTrue({'free', 'nproc', 'df'} <= set(tools['commands']))
+        self.assertIn('3.11', tools['python'])
+        self.assertIn('Buildx', host['preflight']['docker'])
+        self.assertIn('--product-tools', host['preflight']['toolsOnly'])
+        self.assertIn('LICENSE', host['preflight']['full'])
+        self.assertIn('act', host['maintenance']['doctor'])
+        self.assertIn('Kyverno', host['delivery']['downloads'])
+        self.assertEqual({'cpus': 4, 'memory': '16gb', 'storage': '32gb'}, host['maintenance']['declaredHost'])
+        self.assertEqual(7, len(host['maintenance']['copy']))
+        self.assertEqual([12.5, 12.5, 18.5], [self.report['profiles'][p]['singleDeviceGiB']
+                                             for p in ('fixed', 'node', 'java')])
+        self.assertEqual({'docker': 10, 'output': 3.5, 'temp': 5},
+                         self.report['profiles']['java']['testFreeGiB'])
+
+    def test_projection_and_provisioning_substitutions(self):
+        path = 'implementation/tooling/package-lock.json'
+        lock = rights.parse(self.entries[path].data)
+        pin = lock['packages']['node_modules/moo']
+        for altered in [dict(pin, resolved='https://example.invalid'), dict(pin, integrity='sha512-YQ=='),
+                        dict(pin, dependencies={'@devcontainers/cli': '*'})]:
+            packages = {**lock['packages'], 'node_modules/moo': altered}
+            self.reject_host(path, json.dumps(dict(lock, packages=packages)).encode())
+        for path, a, b in [('src/setup.mjs', b'projection.manifest', b'projection.lock'),
+                           ('implementation/versions.env', b'DOCKER_VERSION=', b'DOCKER_VERSION=0'),
+                           ('src/check-tool-versions.py', b'"cosign", "helm")', b'"cosign", "act")'),
+                           ('src/check-environment.sh', b'free nproc df', b'free nproc du'),
+                           ('implementation/Makefile', b'doctor:', b'noop:'),
+                           ('implementation/.dockerignore', b'**', b'**\n!tests/'),
+                           ('.devcontainer/defense/devcontainer.json', b'16gb', b'4gb')]:
+            data = self.entries[path].data
+            self.assertIn(a, data)
+            self.reject_host(path, data.replace(a, b))
+
+    def reject_host(self, name, changed):
+        with self.assertRaises(ValueError, msg=name):
+            product.review_host(lambda p: changed if p == name else self.entries[p].data)
 
 
 class LocalObjects(unittest.TestCase):
