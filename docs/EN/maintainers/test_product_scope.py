@@ -157,6 +157,20 @@ class LocalObjects(unittest.TestCase):
             with self.assertRaises(ValueError):
                 product.load(self.root, tree)
 
+    def test_hash_correct_but_malformed_commit(self):
+        tree = f'tree {self.tree}\n'.encode()
+        raw = self.git('cat-file', 'commit', self.commit).encode() + b'\n'
+        for data in (tree, tree + raw, raw.replace(b'author ', b'author\n')):
+            oid = self.git('hash-object', '-w', '--literally', '-t', 'commit', '--stdin', data=data)
+            with self.assertRaises(ValueError):
+                product.load(self.root, oid)
+
+    def test_expanded_paths_have_an_aggregate_budget(self):
+        children = self.make_tree({str(i): '100644' for i in range(2200)})
+        tree = self.git('mktree', data=f'040000 tree {children}\t'.encode() + b'x' * 4096 + b'\n')
+        with self.assertRaises(ValueError):
+            product.load(self.root, tree)
+
     def test_substituted_object_bytes(self):
         other = self.git('commit-tree', self.tree, data=b'changed\n')
 

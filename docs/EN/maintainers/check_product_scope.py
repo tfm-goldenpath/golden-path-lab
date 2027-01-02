@@ -112,12 +112,25 @@ def load(root, revision):
     commit = revision if kind == 'commit' else None
     tree = revision
     if commit:
-        match = re.match(rb'tree ([0-9a-f]{40})\n', body)
-        require(match, 'invalid Git commit')
-        tree = match[1].decode()
+        # Validate structure only. Never report identities or traverse parents.
+        header, separator, _ = body.partition(b'\n\n')
+        lines = header.split(b'\n')
+        require(separator and b'\0' not in header and re.fullmatch(rb'tree [0-9a-f]{40}', lines[0]),
+                'invalid Git commit')
+        tree = lines[0][5:].decode()
+        index = 1
+        while index < len(lines) and re.fullmatch(rb'parent [0-9a-f]{40}', lines[index]):
+            index += 1
+        for role in (b'author', b'committer'):
+            require(index < len(lines) and re.fullmatch(role + rb' [^<>]* <[^<>]*> \d+ [+-]\d{4}', lines[index]),
+                    'invalid Git commit headers')
+            index += 1
+        for line in lines[index:]:
+            require(b' ' in line and line.split(b' ', 1)[0] not in (b'tree', b'parent', b'author', b'committer'),
+                    'invalid extra commit header')
     folders = {'': tree}
     paths = {}
-    count = 0
+    count = expanded = 0
     for _ in range(64):
         batch = objects(root, folders.values(), {'tree'}, 1024**2)
         nested = {}
@@ -127,6 +140,8 @@ def load(root, revision):
             for mode, name, child in children(raw):
                 count += 1
                 require(count <= 10000, 'too many Git entries')
+                expanded += len(prefix) + len(name)
+                require(expanded <= 8 * 1024**2, 'expanded Git paths exceed the local review limit')
                 path = prefix + name
                 if mode == '40000':
                     nested[path + '/'] = child
