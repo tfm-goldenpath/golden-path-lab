@@ -7,8 +7,10 @@ delivery_initialize() {
   set -Eeuo pipefail
   root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../implementation" && pwd -P)
   engine_root="$root/../src"
-  if [[ "${1:-}" == preflight ]]; then
+  if [[ "${1:-}" == preflight || "${1:-}" == setup ]]; then
+    local operation=$1
     shift
+    if [[ $operation == setup && $# != 0 ]]; then echo "Usage: bash bin/deliver setup" >&2; exit 2; fi
     local tools_only=0 consumer='' lexical physical
     while (( $# )); do
       case "$1" in
@@ -28,6 +30,10 @@ delivery_initialize() {
       { echo 'Expected canonical product paths' >&2; exit 2; }
     [[ -f "$engine_root/preflight.mjs" && ! -L "$engine_root/preflight.mjs" ]] || { echo "Missing or linked preflight entry" >&2; exit 1; }
     unset NODE_OPTIONS NODE_PATH NODE_COMPILE_CACHE
+    if [[ $operation == setup ]]; then
+      [[ -f "$engine_root/setup.mjs" && ! -L "$engine_root/setup.mjs" ]] || { echo "Missing or linked setup entry" >&2; exit 1; }
+      exec node "$engine_root/preflight.mjs" setup
+    fi
     exec node "$engine_root/preflight.mjs" "$tools_only" "$consumer"
   fi
   if [[ "${1:-}" == init ]]; then
@@ -75,7 +81,7 @@ delivery_initialize() {
   fi
   cd "$root"
   if [[ "${1:-}" == --help ]]; then
-    printf 'Usage: bash bin/deliver local [--consumer PATH] [--evidence-mode development|candidate] [--admission-backend kyverno|experimental-envelope]\ncleanup ABSOLUTE_DELIVERY_DIRECTORY\ninit DEST [--profile PROFILE] --repository HTTPS_URL --engine-commit FULL_SHA\ncheck --consumer PATH\npreflight [--tools-only] [--consumer PATH] (read-only prerequisites, --tools-only skips daemon and local validators)\nquality --consumer PATH [--output FRESH_DIRECTORY] | quality --verify DIRECTORY\nLocal delivery only. Development is the default: no archive, owned outputs retire after checks. Candidate retains originals for explicit finalization. Fresh state required; resume is unsupported.\n'
+    printf 'Usage: bash bin/deliver local [--consumer PATH] [--evidence-mode development|candidate] [--admission-backend kyverno|experimental-envelope]\ncleanup ABSOLUTE_DELIVERY_DIRECTORY\ninit DEST [--profile PROFILE] --repository HTTPS_URL --engine-commit FULL_SHA\ncheck --consumer PATH\nsetup (install locked local schema dependencies into a fresh engine)\npreflight [--tools-only] [--consumer PATH] (read-only prerequisites, --tools-only skips daemon and local validators)\nquality --consumer PATH [--output FRESH_DIRECTORY] | quality --verify DIRECTORY\nLocal delivery only. Development is the default: no archive, owned outputs retire after checks. Candidate retains originals for explicit finalization. Fresh state required; resume is unsupported.\n'
     exit 0
   fi
   [[ $# == 1 && "$1" == local || $# == 2 && "$1" == cleanup ]] || { echo 'Use --help for supported invocation.' >&2; exit 2; }

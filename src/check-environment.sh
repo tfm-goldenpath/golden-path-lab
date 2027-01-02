@@ -19,6 +19,9 @@ check() {
     Docker-CLI|dockerd) actual=$(awk '{sub(/,$/, "", $3); print $3}' <<<"$actual") ;;
     kubectl) actual=$(jq -er .clientVersion.gitVersion <<<"$actual") ;;
   esac
+  if [[ "$name" == Buildx && "$mode" == --product* && "$actual" != "$expected" ]]; then
+    fail "Buildx: expected $expected, found $actual. Install the pinned system-wide Docker CLI plugin."
+  fi
   [[ "$actual" == "$expected" ]] || fail "$name: expected $expected, found $actual. Rebuild the environment."
 }
 os=$(uname -s) || fail 'Cannot identify the operating system.'
@@ -31,6 +34,9 @@ case "$mode" in
   --product|--product-tools)
     # Never resolve npm project configuration in the caller's working directory.
     cd /
+    # Delivery starts with a private Docker configuration. On Linux /proc/self
+    # has neither config.json nor cli-plugins and needs no temporary writes.
+    export DOCKER_CONFIG=/proc/self
     export npm_config_update_notifier=false npm_config_logs_max=0 npm_config_offline=true
     missing_hint='install the product prerequisites and check PATH.' ;;
   --delivery) ;;

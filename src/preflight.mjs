@@ -34,7 +34,7 @@ export function preflight(engine, consumer, toolsOnly) {
     const validator = checkLocalSchema();
     console.log('PASS local Ajv ' + validator.version + ' and locked CycloneDX schemas including LICENSE.');
   } catch (error) {
-    throw new Error(error.message + '. Check the committed schemas and install locked validation dependencies.');
+    throw new Error(error.message + '. Check the committed schemas and run bash bin/deliver setup on a fresh engine.');
   }
   console.log('PASS product preflight for ' + profile + '. No delivery or authorization.');
 }
@@ -45,11 +45,18 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     for (const key of Object.keys(process.env)) if (key.startsWith('GIT_')) delete process.env[key];
     Object.assign(process.env, {GIT_CONFIG_NOSYSTEM:'1', GIT_CONFIG_GLOBAL:'/dev/null',
       GIT_NO_LAZY_FETCH:'1', GIT_ALLOW_PROTOCOL:'', GIT_OPTIONAL_LOCKS:'0'});
+
+    const engine = resolve(import.meta.dirname, '..');
     const [mode, consumer] = process.argv.slice(2);
-    if (!['0', '1'].includes(mode) || process.argv.length !== 4) throw new Error('Use bash bin/deliver preflight');
-    preflight(resolve(import.meta.dirname, '..'), consumer, mode === '1');
+    if (mode === 'setup' && process.argv.length === 3) {
+      const {setup} = await import('./setup.mjs');
+      await setup(engine);
+    } else {
+      if (!['0', '1'].includes(mode) || process.argv.length !== 4) throw new Error('Use bash bin/deliver preflight');
+      preflight(engine, consumer, mode === '1');
+    }
   } catch (error) {
-    console.error('Preflight failed: ' + error.message);
+    console.error((process.argv[2] === 'setup' ? 'Setup' : 'Preflight') + ' failed: ' + error.message);
     process.exitCode = 1;
   }
 }

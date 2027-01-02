@@ -13,8 +13,8 @@ const sha256 = b => createHash('sha256').update(b).digest('hex');
 const dialect = 'http://json-schema.org/draft-07/schema#';
 let cached;
 
-function installed(name) {
-  const file = join(modules, name, 'package.json');
+function installed(name, directory = modules) {
+  const file = join(directory, name, 'package.json');
   if (!lstatSync(file, {throwIfNoEntry:false})?.isFile() || realpathSync(file) !== file)
     throw new Error('Missing or linked local schema dependency: ' + name);
   return JSON.parse(readFileSync(file));
@@ -30,33 +30,67 @@ function checkVersions(report) {
     throw new Error('Unpinned schema validator');
 }
 
-// Inspect the flat npm lock closure before loading any of its code. The optional
-// development container launcher is outside this dependency graph.
-function checkPackages() {
-  const manifest = JSON.parse(readFileSync(join(tooling, 'package.json')));
-  const lock = JSON.parse(readFileSync(join(tooling, 'package-lock.json')));
+// The editor launcher is the only separate leaf in the shared npm lock.
+// Project the closed, flat dependency graph without resolving a second set of pins.
+export function schemaProjection(manifest, lock) {
+  const launcher = '@devcontainers/cli';
   const names = new Set(['ajv', 'ajv-formats', 'ajv-formats-draft2019']);
-  if (lock.lockfileVersion !== 3 || !isDeepStrictEqual(manifest.dependencies, lock.packages[''].dependencies) ||
-      [...names].some(name => !Object.hasOwn(manifest.dependencies, name)))
+  const {name, version, dependencies} = manifest;
+  const root = {name, version, dependencies};
+  if (name !== 'golden-path-validation-tools' || !version ||
+      !isDeepStrictEqual(manifest, {...root, private:true, type:'module'}) ||
+      !isDeepStrictEqual(new Set(Object.keys(dependencies)), new Set([...names, launcher])) ||
+      !isDeepStrictEqual(lock, {name, version, lockfileVersion:3, requires:true, packages:lock.packages}) ||
+      !isDeepStrictEqual(lock.packages[''], root))
     throw new Error('Schema tooling manifest and lock disagree');
-  for (const name of names) {
-    if (!/^[a-z0-9][a-z0-9.-]*$/.test(name)) throw new Error('Unexpected schema package path');
-    const pkg = installed(name), pin = lock.packages['node_modules/' + name];
-    if (!pin || pkg.name !== name || pin.version !== pkg.version ||
-        (name in manifest.dependencies && manifest.dependencies[name] !== pin.version) ||
-        !isDeepStrictEqual(pkg.dependencies ?? {}, pin.dependencies ?? {}) ||
-        pin.resolved !== 'https://registry.npmjs.org/' + name + '/-/' + name + '-' + pin.version + '.tgz' ||
-        !/^sha512-[A-Za-z0-9+/]{86}==$/.test(pin.integrity))
-      throw new Error('Unpinned schema validator dependency: ' + name);
-    for (const dep of Object.keys(pin.dependencies ?? {})) names.add(dep);
+  checkVersions({validator:{version:dependencies.ajv, formats:dependencies['ajv-formats'],
+    internationalFormats:dependencies['ajv-formats-draft2019']}});
+  const packages = {...lock.packages};
+  for (const dependency of [launcher, ...names]) {
+    if (packages['node_modules/' + dependency]?.version !== dependencies[dependency])
+      throw new Error('Unpinned schema validator dependency: ' + dependency);
   }
-  return names;
+  for (const dependency of names) {
+    if (!/^[a-z0-9][a-z0-9.-]*$/.test(dependency)) throw new Error('Unexpected schema package path');
+    const pin = packages['node_modules/' + dependency];
+    if (!pin || !/^\d+\.\d+\.\d+$/.test(pin.version) ||
+        Object.keys(pin).some(key => !['version','resolved','integrity','license','funding','engines',
+          'dependencies','peerDependencies','peerDependenciesMeta','bin'].includes(key)) ||
+        pin.resolved !== 'https://registry.npmjs.org/' + dependency + '/-/' + dependency + '-' + pin.version + '.tgz' ||
+        !/^sha512-[A-Za-z0-9+/]{86}==$/.test(pin.integrity))
+      throw new Error('Unpinned schema validator dependency: ' + dependency);
+    for (const edges of [pin.dependencies, pin.peerDependencies]) {
+      for (const [child, range] of Object.entries(edges ?? {})) {
+        if (!/^(?:\*|[\^~]?\d+\.\d+\.\d+)$/.test(range)) throw new Error('Unsupported schema dependency range');
+        names.add(child);
+      }
+    }
+  }
+  if (Object.keys(packages).length !== names.size + 2)
+    throw new Error('Unexpected schema lock contents');
+  const selected = {...dependencies};
+  delete selected[launcher];
+  delete packages['node_modules/' + launcher];
+  packages[''] = {...root, dependencies:selected};
+  return {names, manifest:{...manifest, dependencies:selected}, lock:{...lock, packages}};
+}
+
+export function checkPackages({names, lock}, directory = modules) {
+  for (const name of names) {
+    const pkg = installed(name, directory), pin = lock.packages['node_modules/' + name];
+    if (pkg.name !== name || pin.version !== pkg.version ||
+        !isDeepStrictEqual(pkg.dependencies ?? {}, pin.dependencies ?? {}))
+      throw new Error('Unpinned schema validator dependency: ' + name);
+  }
 }
 
 export function checkLocalSchema() {
   const validator = validatorMetadata();
   checkVersions({validator});
-  const names = checkPackages();
+  const projection = schemaProjection(JSON.parse(readFileSync(join(tooling, 'package.json'))),
+    JSON.parse(readFileSync(join(tooling, 'package-lock.json'))));
+  checkPackages(projection);
+  const {names} = projection;
   // Node also searches ancestor directories and NODE_PATH. Check each resolution,
   // including imports inside the validators, before executing the resolved file.
   const hooks = module.registerHooks({resolve(request, context, next) {

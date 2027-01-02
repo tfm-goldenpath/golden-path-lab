@@ -22,6 +22,7 @@ case $name in
   kubectl) printf '{"clientVersion":{"gitVersion":"v%s"}}\n' "$KUBERNETES_VERSION" ;;
   dockerd) echo "Docker version $DOCKER_VERSION, build test" ;;
   docker)
+    [[ -z "${REQUIRE_PRIVATE:-}" || ( "${DOCKER_CONFIG:-}" != "$REQUIRE_PRIVATE" && ! -e "$DOCKER_CONFIG/config.json" ) ]] || exit 4
     case "$*" in
       --version) echo "Docker version $DOCKER_VERSION, build test" ;;
       'buildx version') name=buildx; echo "github.com/docker/buildx v$BUILDX_VERSION" ;;
@@ -91,6 +92,12 @@ class ProductToolsTests(unittest.TestCase):
                 self.assertNotEqual(0, self.probe('--product', **changes).returncode)
         self.assertEqual(2, self.probe('--product', '--tools-only').returncode)
         self.assertEqual(2, self.probe('--unknown').returncode)
+
+    def test_product_probes_do_not_use_the_callers_docker_plugins_or_context(self):
+        (self.directory / 'config.json').write_text('{"currentContext":"elsewhere"}')
+        for mode in ('--product', '--product-tools'):
+            result = self.probe(mode, DOCKER_CONFIG=str(self.directory), REQUIRE_PRIVATE=str(self.directory))
+            self.assertEqual(0, result.returncode, result.stderr)
 
     def test_tar_is_required_before_provisioning(self):
         (self.directory / 'tar').unlink()
