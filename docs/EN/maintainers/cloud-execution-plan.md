@@ -1,6 +1,6 @@
 # Cloud execution and bounded release plan
 
-[Español](../../ES/maintainers/cloud-execution-plan.md) · [Current decisions](../../../implementation/TODO.md#current-decisions-and-actions) · [Repository map](repository-map.md) · [Product decisions](#owner-decisions) · [D5 execution](#d5-review)
+[Español](../../ES/maintainers/cloud-execution-plan.md) · [Current decisions](../../../implementation/TODO.md#current-decisions-and-actions) · [Repository map](repository-map.md) · [Product decisions](#owner-decisions) · [D5 execution](#d5-review) · [Product scope after #211](#product-scope-review)
 
 M1 merged through PRs #84–86 at `1c76f81`. The owner authorized M2 to begin. On 9 December 2026, M2.1 found that Kyverno 1.20.0 cannot select the original signed statement fixed by trusted preparation. Gate A closed this statement-byte route. [M2.1 decision and gate matrix](kyverno-cel-migration.md#m2-1) · [Retention modes and cleanup](../legitimate-delivery.md#evidence-and-retirement). The owner subsequently authorized an isolated [envelope implementation and maintained-Kubernetes trial](immutable-envelope-authorization.md#local-envelope). The default backend and adoption are separately gated.
 
@@ -170,6 +170,7 @@ The [first scheduled scan after #151](https://github.com/tfm-goldenpath/golden-p
 | [Stack #199](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/199) · [product criteria](#owner-decisions) | #196–198 merged in order at `69720615ed52` with the #198 tree `657e6559e073`. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/52616238315/job/162818892190) passed all 22 shared steps on attempt 1 with zero artifacts. | Shared CI gives no distribution rights or admission approval. |
 | [Stack #203](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/203) · [#200](https://github.com/tfm-goldenpath/golden-path-lab/pull/200) → [#201](https://github.com/tfm-goldenpath/golden-path-lab/pull/201) → [#202](https://github.com/tfm-goldenpath/golden-path-lab/pull/202) | Merged in order at `0ec8b4971c23` with the #202 tree `123e48587942`. Main [CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/53119187042/job/164490329229) passed 22/22 steps on attempt 1 with zero artifacts. | [Technical scope](#distribution-scope) remains a proposal. No grant. |
 | [Stack #207](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/207) | #204 → #205 → #206 merged at `22b671edb2bc` with the #206 tree `3afdeea3b4d0`. Main [CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/53204079506/job/164757628015) passed 22/22 steps on attempt 1 with zero artifacts. The scope review grants no rights. |
+| [Stack #211](https://api.github.com/repos/tfm-goldenpath/golden-path-lab/stacks/211) · [Product scope after #211](#product-scope-review) | #208 → #209 → #210 preserved each tree. [Main CI](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/53278131575/job/164994344144) at `7fe5810c0bcb`, tree `3c0b13ffaf3a`, passed 22/22 shared steps on attempt 1 with zero artifacts. |
 
 The M2.6, M2.5 and earlier recommendations and estimates below are historical. See the [subsequent vote](#owner-decisions) for current criteria.
 
@@ -494,11 +495,44 @@ python3 -B -I -S "$scope" --compare "$(git rev-parse --verify HEAD)"
 
 The [maintainer image](../../../implementation/.devcontainer/Dockerfile) still copies Debian sources, version pins, the tool installer, Codex manifests, tool lock and security installer. Its post-create hook and doctor still require repository tests, defense inputs and editor tooling. Keep them on the full checkout.
 
-The local [setup and preflight](../legitimate-delivery.md#prerequisites-and-invocation) use host tools. No Docker context or COPY is needed for setup. The only npm inputs are two projected files. Review the new `src/preflight.mjs` and `src/setup.mjs` and the modified engine and workflow inputs separately. The historical 84 engine and 103 fixed files become 86 and 105. The 84 O5 proposals, five schema originals, two static imports, seven fixed workflow inputs and 10/9 template copies retain their distinct meanings.
+The local [setup and preflight](../legitimate-delivery.md#prerequisites-and-invocation) use host tools. No Docker context or COPY is needed for setup. The only npm inputs are two projected files. The new `src/preflight.mjs` and `src/setup.mjs` raise historical engine and fixed captures from 84 and 103 to 86 and 105.
 
-The existing producer runs doctor and the [internal exercise](../../../implementation/tests/integration/product-preflight.py) before delivery. Reproduce in the pinned environment with `python3 -B -I -S implementation/tests/integration/product-preflight.py`. Only selected blobs and their Git ancestry within the tree enter temporary projections. No full checkout, history, publishing or delivery from them. Success tests prerequisites with provisioned tools. It cannot certify independent installation or authorize distribution. Next review the changed paths and host provisioning with the owner.
+The existing producer runs doctor and the [internal exercise](../../../implementation/tests/integration/product-preflight.py) before delivery. Reproduce in the pinned environment with `python3 -B -I -S implementation/tests/integration/product-preflight.py`. Only selected blobs and their Git ancestry within the tree enter temporary projections. No full checkout, history, publishing or delivery from them. Success tests prerequisites with provisioned tools. It cannot certify independent installation or authorize distribution.
 
 **Primary sources.** At the lock revision all five Git blobs match the originals and the local SHA-256 values match the lock ([LICENSE](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/LICENSE), [BOM](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/schema/bom-1.7.schema.json), [cryptography](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/schema/cryptography-defs.schema.json), [JSF](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/schema/jsf-0.82.schema.json), [SPDX](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/schema/spdx.schema.json)). No NOTICE filename appeared in that tree. Rights reviewers must still verify changes, notices, OWASP, TensorFlow Model Card Toolkit, VerifyML and OpenKeyStore credits. The [generator](https://github.com/CycloneDX/specification/blob/4b3f59453366e27c8073fd24e98bf21ef8892c8e/tools/src/main/java/org/cyclonedx/tools/SpdxXsdGenerator.java) references SPDX 3.27.0. Sorting the [699 license IDs](https://github.com/spdx/license-list-data/blob/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/json/licenses.json) and [79 exception IDs](https://github.com/spdx/license-list-data/blob/d46e94e2c78ceede1cfc63cfa0396472d2798d4c/json/exceptions.json) together gives the same 778 identifiers as the sorted enum. Review data terms separately. The offline tool checks recorded identities without contacting upstream. The owner and rights reviewers must clear contributions and third-party conditions before considering a grant.
+
+<a id="product-scope-review"></a>
+##### Product review after #211
+
+**Internal review · distribution BLOCKED · authorization PENDING.** Start from a trusted checkout. The [reader](check_product_scope.py) needs local objects for #199, #203, #207 and #211. It reads the [O5 rules](#distribution-rights) at #203 and the [scope rules](#distribution-scope) at #207 against #203. The new comparison ends at #211. Use these commands at the root or an absolute script path elsewhere.
+
+```bash
+review=docs/EN/maintainers/check_product_scope.py
+python3 -B -I -S "$review"
+python3 -B -I -S "$review" --delta 207-211
+python3 -B -I -S "$review" --path .github/workflows/experimental-envelope.yml
+python3 -B -I -S "$review" --profile java
+python3 -B -I -S "$review" --compare 7fe5810c0bcb25ccbb27b148976386fa519da681
+python3 -B -I -S "$review" --compare "$(git rev-parse HEAD)"
+```
+
+**0** means consistent or the same tree. **1** means `UNREVIEWED` relative to #211, expected for this stack including its inventory edits. **2** means invalid input, changed rules or unavailable objects. Supply a full lowercase commit or tree ID. Comparison ignores uncommitted changes, reports a rename as removal and addition and never fetches. Treat a missing cut as an error. In Cloud run both scope suites with `python3 -B -I -S -m unittest discover -s docs/EN/maintainers -p 'test_*scope.py'` and run the [O5 tests](#distribution-rights) separately. Actions checks other contracts.
+
+Read the three deltas separately. `203-207` adds 3 and edits 5 governance paths. `207-211` adds 7 and edits 20. The five edited in both are the two plans, map, inventory and TODO. `203-211` counts them once, giving **10 additions and 20 edits**. All 30 need fresh review. Eight former ADAPT paths (six guides, Makefile and maintainer environment wrapper) and one RELOCATE workflow changed. No proposal follows changed bytes.
+
+Choose `fixed`, `node` or `java`. Profile paths show operational or guide relevance. Query an exact path for its capture, imports and historical treatment where applicable. Both starter trees remain captured. Initialization copies 10 Node or 9 Java files and generates `golden-path.json`. The newly committed consumer selection covers 9 or 8 inputs respectively. Future consumer contents can differ.
+
+| Proposal | Risk | Next check | Owner decision pending |
+| --- | --- | --- | --- |
+| Keep the 86 shared inputs for review | The 84 historical proposals share only 72 with the engine. Five of those changed. | Recheck those five, the two new modules, the seven escalated modules and five CycloneDX originals including LICENSE. Preserve static gate imports. | Which bytes and notices may proceed to rights review? |
+| Keep fixed policy inputs separate | Moving the seven workflows can change discovery and Conftest. | Reconcile all 105 including 11 service inputs and the wrapper. Check the consumer's own workflow separately. | Retain or adapt the boundary? |
+| Scope one clean Linux AMD64 host exercise | A provided runner hides installation, socket, network and storage assumptions. | Specify provenance and failure checks for each local prerequisite before any provisioning. | Authorize that separate exercise and its resource limits? |
+
+**Observed.** The [#210 producer](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/53219278119/job/164814786359) checked doctor, isolated setup, three preflights, legacy consumer checks and cleanup on `f35c4b92d6e8`, the #211 tree. The [separate admission job](https://github.com/tfm-goldenpath/golden-path-lab/actions/runs/53219278119/job/164816836650) kept the fixed matrix PARTIAL and F13 before issuance in admission NOT_EXECUTED. Neither covers a clean host or grants distribution rights.
+
+**Inferred from [host sources](product_host.py).** Setup checks three committed inputs and projects two npm manifests for 19 packages without `@devcontainers/cli`. Both preflights need the local commands including Helm, system Buildx for private Docker configuration and Python 3.11+ APIs. Only the full probe checks the server and local validators. Delivery adds downloads and free space per device. Cold single-device allowances are 12.5 GiB fixed/Node and 18.5 GiB Java. Java also checks Docker, output and temporary space independently. These figures are planning thresholds. Keep the maintainer build, post-create and doctor separate.
+
+If authorized, the next exercise would verify tool provenance, isolation and failure handling on one clean host and stop after preflight for all three profiles. Host provisioning, independent delivery and rights remain unverified. Keep [D1–D5 and O1–O5](#owner-decisions), P00/P01 and GP-RC1 unchanged.
 
 <a id="d5-reporting"></a>
 #### D5 · Private reporting and support

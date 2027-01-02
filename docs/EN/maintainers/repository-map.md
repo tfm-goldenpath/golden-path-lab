@@ -2,7 +2,7 @@
 
 [Product guide](../README.md) · [Laboratory](../../../lab/README.md) ·
 [Current architecture](../../../implementation/docs/EN/architecture.md) ·
-[Maintenance inventory](repository-inventory.json) · [O5 source rights review](cloud-execution-plan.md#distribution-rights)
+[Maintenance inventory](repository-inventory.json) · [O5 source rights review](cloud-execution-plan.md#distribution-rights) · [Product scope after #211](cloud-execution-plan.md#product-scope-review)
 
 Historical foundation: P01 was documentation and inventory work on `chore/product-foundation`, based on
 fetched main **`76f93355ba78f3735b5e864970c63ab4e12b2b33`**. It kept the then-current
