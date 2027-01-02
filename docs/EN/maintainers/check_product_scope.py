@@ -12,6 +12,7 @@ import sys
 if __name__ == '__main__':
     sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_distribution_scope as scope
+from product_host import review_host
 
 rights = scope.rights
 require = rights.require
@@ -177,6 +178,160 @@ def delta(before, after):
             for p, kind in rights.drift(before, after).items()}
 
 
+# Relevance to use or guidance. Capture includes files outside the active code path.
+ALL = scope.PROFILES
+IMPACT = {
+    'governance': ((), 'custodian', 'Track decisions and historical scope',
+                   'Lose review provenance', 'Reconcile both inventories and the two plans'),
+    'node-guide': (('node',), 'documentation', 'Explain independent Node setup',
+                   'Users may skip the engine pin', 'Replay both languages with a fresh Node starter'),
+    'java-guide': (('java',), 'documentation', 'Explain independent Java setup',
+                   'Users may miss Docker and Maven requirements', 'Replay both languages with a fresh Java starter'),
+    'delivery-guide': (ALL, 'documentation', 'Describe setup, preflight and delivery limits',
+                       'A probe can be mistaken for delivery', 'Check examples against the CLI in both languages'),
+    'workflow': (('fixed',), 'security', 'Fixed workflow policy input, also hosts internal projection checks',
+                 'Changes Conftest coverage and CI', 'Review discovery, triggers and fixed policy together'),
+    'doctor': ((), 'tooling', 'Check the full maintainer checkout',
+               'Lose repository environment coverage', 'Verify editor and defense inputs stay internal'),
+    'projection-test': ((), 'tooling', 'Exercise separated inputs with provided tools',
+                        'Checkout dependencies may escape detection', 'Recheck isolation on a clean host'),
+    'regression': ((), 'tooling', 'Guard setup, probes, schema and CI selection in the repository',
+                   'Lose regression coverage', 'Keep negative fixtures and CI routing under maintenance'),
+    'probes': (ALL, 'tooling', 'Separate product probes from doctor',
+               'Miss host requirements', 'Recheck tools-only and daemon boundaries'),
+    'engine-capture': (ALL, 'engine', 'Check selected inputs against Git including fixed preflight',
+                       'Miss absent or substituted files', 'Retest both selection directions and aliases'),
+    'fixed-capture': (ALL, 'engine', 'Define fixed capture and generated directories, imported by preflight',
+                      'Break module loading even for consumers', 'Check imports and fixed workflow identity'),
+    'preflight': (ALL, 'engine', 'Dispatch setup and validate prerequisites',
+                  'Block both entry points', 'Test isolated setup and read-only success and failure'),
+    'dispatch': (ALL, 'engine', 'Route supported commands without starting delivery for probes',
+                 'Lose operation separation', 'Review argument validation and legacy consumer checks'),
+    'setup': (ALL, 'tooling', 'Stage only the local schema dependencies',
+              'Fresh hosts lack validators', 'Check registry integrity, interruption and clean destination'),
+    'schema': (ALL, 'security', 'Project the lock and check local Ajv and original material',
+               'Lose schema integrity checks', 'Check all locked bytes, notices and ancestor fallback rejection'),
+}
+IMPACT_SHA256 = 'ee4d5ab37e6d5cc3d14f3d4662266cc73bc0b8e02d50f95d442b7a3d3fe4f006'
+
+
+def validate_impact(plans):
+    raw = json.dumps(plans, sort_keys=True, separators=(',', ':')).encode()
+    require(plans.keys() == set(dict(RULES).values()) and hashlib.sha256(raw).hexdigest() == IMPACT_SHA256,
+            'review exposure, omission and follow-up by role')
+
+
+# Independent path identities (sorted full repository paths, UTF-8, NUL separators).
+# Keep multiplicities, scope and bytes separate. A count alone cannot detect swaps.
+PATHS = {
+    'proposed': 'a168f816ddddb4ed1bedc536ea19c0145c6b4ce939cde86e42b10ddc7eb94220',
+    'engine': 'e3a3432413dd720827f1281d6c4ee72da3c3b358fc8c93ca43ebb934989bdf48',
+    'fixed': '5c30be14584b18b3046d5476adb09682f7fd0310bccba51cd543c33529315e73',
+    'node': 'a78fbd6dab8bc5b48b69de10b48e1ae8a955ecdf605d410fb8fd99b23b6fc76b',
+    'java': '0a54c72b08d7424262daeeb32c3c4f855e558bff36d2b979a2c31cb358560896',
+}
+
+
+def check_paths(name, paths):
+    require(hashlib.sha256('\0'.join(sorted(paths)).encode()).hexdigest() == PATHS[name],
+            f'review {name} path identities')
+
+
+def selections(key, entries, original):
+    """Expand literal selectors only after authenticating the entire source, including comments."""
+    rights.verify_tree(entries, PINS[key][1])
+    engine = rights.capture(entries, 'src/consumer.mjs', 'engineSources')
+    fixed = rights.capture(entries, 'src/delivery-source.mjs', 'deliverySources', 'implementation')
+    for paths in (engine, fixed):
+        generated = {p for p in paths if {'__pycache__', 'node_modules', '.tools'} & set(p.split('/'))}
+        require(generated == {rights.CACHE}, 'review generated directories')
+        paths.remove(rights.CACHE)
+        for path in paths:
+            scope.reference(entries, path)
+    added = {'src/preflight.mjs', 'src/setup.mjs'} if key == '211' else set()
+    require(added <= engine, 'missing preflight modules')
+    check_paths('engine', engine - added)
+    check_paths('fixed', fixed - added)
+    for profile in ALL:
+        expected = {p for p, r in original.items() if profile in r['profiles']} | added
+        require(expected == (fixed if profile == 'fixed' else engine), f'review {profile} inputs at #{key}')
+    service = rights.select(entries, ['implementation/services/quotes-node/'])
+    workflows = rights.select(entries, ['.github/workflows/'])
+    require(len(service) == 11 and len(workflows) == 7
+            and all(re.fullmatch(r'\.github/workflows/[^/]+\.ya?ml', p) for p in workflows)
+            and fixed - engine == service | workflows | {'implementation/scripts/deliver.sh'},
+            'review fixed policy, service and wrapper')
+    proposed = {p for p, r in original.items() if r['treatment'] == 'PROPOSE'}
+    escalated = {p for p, r in original.items() if r['treatment'] == 'ESCALATE'}
+    check_paths('proposed', proposed)
+    require(proposed | (escalated & fixed) | added == fixed and
+            proposed - engine == service | {'implementation/scripts/deliver.sh'}, 'review O5 intersection')
+    starters = scope.starters(entries, original)
+    for profile, starter in starters.items():
+        prefix = f'templates/{profile}-http/'
+        check_paths(profile, {p for p in engine if p.startswith(prefix)})
+        copied = {p.removeprefix(prefix) for p in engine if p.startswith(prefix)}
+        require({'.gitignore', 'README.md', 'service/.dockerignore', '.github/workflows/ci.yml'} <= copied,
+                'incomplete starter')
+        starter['consumerInputs'] = sorted({p for p in copied if p.startswith(('service/', '.github/workflows/'))}
+                                           | {starter['generated']})
+    counts = dict(engine=len(engine), fixed=len(fixed), proposedEngine=len(proposed & engine),
+                  proposedFixedOnly=len(proposed - engine), escalatedEngine=len(escalated & engine),
+                  newEngine=sorted(added))
+    return counts, engine, service, workflows, starters
+
+
+def profiles(cuts, original):
+    current = cuts['211'].entries
+    snapshots = {k: selections(k, cuts[k].entries, original) for k in PINS}
+    capture = {k: selection[0] for k, selection in snapshots.items()}
+    _, engine, service, workflows, starters = snapshots['211']
+    # Only #211 has this entry graph. No inference about invocation from strings alone.
+    imports = scope.importers(current)
+    for module in ('consumer', 'delivery-source', 'validate-sbom-schema'):
+        require('src/preflight.mjs' in imports[f'src/{module}.mjs'], 'review preflight imports')
+    scope.reference(current, 'src/preflight.mjs', "await import('./setup.mjs')", 'if (toolsOnly) {')
+    scope.reference(current, 'src/consumer-profiles.mjs', "template:'node-http'", "template:'java-http'")
+    scope.reference(current, 'src/lib/delivery.sh', 'delivery_workflow_policy()', '--namespace workflow')
+    rights.check_notices(current)
+    originals = sorted(p for p, r in original.items() if r['origin'] == 'cyclonedx')
+    require(len(originals) == 5 and all(cuts['199'].entries[p] == current[p] and p in engine for p in originals),
+            'review CycloneDX lock and notice identities')
+    inputs = {}
+    for path in sorted(engine | service | workflows | {'implementation/scripts/deliver.sh'}):
+        old = original.get(path, {})
+        init = old.get('init')
+        source = ('starter' if init else 'schema-original' if path in originals else
+                  'workflow-policy' if path in workflows else 'service' if path in service else
+                  'policy' if path.startswith('implementation/policies/') and not path.endswith('.md') else
+                  'engine' if path in engine else 'wrapper')
+        inputs[path] = dict(source=source, capture=list(ALL) if path in engine else ['fixed'], init=init,
+                            staticImporters=imports.get(path, []), historicalTreatment=old.get('treatment'),
+                            sameAsO5=cuts['199'].entries.get(path) == current[path])
+    details = {}
+    for profile in ALL:
+        java = profile == 'java'
+        growth = dict(workspace=0.5, docker=7 if java else 5, snapshot=4 if java else 2, trivy=4 if java else 2)
+        row = dict(growthGiB=growth, singleDeviceGiB=3 + sum(growth.values()),
+                   serviceTests='Node on host' if not java else 'Maven and JDK in pinned builder container')
+        if profile == 'fixed':
+            row.update(policy=sorted(workflows), service=sorted(service), wrapper='implementation/scripts/deliver.sh')
+        else:
+            row.update(starter=starters[profile], policy='Consumer repository root workflows',
+                       binding='Separate consumer Git repository with committed configuration and service. '
+                               'Exact local engine origin and commit. Remote ownership unverified.',
+                       serviceConstraints='Template Dockerfile and .dockerignore plus ' +
+                                          ('template pom.xml and restricted sources' if java else
+                                           'dependency-free package and v3 lock'))
+        if java:
+            row.update(testFreeGiB=dict(docker=10, output=3.5, temp=5),
+                       planner='Optional planning shares consumer-quickstart.md#plan-consumer with Node.',
+                       testHost='Separate free-space probes before pull. Local bind mount visible under caller UID/GID. '
+                                'Maven resolves project dependencies inside Docker.')
+        details[profile] = row
+    return dict(capture=capture, profiles=details, inputs=inputs, schemaOriginals=originals)
+
+
 def review(cuts):
     for key in PINS:
         verify(key, cuts[key])
@@ -185,14 +340,22 @@ def review(cuts):
     original, first = cuts['199'], cuts['203']
     spec = rights.parse(scope.reference(cuts['207'].entries, SPEC).data)
     proposals, _, coverage = scope.build(original, first, spec)
+    o5 = rights.review(original, rights.parse(scope.reference(first.entries, scope.RULES).data))
+    analysis = profiles(cuts, o5)
+    host = review_host(lambda p: scope.reference(cuts['211'].entries, p).data)
+    validate_impact(IMPACT)
     deltas = {key: delta(*(cuts[k] for k in key.split('-'))) for key in INTERVALS}
     roles = classify(deltas['203-211'], RULES)
     overlap = sorted(deltas['203-207'].keys() & deltas['207-211'].keys())
     affected = {p: proposals[p]['proposal'] for p in sorted(proposals.keys() & deltas['207-211'].keys())}
     for rows in deltas.values():
         for path, row in rows.items():
-            row.update(role=roles[path], historicalProposal=affected.get(path))
-    return dict(historical=coverage['treatments'], deltas=deltas, overlap=overlap, affectedEscalations=affected)
+            role = roles[path]
+            relevant, owner, reason, loss, check = IMPACT[role]
+            row.update(role=role, historicalProposal=affected.get(path), profiles=list(relevant), owner=owner,
+                       reason=reason, loss=loss, check=check)
+    return dict(historical=coverage['treatments'], deltas=deltas, overlap=overlap, affectedEscalations=affected,
+                host=host, **analysis)
 
 
 def query(args, cuts, report):
@@ -206,7 +369,13 @@ def query(args, cuts, report):
                       target=dict(commit=target.commit, tree=target.tree), paths=delta(current, target))
         return result, int(changed)
     deltas = report['deltas']
-    if args.delta:
+    if args.profile:
+        result.update(interval='203-211', profile=args.profile, requirements=report['profiles'][args.profile],
+                      limits='Static review of #211. Paths indicate relevance to use or guidance. '
+                             'Both starters remain in all engine captures. No provisioning tested here.',
+                      paths={p: r for p, r in deltas['203-211'].items() if args.profile in r['profiles']},
+                      host=report['host'], capture=report['capture']['211'], schemaOriginals=report['schemaOriginals'])
+    elif args.delta:
         result.update(interval=args.delta, paths=deltas[args.delta])
     elif args.path:
         path = args.path
@@ -214,8 +383,14 @@ def query(args, cuts, report):
         row = deltas['203-211'].get(path, dict(change='UNCHANGED', authorization='PENDING',
                                                after=identity(current.entries[path])))
         result.update(interval='203-211', paths={path: row})
+        if path in report['inputs']:
+            result['inputAt211'] = report['inputs'][path]
+            result['limits'] = 'Capture and literal sibling imports do not establish execution or rights.'
+        if path in report['host']['setup']['committed']:
+            result['setup'] = report['host']['setup']
     else:
-        result.update(historical=report['historical'], affectedEscalations=report['affectedEscalations'],
+        result.update(capture=report['capture'], historical=report['historical'],
+                      affectedEscalations=report['affectedEscalations'],
                       overlap=report['overlap'], roles=Counter(r['role'] for r in deltas['203-211'].values()),
                       changes={k: Counter(r['change'] for r in rows.values()) for k, rows in deltas.items()})
     return result, 0
@@ -224,6 +399,7 @@ def query(args, cuts, report):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     options = parser.add_mutually_exclusive_group()
+    options.add_argument('--profile', choices=ALL, help='relevant changes, shared host and profile needs')
     options.add_argument('--path', help='exact repository path at #211')
     options.add_argument('--delta', choices=INTERVALS)
     options.add_argument('--compare', help='full local commit or tree ID relative to #211')
