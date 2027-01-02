@@ -188,6 +188,8 @@ jobs:
             set -eu
             work=$(mktemp -d)
             trap 'rm -r --one-file-system -- "$work"' EXIT
+            make -C implementation doctor
+            python3 -B -I -S implementation/tests/integration/product-preflight.py
             bash implementation/tests/integration/install-envelope-tester.sh "$work/tools"
             mkdir -p implementation/.tmp
             note=implementation/.tmp/producer-${{ github.run_id }}-${{ github.run_attempt }}.txt
@@ -203,6 +205,9 @@ jobs:
           OUTCOME: ${{ steps.producer.outcome }}
         run: |
           note=implementation/.tmp/producer-${{ github.run_id }}-${{ github.run_attempt }}.txt
+          if [[ "$OUTCOME" == success ]]; then
+            echo "::notice title=Product preflight::Doctor, isolated setup, fixed, Node, Java, legacy checks and cleanup passed at $GITHUB_SHA"
+          fi
           if [[ -s "$note" && ! -L "$note" ]]; then
             while IFS= read -r line; do
               line=${line//$'\r'/}

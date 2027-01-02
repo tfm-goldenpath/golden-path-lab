@@ -21,15 +21,13 @@ before copying or adapting the starter, including its workflow and examples.
 
 ## Prerequisites and initialization
 
-Use the existing Linux engine devcontainer tools and a separate Git consumer.
-No host Java installation or devcontainer rebuild is needed for the supported
-container test command. Reuse verified tooling; `make doctor` checks engine tools.
+Follow the [Linux AMD64 setup](legitimate-delivery.md#prerequisites-and-invocation)
+with a separate Git consumer. The container test needs no host JDK.
 Inspect CPU/RAM, `df -B1`, `df -i`, Docker containers, volumes and builders first.
-The Java cold-start gate requires **10 GiB free on Docker storage** (3 GiB reserve,
-5 GiB existing cold growth, 2 GiB Java allowance). Test output needs 3.5 GiB free and
-the temporary filesystem needs 5 GiB. During delivery, the Java DB source and
-snapshot filesystems each need 7 GiB free. Allowances can accumulate on shared
-filesystems. Measure actual growth before each protected stage.
+Before infrastructure, allow **10 GiB** for dedicated Docker storage or
+**18.5 GiB** if the workspace, Docker, DB snapshot and scanner cache share
+one device. Test output needs 3.5 GiB free and the temporary filesystem
+needs 5 GiB. Measure actual growth before each protected stage.
 Tests use two CPUs, 1 GiB RAM, one Maven/Surefire worker and a fresh temporary
 repository. Run one workload at a time. `/tmp` helps only if it is a separate,
 sufficiently large mount; it does not enlarge Docker storage. Never prune another
@@ -45,20 +43,20 @@ ENGINE=/absolute/golden-path-engine
 CONSUMER=/absolute/my-java-service
 ENGINE_SHA=REPLACE_WITH_REVIEWED_FULL_SHA
 SERVICE_REPOSITORY=https://your-source-host.example/your-team/my-java-service
-export PATH="$ENGINE/implementation/.tools/bin:$PATH"
-make -C "$ENGINE/implementation" doctor
+bash "$ENGINE/bin/deliver" setup  # Only when the engine's validation modules are absent.
 bash "$ENGINE/bin/deliver" init "$CONSUMER" \
   --profile java-http-consumer/v1 \
   --repository "$SERVICE_REPOSITORY" --engine-commit "$ENGINE_SHA"
 git -C "$CONSUMER" init
 git -C "$CONSUMER" add .
 git -C "$CONSUMER" commit -m 'Initialize independent Java consumer'
-bash "$ENGINE/bin/deliver" check --consumer "$CONSUMER"
+bash "$ENGINE/bin/deliver" preflight --consumer "$CONSUMER"
 ```
 
 `init` copies only starter files, checks the engine pin and refuses nonempty
-destinations. `check` validates immutable committed inputs/modes, configuration,
-origin strings and engine prerequisites. Neither command proves tests, scanning,
+destinations. `preflight` checks the same Git inputs, modes, configuration,
+origin strings and tools as the existing `check --consumer PATH`, plus local Ajv
+and the locked schemas. Neither command proves tests, scanning,
 admission or remote ownership. Main/test Java and resources are captured, including
 relative test resources. Root `service/target/` is excluded both from trusted source
 and Docker context; host-generated JARs/classes cannot enter the image. Other
@@ -316,7 +314,7 @@ Docker-in-Docker, publication secrets or admission changes are introduced.
 See the [Java fixture checks](maintainers/consumer-quality-validation.md#java-fixture-verification)
 for actual local/engine-CI observations, distinct from hosted consumer execution.
 
-For the observed universal-image/NVM mismatch, inspect `type -a node npm npx`,
+**Maintainers in Codespaces.** For the universal-image/NVM mismatch, inspect `type -a node npm npx`,
 `node -p 'process.execPath'`, `npm config get prefix` and resolved links before
 installing anything. Prepend the repository's verified `implementation/.tools/bin`
 in the Codespace's persistent shell configuration, then check current and fresh

@@ -13,16 +13,51 @@ The local development option `--admission-backend experimental-envelope` trials 
 
 ## Prerequisites and capacity
 
-Use Linux AMD64, the pinned Codespaces/devcontainer environment, Docker and
-network access. From the repository root, add existing checkout-local tools to
-PATH if needed, install locked schema dependencies only if missing, then check
-the environment:
+Start at a trusted, committed engine root on Linux AMD64. Provide Bash, GNU
+utilities (including `nproc` and `df`), `free` (procps), Git, Python 3.11+,
+make, tar, curl, jq and OpenSSL. Both product modes check the commands and
+Python APIs, including safe descriptor-relative cleanup for Java. Capacity
+is measured separately. Put Node, npm, Docker
+CLI and dockerd, Buildx, kind and kubectl on PATH at the [pinned versions](../../implementation/versions.env).
+Use [locked](../../implementation/tools.lock.json) Trivy, Conftest, Cosign and Helm.
+The product needs neither an editor nor AI credentials, act or the Kyverno CLI.
+Kyverno admission still applies during delivery.
+Install Buildx system-wide. Delivery uses a private Docker configuration.
+Product probes ignore personal Docker plugins and saved contexts. Use a
+local endpoint and verify socket access.
 
 ```bash
-export PATH="$PWD/implementation/.tools/bin:$PATH"
-make -C implementation setup-validation  # Only if locked validation dependencies are missing.
-make -C implementation doctor
+bash bin/deliver preflight --tools-only
+bash bin/deliver setup  # Only when the engine's validation modules are absent.
+# Start the local Docker daemon before the full check.
+bash bin/deliver preflight
 ```
+
+`setup` requires registry access and the pinned Node/npm pair. It checks
+`implementation/versions.env` and projects only the committed `package.json` and
+`package-lock.json` from `implementation/tooling/` into temporary npm input.
+`npm ci --ignore-scripts --no-audit --no-fund` prepares Ajv and its dependencies,
+excluding the devcontainer CLI. It sends nothing to Docker and refuses to replace
+existing modules. Use regular, unlinked inputs (0600, 0640 or 0644). Setup
+keeps only `implementation/tooling/node_modules` after success. It removes its
+private staging area and cache on ordinary failure or handled interruption.
+After a hard kill or damaged installation, use a fresh trusted checkout.
+
+Fixed preflight ignores generated `node_modules`, `.tools` and `__pycache__`
+directories in the selected tree. Keep tracked inputs intact. Fixed delivery
+also requires `git diff --quiet HEAD -- .` at the repository root, even for
+tracked edits outside that selection.
+
+Read-only `preflight` checks committed inputs and tool versions. The full check
+also requires the Docker server, local Ajv and locked CycloneDX files, including
+LICENSE. Add `--consumer PATH` to either check for a committed [Node](consumer-quickstart.md)
+or [Java](java-consumer-quickstart.md) repository. On failure verify the pin, PATH
+and socket access. A pass grants no authorization and skips capacity, build and
+admission. Delivery still requires network access and its own checks.
+
+**Maintainers** keep the full checkout and devcontainer. Use
+`make -C implementation setup-validation` and `make -C implementation doctor`
+for repository tooling and environment tests.
 
 Commit the source first. The command rejects tracked edits and untracked files
 in selected inputs. Every delivery gets a fresh identity; resume and `GP_STATE_DIR`
@@ -33,18 +68,24 @@ Inspect actual capacity before running; use the Docker root reported below:
 ```bash
 nproc
 free -h
-docker info --format '{{.DockerRootDir}}'
-df -h /workspaces /tmp /var/lib/docker
-df -i /workspaces /tmp /var/lib/docker
-docker system df
+docker_root=$(DOCKER_CONFIG=/proc/self docker info --format '{{.DockerRootDir}}')
+df -h -- "$PWD/implementation" /tmp "$docker_root"
+df -i -- "$PWD/implementation" /tmp "$docker_root"
+DOCKER_CONFIG=/proc/self docker system df
 ```
 
-Keep **3 GiB reserve plus operation-specific growth**: initially 5 GiB for cold
-Docker growth (about **8 GiB free total**), 512 MiB for evidence on its filesystem,
-and a 2-GiB DB working allowance before analysis. These checks can stop a run;
-nominal 32-GB disk size is not free capacity. Separate `/tmp` capacity does not
-increase `/workspaces`. Run one local cluster/integration at a time. Never lower
-the checks or prune unrelated resources to force execution.
+Before infrastructure, [delivery](../../src/lib/local-delivery.sh) reserves 3 GiB
+once per device and adds growth for each path on it. If Docker has a dedicated
+device it needs 8 GiB free for fixed/Node or 10 GiB for Java. If all four paths
+share a device, use the following minimums in GiB.
+
+| Profile | Reserve + workspace + Docker + DB snapshot + scanner cache | Free |
+| --- | --- | ---: |
+| Fixed / Node | 3 + 0.5 + 5 + 2 + 2 | **12.5 GiB** |
+| Java | 3 + 0.5 + 7 + 4 + 4 | **18.5 GiB** |
+
+Check actual free space and inodes at each stage. Other gates still apply.
+Run one integration at a time. Never lower checks or prune unrelated resources.
 
 ## Run
 

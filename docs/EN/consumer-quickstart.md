@@ -14,10 +14,9 @@ before copying or adapting the starter, including its workflow and examples.
 
 ## Create and pin
 
-Use the supplied Linux AMD64 Codespaces/devcontainer tooling. Follow the existing
-[prerequisites and capacity checks](legitimate-delivery.md#prerequisites-and-invocation):
-Docker needs **3 GiB reserve plus 5 GiB cold growth**, with separate evidence and
-DB allowances. Inspect `/tmp`, memory and existing containers/volumes/builders.
+Follow the [Linux AMD64 setup and capacity checks](legitimate-delivery.md#prerequisites-and-invocation).
+Allow **8 GiB** for dedicated Docker storage or **12.5 GiB** with the workspace,
+Docker, DB snapshot and scanner cache on one device before infrastructure. Inspect `/tmp`, memory and existing containers/volumes/builders.
 Run one delivery at a time; never prune unrelated resources or evidence.
 
 Select a reviewed **full 40-character engine commit**, then fetch that exact
@@ -32,10 +31,7 @@ SERVICE_REPOSITORY=https://your-source-host.example/your-team/your-service
 git clone --no-checkout https://github.com/tfm-goldenpath/golden-path-lab "$ENGINE"
 git -C "$ENGINE" fetch origin "$ENGINE_SHA"
 git -C "$ENGINE" checkout --detach "$ENGINE_SHA"
-export PATH="$ENGINE/implementation/.tools/bin:$PATH"
-# Use the pinned devcontainer tools; only install missing locked validation dependencies.
-make -C "$ENGINE/implementation" setup-validation
-make -C "$ENGINE/implementation" doctor
+bash "$ENGINE/bin/deliver" setup  # Only when the engine's validation modules are absent.
 bash "$ENGINE/bin/deliver" init "$CONSUMER" \
   --repository "$SERVICE_REPOSITORY" --engine-commit "$ENGINE_SHA"
 git -C "$CONSUMER" init
@@ -114,7 +110,7 @@ python3 -B -E -S "$ENGINE/implementation/scripts/dependencies/maintenance.py" in
 ```
 
 After committing, require `current` and inventory `compatible` (both exit 0).
-Run `check` and tests below before considering delivery. Alignment cannot
+Run `preflight` and the tests below before considering delivery. Alignment cannot
 establish security or authorize deployment. To recover, restore the pin and
 fixed files together from a previously approved revision still verified safe,
 preserve unrelated changes and repeat checks with that engine.
@@ -128,10 +124,11 @@ build, installed package and SBOM checks, scanning and admission.
 
 ## Check and deliver
 
-These commands work from the consumer root or an unrelated working directory:
+Run from any directory. The existing `check --consumer PATH` remains available
+for scripts that use its capture output. Use `preflight` to check local Ajv too.
 
 ```bash
-bash "$ENGINE/bin/deliver" check --consumer "$CONSUMER"
+bash "$ENGINE/bin/deliver" preflight --consumer "$CONSUMER"
 npm ci --prefix "$CONSUMER/service" --ignore-scripts --no-audit --no-fund
 npm test --prefix "$CONSUMER/service"
 bash "$ENGINE/bin/deliver" local --consumer "$CONSUMER"

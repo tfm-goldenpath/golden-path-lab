@@ -37,6 +37,7 @@ case "$mode" in
     # Delivery starts with a private Docker configuration. On Linux /proc/self
     # has neither config.json nor cli-plugins and needs no temporary writes.
     export DOCKER_CONFIG=/proc/self
+    tools+=(free nproc df)
     export npm_config_update_notifier=false npm_config_logs_max=0 npm_config_offline=true
     missing_hint='install the product prerequisites and check PATH.' ;;
   --delivery) ;;
@@ -45,6 +46,19 @@ esac
 for tool in "${tools[@]}"; do
   command -v "$tool" >/dev/null || fail "Missing $tool; $missing_hint"
 done
+if [[ $mode == --product* ]]; then
+  # The shared profiles use Path.is_relative_to and descriptor-relative
+  # rmtree (Java cleanup, Python 3.11). Probe capabilities without deleting.
+  python_hint='Install Python 3.11+ with pathlib and safe shutil.rmtree(dir_fd=...) support.'
+  runtime=$(python3 -B -I -S -c 'import inspect, pathlib, shutil, sys
+if (sys.version_info < (3, 11) or not pathlib.Path("service/src").is_relative_to("service")
+        or "dir_fd" not in inspect.signature(shutil.rmtree).parameters
+        or not shutil.rmtree.avoids_symlink_attacks):
+    sys.exit(1)
+print("Python " + sys.version.split()[0])') || fail "$python_hint"
+  [[ $runtime == "Python "* ]] || fail "$python_hint"
+  printf '%s. Capacity commands present. Capacity NOT_CHECKED.\n' "$runtime"
+fi
 check Node "v$NODE_VERSION" node --version
 check npm "$NPM_VERSION" npm --version
 check kind "v$KIND_VERSION" kind version

@@ -17,13 +17,14 @@ antes de copiar o adaptar la plantilla, incluidos su workflow y ejemplos.
 
 ## Requisitos y creación
 
-Utilice las herramientas Linux AMD64 del motor. Java local y reconstruir el
-devcontainer no son necesarios para la prueba en contenedor. Inspeccione CPU/RAM,
-`df -B1`, `df -i`, contenedores, volúmenes y builders. Docker necesita **10 GiB
-libres**: reserva de 3 GiB, crecimiento existente de 5 GiB y margen Java de 2 GiB.
-La salida de pruebas necesita 3,5 GiB libres y el sistema temporal, 5 GiB.
-Durante la entrega, el origen y la instantánea de la DB requieren 7 GiB cada uno. Si
-comparten filesystem, los márgenes pueden acumularse: compruebe crecimiento real.
+Siga la [preparación para Linux AMD64](legitimate-delivery.md#preparar-y-ejecutar)
+con un consumidor Git independiente. La prueba en contenedor prescinde del JDK
+local. Inspeccione CPU/RAM,
+`df -B1`, `df -i`, contenedores, volúmenes y builders. Antes de crear infraestructura,
+prevea **10 GiB** en un dispositivo exclusivo para Docker o **18,5 GiB** si
+trabajo, Docker, copia de DB y caché comparten dispositivo. La salida de pruebas
+requiere 3,5 GiB libres y el sistema temporal, 5 GiB. Mida el crecimiento real
+antes de cada etapa protegida.
 Las pruebas usan dos CPU, 1 GiB, un worker y repositorio Maven temporal nuevo.
 Ejecute un trabajo cada vez. `/tmp` solo aporta capacidad si su montaje es distinto;
 no amplía Docker. No borre recursos ajenos ni evidencias históricas.
@@ -37,20 +38,20 @@ ENGINE=/absolute/golden-path-engine
 CONSUMER=/absolute/my-java-service
 ENGINE_SHA=REPLACE_WITH_REVIEWED_FULL_SHA
 SERVICE_REPOSITORY=https://your-source-host.example/your-team/my-java-service
-export PATH="$ENGINE/implementation/.tools/bin:$PATH"
-make -C "$ENGINE/implementation" doctor
+bash "$ENGINE/bin/deliver" setup  # Solo si faltan los módulos de validación del motor.
 bash "$ENGINE/bin/deliver" init "$CONSUMER" \
   --profile java-http-consumer/v1 \
   --repository "$SERVICE_REPOSITORY" --engine-commit "$ENGINE_SHA"
 git -C "$CONSUMER" init
 git -C "$CONSUMER" add .
 git -C "$CONSUMER" commit -m 'Initialize independent Java consumer'
-bash "$ENGINE/bin/deliver" check --consumer "$CONSUMER"
+bash "$ENGINE/bin/deliver" preflight --consumer "$CONSUMER"
 ```
 
-`init` verifica el pin y rechaza destinos no vacíos; no copia el motor. `check`
-comprueba inputs/modes Git inmutables, configuración, cadenas origin y herramientas;
-no demuestra pruebas, análisis, admisión ni propiedad remota. Se capturan main,
+`init` verifica el pin, rechaza destinos no vacíos y deja el motor separado.
+`preflight` comprueba las mismas entradas y modos Git, configuración, cadenas
+origin y herramientas que `check --consumer PATH`, además de Ajv local y los
+esquemas fijados. No demuestra pruebas, análisis, admisión ni propiedad remota. Se capturan main,
 test y recursos relativos. `service/target/` queda fuera tanto de inputs como del
 contexto Docker. JAR/classes generados y configuración Maven adicional se rechazan.
 
@@ -299,7 +300,7 @@ privilegiado, secretos de publicación ni cambios de admisión. El
 [contrato de pruebas](maintainers/java-consumer-validation.md#verificación-de-los-casos-de-calidad-java) distingue fixtures
 locales/CI del motor de ejecución alojada en un repositorio consumidor real.
 
-Para el desajuste observado universal/NVM: examine `type -a node npm npx`,
+**Mantenimiento en Codespaces.** Para el desajuste universal/NVM examine `type -a node npm npx`,
 `node -p 'process.execPath'`, `npm config get prefix` y enlaces resueltos. Ante una
 instalación correcta oculta, anteponga `implementation/.tools/bin` de forma
 persistente y compruebe shells actuales y nuevas. Si falta npm fijado, reutilice
